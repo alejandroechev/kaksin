@@ -266,6 +266,7 @@ function handle(msg: ServerMessage): void {
       break;
     case "status":
       state.status = msg.status;
+      if (msg.status !== "waiting") $<HTMLInputElement>("ask-input").placeholder = "Ask or instruct… (hold Space to talk)";
       renderStatus();
       setEditorTitle();
       break;

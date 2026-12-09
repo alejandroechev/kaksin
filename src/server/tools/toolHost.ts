@@ -75,6 +75,9 @@ export function interruptedEdit(utterance: string, file: string): string {
 export function interruptedSay(utterance: string): string {
   return `INTERRUPTED by the navigator while you were speaking. Their words: "${utterance}". Answer them with say (briefly), then continue the task.`;
 }
+export function skippedAfterInterruption(utterance: string): string {
+  return `SKIPPED: the navigator interrupted an earlier step (their words: "${utterance}"), so this call was NOT run. Answer them with say first, then redo it if still appropriate.`;
+}
 export function interruptedCommand(utterance: string, command: string, started: boolean): string {
   return `INTERRUPTED by the navigator. Their words: "${utterance}". The command \`${command}\` was ${started ? "killed" : "NOT run"}. Answer them with say (briefly), then continue — re-run it if still appropriate.`;
 }
@@ -85,6 +88,9 @@ export function interruptedCommand(utterance: string, command: string, started: 
  */
 export class ToolHost {
   private active: ToolRun | undefined;
+  private chain: Promise<void> = Promise.resolve();
+  private epoch = 0;
+  private lastBreak: { kind: "interrupt" | "abort"; words: string } | undefined;
 
   constructor(private readonly deps: ToolHostDeps) {}
 
@@ -93,29 +99,52 @@ export class ToolHost {
   }
 
   say(args: { text: string }): Promise<string> {
-    return this.track("say", this.sayImpl(args));
+    return this.serialized("say", () => this.sayImpl(args));
   }
   typeCode(args: TypeCodeArgs): Promise<string> {
-    return this.track("type_code", this.typeCodeImpl(args), args.path);
+    return this.serialized("type_code", () => this.typeCodeImpl(args), args.path);
   }
   replaceCode(args: ReplaceCodeArgs): Promise<string> {
-    return this.track("replace_code", this.replaceCodeImpl(args), args.path);
+    return this.serialized("replace_code", () => this.replaceCodeImpl(args), args.path);
   }
   runCommand(args: RunCommandArgs): Promise<string> {
-    return this.track("run_command", this.runCommandImpl(args), args.command);
+    return this.serialized("run_command", () => this.runCommandImpl(args), args.command);
   }
   askNavigator(args: { question: string }): Promise<string> {
-    return this.track("ask_navigator", this.askNavigatorImpl(args));
+    return this.serialized("ask_navigator", () => this.askNavigatorImpl(args));
   }
 
-  private async track(tool: string, result: Promise<string>, target?: string): Promise<string> {
-    const r = await result;
-    this.deps.ui.broadcast({ type: "tool_result", tool, target, result: r });
-    return r;
+  /**
+   * Models sometimes issue several tool calls in parallel. The navigator experiences the
+   * driver sequentially (one voice, one caret), so calls run one at a time in request
+   * order. Calls requested before an interruption/Stop are skipped: the plan is stale.
+   */
+  private async serialized(tool: string, run: () => Promise<string>, target?: string): Promise<string> {
+    const epoch = this.epoch;
+    const prev = this.chain;
+    let release!: () => void;
+    this.chain = new Promise<void>((r) => (release = r));
+    await prev;
+    try {
+      let result: string;
+      if (this.epoch !== epoch && this.lastBreak) {
+        result = this.lastBreak.kind === "abort" ? ABORTED_RESULT : skippedAfterInterruption(this.lastBreak.words);
+      } else result = await run();
+      this.deps.ui.broadcast({ type: "tool_result", tool, target, result });
+      return result;
+    } finally {
+      release();
+    }
+  }
+
+  private breakEpoch(kind: "interrupt" | "abort", words = ""): void {
+    this.epoch++;
+    this.lastBreak = { kind, words };
   }
 
   /** Stop button: cancel whatever tool is running. */
   cancelActive(reason = "stopped"): void {
+    this.breakEpoch("abort");
     this.active?.cancel(reason);
   }
 
@@ -320,6 +349,7 @@ export class ToolHost {
     const run = new ToolRun();
     const queued = this.deps.router.beginTool(run);
     if (queued !== undefined) {
+      this.breakEpoch("interrupt", queued);
       this.deps.ui.transcript("interrupt", `Navigator cut in before the next step: “${queued}”`);
       return onInterrupt(queued);
     }
@@ -328,6 +358,7 @@ export class ToolHost {
       const result = await body(run);
       if (run.cancelReason) return ABORTED_RESULT;
       if (run.utterance !== undefined) {
+        this.breakEpoch("interrupt", run.utterance);
         this.deps.ui.broadcast({ type: "speech_stop" });
         this.deps.ui.transcript("interrupt", `Interrupted by navigator: “${run.utterance}”`);
         return onInterrupt(run.utterance);

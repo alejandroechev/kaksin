@@ -173,6 +173,50 @@ describe("ToolHost.replaceCode", () => {
   });
 });
 
+describe("ToolHost serialization of parallel tool calls", () => {
+  it("runs parallel calls one at a time in request order", async () => {
+    const t = setup({ speed: 40 });
+    const a = t.host.typeCode({ path: "a.js", code: "aaaaaaaaaa", explanation: "" });
+    const b = t.host.typeCode({ path: "b.js", code: "bbbbbbbbbb", explanation: "" });
+    const [ra, rb] = await t.run(Promise.all([a, b]));
+    expect(ra).toBe("typed 10 chars into a.js");
+    expect(rb).toBe("typed 10 chars into b.js");
+    const paths = t.ui.messages.filter((m) => m.type === "editor_insert" || m.type === "editor_saved").map((m) => `${m.type}:${(m as { path: string }).path}`);
+    const firstB = paths.findIndex((p) => p.endsWith("b.js"));
+    expect(paths.slice(0, firstB).every((p) => p.endsWith("a.js"))).toBe(true);
+    expect(paths[firstB - 1]).toBe("editor_saved:a.js");
+  });
+
+  it("skips calls that were requested before an interruption", async () => {
+    const t = setup({ speed: 10 });
+    const a = t.host.typeCode({ path: "a.js", code: "x".repeat(100), explanation: "" });
+    const b = t.host.say({ text: "Next I'll write the tests." });
+    await settle();
+    await t.clock.advance(600);
+    await settle();
+    t.router.onUtterance("wait");
+    const [ra, rb] = await t.run(Promise.all([a, b]));
+    expect(ra).toMatch(/^INTERRUPTED/);
+    expect(rb).toMatch(/^SKIPPED: .*"wait"/);
+    expect(t.ui.of("tool_result").map((m) => m.tool)).toEqual(["type_code", "say"]);
+    // A call made after the interruption runs normally.
+    expect(await t.run(t.host.say({ text: "Sure." }))).toBe("said");
+  });
+
+  it("Stop aborts pending parallel calls too", async () => {
+    const t = setup({ speed: 10 });
+    const a = t.host.typeCode({ path: "a.js", code: "x".repeat(100), explanation: "" });
+    const b = t.host.runCommand({ command: "echo should-not-run", explanation: "" });
+    await settle();
+    await t.clock.advance(300);
+    t.host.cancelActive();
+    const [ra, rb] = await t.run(Promise.all([a, b]));
+    expect(ra).toMatch(/^ABORTED/);
+    expect(rb).toMatch(/^ABORTED/);
+    expect(t.ui.of("term_start")).toEqual([]);
+  });
+});
+
 describe("ToolHost.say / askNavigator / runCommand", () => {
   it("say waits for the browser to report speech done", async () => {
     const t = setup({ muted: false });
