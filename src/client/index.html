@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PairPilot</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%237c5cff'/%3E%3Cpath d='M20 40l12-18 12 18' stroke='white' stroke-width='5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand"><span class="logo">◆</span> PairPilot</div>
+        <div class="workspace" id="workspace-path" title="Workspace">no session</div>
+        <select id="model-select" title="Model"></select>
+        <div class="status-pill" id="status-pill" data-status="idle"><span class="dot"></span><span id="status-text">Idle</span></div>
+        <div class="spacer"></div>
+        <label class="ctl" title="Typing speed (characters per second)">
+          <span>Speed</span>
+          <input type="range" id="speed" min="5" max="80" step="1" value="18" />
+          <span id="speed-label" class="mono">18 cps</span>
+        </label>
+        <button class="chip-btn" id="instant-btn" title="Instant typing" aria-pressed="false">Instant</button>
+        <div class="voice-controls">
+          <button class="mic-btn" id="mic-btn" title="Hold to talk (or hold Space)" aria-pressed="false">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12h-2Z"/></svg>
+            <span class="ring"></span>
+          </button>
+          <button class="chip-btn" id="handsfree-btn" aria-pressed="false" title="Hands-free: always listening">Hands-free</button>
+          <button class="chip-btn" id="mute-btn" aria-pressed="false" title="Mute voice (text-only)">Mute</button>
+          <select id="voice-select" title="Voice"></select>
+          <label class="ctl" title="Speech rate"><span>Rate</span><input type="range" id="rate" min="0.7" max="1.6" step="0.05" value="1.05" /></label>
+        </div>
+        <button class="btn" id="pause-btn">Pause</button>
+        <button class="btn danger" id="stop-btn">Stop</button>
+        <button class="btn ghost" id="new-btn" title="New session">New</button>
+      </header>
+      <div id="banner" class="banner" hidden></div>
+      <main class="layout">
+        <aside class="panel files">
+          <div class="panel-title">
+            <span>Files</span>
+            <label class="follow"><input type="checkbox" id="follow" checked /> Follow agent</label>
+          </div>
+          <ul id="file-list"></ul>
+        </aside>
+        <section class="center">
+          <div class="editor-title"><span id="editor-path">—</span><span id="editor-badge" class="badge"></span></div>
+          <div id="editor"></div>
+          <div class="terminal-panel">
+            <div class="panel-title"><span>Terminal</span><button class="link-btn" id="term-clear">clear</button></div>
+            <pre id="terminal"></pre>
+          </div>
+        </section>
+        <aside class="panel right">
+          <div class="panel-title"><span>Transcript</span></div>
+          <div id="transcript" aria-live="polite"></div>
+          <div id="caption" class="caption" hidden></div>
+          <div id="interim" class="interim" hidden></div>
+          <form id="ask-form" autocomplete="off">
+            <input id="ask-input" placeholder="Ask or instruct… (hold Space to talk)" />
+            <button class="btn" type="submit">Send</button>
+          </form>
+        </aside>
+      </main>
+
+      <div id="start-screen" class="overlay">
+        <div class="card">
+          <h1><span class="logo">◆</span> PairPilot</h1>
+          <p class="sub">You navigate, the AI drives. It types at human pace, explains out loud, and you can interrupt any time.</p>
+          <label class="field">
+            <span>What should we build?</span>
+            <textarea id="task" rows="3" placeholder="e.g. Create fizzbuzz.js exporting fizzbuzz(n) with a tiny node:test test, then run it"></textarea>
+          </label>
+          <div class="row">
+            <button class="btn ghost" id="task-mic" type="button" title="Hold to dictate">Hold to dictate</button>
+            <span class="hint" id="task-interim"></span>
+          </div>
+          <label class="field">
+            <span>Workspace folder</span>
+            <input id="workspace-input" placeholder="~/PairPilotWorkspace/&lt;timestamp&gt; (new folder)" />
+          </label>
+          <label class="field">
+            <span>Model</span>
+            <select id="start-model"></select>
+          </label>
+          <button class="btn primary big" id="start-btn">Start pairing</button>
+          <p class="hint">Best in Chrome (Web Speech API). Hold <kbd>Space</kbd> to talk, or turn on Hands-free. You can always type instead.</p>
+          <p class="hint error" id="start-error" hidden></p>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

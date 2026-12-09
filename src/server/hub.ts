@@ -46,7 +46,7 @@ export class Hub implements UiPort {
   readonly workspaceRoot: string;
 
   constructor(private readonly opts: HubOptions) {
-    this.workspaceRoot = opts.workspaceRoot ?? path.join(os.homedir(), "PairPilotWorkspace");
+    this.workspaceRoot = path.resolve(opts.workspaceRoot ?? path.join(os.homedir(), "PairPilotWorkspace"));
   }
 
   get currentSession(): PairSession | undefined {

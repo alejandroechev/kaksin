@@ -92,12 +92,34 @@ export class ToolHost {
     return this.deps.workspace;
   }
 
+  say(args: { text: string }): Promise<string> {
+    return this.track("say", this.sayImpl(args));
+  }
+  typeCode(args: TypeCodeArgs): Promise<string> {
+    return this.track("type_code", this.typeCodeImpl(args), args.path);
+  }
+  replaceCode(args: ReplaceCodeArgs): Promise<string> {
+    return this.track("replace_code", this.replaceCodeImpl(args), args.path);
+  }
+  runCommand(args: RunCommandArgs): Promise<string> {
+    return this.track("run_command", this.runCommandImpl(args), args.command);
+  }
+  askNavigator(args: { question: string }): Promise<string> {
+    return this.track("ask_navigator", this.askNavigatorImpl(args));
+  }
+
+  private async track(tool: string, result: Promise<string>, target?: string): Promise<string> {
+    const r = await result;
+    this.deps.ui.broadcast({ type: "tool_result", tool, target, result: r });
+    return r;
+  }
+
   /** Stop button: cancel whatever tool is running. */
   cancelActive(reason = "stopped"): void {
     this.active?.cancel(reason);
   }
 
-  async say(args: { text: string }): Promise<string> {
+  private async sayImpl(args: { text: string }): Promise<string> {
     const text = String(args.text ?? "").trim();
     if (!text) return "ERROR: text is empty.";
     return this.paced(interruptedSay, async (run) => {
@@ -108,7 +130,7 @@ export class ToolHost {
     });
   }
 
-  async typeCode(args: TypeCodeArgs): Promise<string> {
+  private async typeCodeImpl(args: TypeCodeArgs): Promise<string> {
     let abs: string;
     try {
       abs = resolveInWorkspace(this.deps.workspace, args.path);
@@ -160,7 +182,7 @@ export class ToolHost {
     );
   }
 
-  async replaceCode(args: ReplaceCodeArgs): Promise<string> {
+  private async replaceCodeImpl(args: ReplaceCodeArgs): Promise<string> {
     let abs: string;
     try {
       abs = resolveInWorkspace(this.deps.workspace, args.path);
@@ -236,7 +258,7 @@ export class ToolHost {
     );
   }
 
-  async runCommand(args: RunCommandArgs): Promise<string> {
+  private async runCommandImpl(args: RunCommandArgs): Promise<string> {
     const command = String(args.command ?? "").trim();
     if (!command) return "ERROR: command is empty.";
     let started = false;
@@ -268,7 +290,7 @@ export class ToolHost {
     );
   }
 
-  async askNavigator(args: { question: string }): Promise<string> {
+  private async askNavigatorImpl(args: { question: string }): Promise<string> {
     const question = String(args.question ?? "").trim();
     if (!question) return "ERROR: question is empty.";
     const run = new ToolRun();

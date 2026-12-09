@@ -75,6 +75,8 @@ export type ServerMessage =
   | { type: "settings"; settings: Settings }
   | { type: "paused"; paused: boolean }
   | { type: "waiting_for_navigator"; question: string }
+  /** Result returned to the driver for each of its tool calls (diagnostics / smoke tests). */
+  | { type: "tool_result"; tool: string; target?: string; result: string }
   | { type: "error"; message: string };
 
 export const DEFAULT_SPEED: Speed = 18;
