@@ -1,0 +1,339 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { backspaceOut, typeOut, type Rng } from "../core/pacing";
+import { LiveEdit, findExactlyOnce } from "../core/edits";
+import { PathError, resolveInWorkspace } from "../core/paths";
+import type { Clock, PauseGate } from "../core/clock";
+import type { InterruptRouter, Interruptible } from "../core/router";
+import type { SpeechCoordinator } from "./speech";
+import { runShell } from "./commands";
+import type { AgentStatus, ServerMessage, Settings, TranscriptRole } from "../../shared/protocol";
+
+export interface UiPort {
+  broadcast(msg: ServerMessage): void;
+  setStatus(status: AgentStatus): void;
+  transcript(role: TranscriptRole, text: string): void;
+  filesChanged(): void;
+}
+
+export interface ToolHostDeps {
+  workspace: string;
+  clock: Clock;
+  gate: PauseGate;
+  router: InterruptRouter;
+  speech: SpeechCoordinator;
+  ui: UiPort;
+  settings: () => Settings;
+  rng?: Rng;
+  commandTimeoutMs?: number;
+}
+
+export interface TypeCodeArgs {
+  path: string;
+  code: string;
+  explanation: string;
+  mode?: "overwrite" | "append";
+}
+export interface ReplaceCodeArgs {
+  path: string;
+  find: string;
+  replace: string;
+  explanation: string;
+}
+export interface RunCommandArgs {
+  command: string;
+  explanation: string;
+}
+
+/** One in-flight paced tool call. Interrupting or cancelling aborts its signal. */
+class ToolRun implements Interruptible {
+  readonly ac = new AbortController();
+  utterance: string | undefined;
+  cancelReason: string | undefined;
+
+  get signal(): AbortSignal {
+    return this.ac.signal;
+  }
+
+  interrupt(utterance: string): void {
+    if (this.utterance === undefined) this.utterance = utterance;
+    else this.utterance += ` ${utterance}`;
+    this.ac.abort();
+  }
+
+  cancel(reason: string): void {
+    this.cancelReason = reason;
+    this.ac.abort();
+  }
+}
+
+export const ABORTED_RESULT = "ABORTED: the navigator pressed Stop. Do not continue; wait for further instructions.";
+
+export function interruptedEdit(utterance: string, file: string): string {
+  return `INTERRUPTED by the navigator. Their words: "${utterance}". The edit to ${file} was NOT applied. Answer them with say (briefly), then continue — redo the edit if still appropriate.`;
+}
+export function interruptedSay(utterance: string): string {
+  return `INTERRUPTED by the navigator while you were speaking. Their words: "${utterance}". Answer them with say (briefly), then continue the task.`;
+}
+export function interruptedCommand(utterance: string, command: string, started: boolean): string {
+  return `INTERRUPTED by the navigator. Their words: "${utterance}". The command \`${command}\` was ${started ? "killed" : "NOT run"}. Answer them with say (briefly), then continue — re-run it if still appropriate.`;
+}
+
+/**
+ * Host-side implementation of the driver's tools. Shared by the Copilot-backed agent
+ * and the scripted FakeAgent so both behave identically in the UI.
+ */
+export class ToolHost {
+  private active: ToolRun | undefined;
+
+  constructor(private readonly deps: ToolHostDeps) {}
+
+  get workspace(): string {
+    return this.deps.workspace;
+  }
+
+  /** Stop button: cancel whatever tool is running. */
+  cancelActive(reason = "stopped"): void {
+    this.active?.cancel(reason);
+  }
+
+  async say(args: { text: string }): Promise<string> {
+    const text = String(args.text ?? "").trim();
+    if (!text) return "ERROR: text is empty.";
+    return this.paced(interruptedSay, async (run) => {
+      this.deps.ui.transcript("agent", text);
+      this.deps.ui.setStatus("speaking");
+      await this.deps.speech.speak(text, run.signal);
+      return "said";
+    });
+  }
+
+  async typeCode(args: TypeCodeArgs): Promise<string> {
+    let abs: string;
+    try {
+      abs = resolveInWorkspace(this.deps.workspace, args.path);
+    } catch (e) {
+      return `ERROR: ${(e as Error).message}`;
+    }
+    const rel = normalizeRel(args.path);
+    const mode = args.mode === "append" ? "append" : "overwrite";
+    const code = String(args.code ?? "");
+    return this.paced(
+      (u) => interruptedEdit(u, rel),
+      async (run) => {
+        const original = await readOrEmpty(abs);
+        const base = mode === "append" ? original : "";
+        const live = new LiveEdit(rel, original);
+        live.setBase(base);
+        const { ui } = this.deps;
+        ui.transcript("tool", `✎ typing ${rel}${mode === "append" ? " (append)" : ""}`);
+        if (args.explanation?.trim()) ui.transcript("agent", args.explanation.trim());
+        ui.broadcast({ type: "editor_open", path: rel, content: base });
+        ui.setStatus("typing");
+        const speaking = this.deps.speech.speak(args.explanation ?? "", run.signal);
+        const start = base.length;
+        const typed = await typeOut(code, {
+          speed: () => this.deps.settings().speed,
+          clock: this.deps.clock,
+          gate: this.deps.gate,
+          signal: run.signal,
+          rng: this.deps.rng,
+          onChunk: (chunk, offset) => {
+            live.insert(start + offset, chunk);
+            ui.broadcast({ type: "editor_insert", path: rel, at: start + offset, text: chunk });
+          },
+        });
+        if (!run.signal.aborted) {
+          this.deps.ui.setStatus("speaking");
+          await speaking;
+        }
+        if (run.signal.aborted || typed < code.length) {
+          ui.broadcast({ type: "editor_rollback", path: rel, content: live.rollback() });
+          return "rolled back";
+        }
+        await fs.mkdir(path.dirname(abs), { recursive: true });
+        await fs.writeFile(abs, live.current, "utf8");
+        ui.broadcast({ type: "editor_saved", path: rel, content: live.current });
+        ui.filesChanged();
+        return `typed ${code.length} chars into ${rel}`;
+      },
+    );
+  }
+
+  async replaceCode(args: ReplaceCodeArgs): Promise<string> {
+    let abs: string;
+    try {
+      abs = resolveInWorkspace(this.deps.workspace, args.path);
+    } catch (e) {
+      return `ERROR: ${(e as Error).message}`;
+    }
+    const rel = normalizeRel(args.path);
+    let original: string;
+    try {
+      original = await fs.readFile(abs, "utf8");
+    } catch {
+      return `ERROR: ${rel} does not exist. Use type_code to create it.`;
+    }
+    const found = findExactlyOnce(original, String(args.find ?? ""));
+    if (!found.ok) return `ERROR: ${found.error}`;
+    const find = String(args.find);
+    const replace = String(args.replace ?? "");
+    return this.paced(
+      (u) => interruptedEdit(u, rel),
+      async (run) => {
+        const { ui } = this.deps;
+        const live = new LiveEdit(rel, original);
+        const from = found.index;
+        ui.transcript("tool", `✎ editing ${rel}`);
+        if (args.explanation?.trim()) ui.transcript("agent", args.explanation.trim());
+        ui.broadcast({ type: "editor_open", path: rel, content: original });
+        ui.broadcast({ type: "editor_highlight", path: rel, from, to: from + find.length });
+        ui.setStatus("typing");
+        const speaking = this.deps.speech.speak(args.explanation ?? "", run.signal);
+        // Let the navigator see the highlighted lines before they disappear.
+        const highlightMs = this.deps.settings().speed > 0 ? Math.min(900, 18_000 / this.deps.settings().speed) : 0;
+        await this.deps.clock.sleep(highlightMs, run.signal);
+        let end = from + find.length;
+        const opts = { speed: () => this.deps.settings().speed, clock: this.deps.clock, gate: this.deps.gate, signal: run.signal };
+        await backspaceOut(find.length, {
+          ...opts,
+          onDelete: (n) => {
+            live.delete(end - n, end);
+            ui.broadcast({ type: "editor_delete", path: rel, from: end - n, to: end });
+            end -= n;
+          },
+        });
+        let typed = 0;
+        if (!run.signal.aborted) {
+          typed = await typeOut(replace, {
+            ...opts,
+            rng: this.deps.rng,
+            onChunk: (chunk, offset) => {
+              live.insert(from + offset, chunk);
+              ui.broadcast({ type: "editor_insert", path: rel, at: from + offset, text: chunk });
+            },
+          });
+        }
+        if (!run.signal.aborted) {
+          ui.setStatus("speaking");
+          await speaking;
+        }
+        if (run.signal.aborted || typed < replace.length) {
+          ui.broadcast({ type: "editor_rollback", path: rel, content: live.rollback() });
+          return "rolled back";
+        }
+        // Re-check the file didn't change on disk while we were typing.
+        const now = await readOrEmpty(abs);
+        if (now !== original) {
+          ui.broadcast({ type: "editor_rollback", path: rel, content: now });
+          return `ERROR: ${rel} changed on disk during the edit; re-read it and retry.`;
+        }
+        await fs.writeFile(abs, live.current, "utf8");
+        ui.broadcast({ type: "editor_saved", path: rel, content: live.current });
+        ui.filesChanged();
+        return `replaced ${find.length} chars with ${replace.length} chars in ${rel}`;
+      },
+    );
+  }
+
+  async runCommand(args: RunCommandArgs): Promise<string> {
+    const command = String(args.command ?? "").trim();
+    if (!command) return "ERROR: command is empty.";
+    let started = false;
+    return this.paced(
+      (u) => interruptedCommand(u, command, started),
+      async (run) => {
+        const { ui } = this.deps;
+        if (args.explanation?.trim()) ui.transcript("agent", args.explanation.trim());
+        ui.setStatus("speaking");
+        await this.deps.speech.speak(args.explanation ?? "", run.signal);
+        if (run.signal.aborted) return "aborted";
+        started = true;
+        const id = `t${Date.now().toString(36)}`;
+        ui.transcript("tool", `▶ ${command}`);
+        ui.broadcast({ type: "term_start", id, command });
+        ui.setStatus("running");
+        const res = await runShell(command, {
+          cwd: this.deps.workspace,
+          timeoutMs: this.deps.commandTimeoutMs ?? 120_000,
+          signal: run.signal,
+          onData: (data) => ui.broadcast({ type: "term_data", id, data }),
+        });
+        ui.broadcast({ type: "term_exit", id, code: res.code, timedOut: res.timedOut, killed: res.killed });
+        ui.transcript("tool", `■ exit ${res.code ?? "?"}${res.timedOut ? " (timed out)" : ""}${res.killed ? " (killed)" : ""}`);
+        ui.filesChanged();
+        const status = res.timedOut ? "TIMED OUT after 120 s and was killed" : `exit code ${res.code}`;
+        return `Command \`${command}\` finished: ${status}.\nOutput (last ${res.output.length} chars):\n${res.output}`;
+      },
+    );
+  }
+
+  async askNavigator(args: { question: string }): Promise<string> {
+    const question = String(args.question ?? "").trim();
+    if (!question) return "ERROR: question is empty.";
+    const run = new ToolRun();
+    const queued = this.deps.router.beginTool(run);
+    if (queued !== undefined) return answered(queued);
+    this.active = run;
+    try {
+      this.deps.ui.transcript("agent", question);
+      this.deps.ui.setStatus("speaking");
+      await this.deps.speech.speak(question, run.signal);
+    } finally {
+      this.deps.router.endTool(run);
+      this.active = undefined;
+    }
+    if (run.cancelReason) return ABORTED_RESULT;
+    // Barging in while the question is being asked counts as the answer.
+    if (run.utterance !== undefined) return answered(run.utterance);
+    this.deps.ui.setStatus("waiting");
+    this.deps.ui.broadcast({ type: "waiting_for_navigator", question });
+    const answer = await this.deps.router.waitForAnswer();
+    this.deps.ui.setStatus("thinking");
+    if (!answer) return ABORTED_RESULT;
+    return answered(answer);
+  }
+
+  private async paced(onInterrupt: (utterance: string) => string, body: (run: ToolRun) => Promise<string>): Promise<string> {
+    const run = new ToolRun();
+    const queued = this.deps.router.beginTool(run);
+    if (queued !== undefined) {
+      this.deps.ui.transcript("interrupt", `Navigator cut in before the next step: “${queued}”`);
+      return onInterrupt(queued);
+    }
+    this.active = run;
+    try {
+      const result = await body(run);
+      if (run.cancelReason) return ABORTED_RESULT;
+      if (run.utterance !== undefined) {
+        this.deps.ui.broadcast({ type: "speech_stop" });
+        this.deps.ui.transcript("interrupt", `Interrupted by navigator: “${run.utterance}”`);
+        return onInterrupt(run.utterance);
+      }
+      return result;
+    } catch (e) {
+      if (e instanceof PathError) return `ERROR: ${e.message}`;
+      return `ERROR: ${(e as Error).message ?? String(e)}`;
+    } finally {
+      this.deps.router.endTool(run);
+      if (this.active === run) this.active = undefined;
+      this.deps.ui.setStatus("thinking");
+    }
+  }
+}
+
+function answered(text: string): string {
+  return `The navigator answered: "${text}"`;
+}
+
+function normalizeRel(p: string): string {
+  return path.posix.normalize(String(p).replace(/\\/g, "/")).replace(/^\.\//, "");
+}
+
+async function readOrEmpty(abs: string): Promise<string> {
+  try {
+    return await fs.readFile(abs, "utf8");
+  } catch {
+    return "";
+  }
+}

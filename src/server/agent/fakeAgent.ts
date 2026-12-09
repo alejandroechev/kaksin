@@ -1,0 +1,149 @@
+import type { AgentCreateOptions, AgentFactory, DriverAgent } from "./types";
+import type { ToolHost } from "../tools/toolHost";
+
+export const FAKE_FIZZBUZZ = `function fizzbuzz(n) {
+  const out = [];
+  for (let i = 1; i <= n; i++) {
+    if (i % 15 === 0) out.push("FizzBuzz");
+    else if (i % 3 === 0) out.push("Fizz");
+    else if (i % 5 === 0) out.push("Buzz");
+    else out.push(String(i));
+  }
+  return out;
+}
+
+module.exports = { fizzbuzz };
+`;
+
+export const FAKE_MAIN = `module.exports = { fizzbuzz };
+
+if (require.main === module) {
+  console.log(fizzbuzz(15).join("\\n"));
+}
+`;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Extract the navigator's words from an INTERRUPTED tool result. */
+export function interruptionWords(result: string): string | undefined {
+  if (!result.startsWith("INTERRUPTED")) return undefined;
+  const m = /Their words: "([\s\S]*?)"\./.exec(result);
+  return m?.[1] ?? "";
+}
+
+/**
+ * Scripted driver for UI development and E2E tests. Exercises every tool the real
+ * agent has (say → type_code → ask_navigator → replace_code → run_command) and reacts
+ * to interruptions like the real agent is instructed to: answer, then redo the step.
+ */
+export class FakeAgent implements DriverAgent {
+  readonly kind = "fake" as const;
+  private turns = 0;
+  private aborted = false;
+  private running = false;
+  readonly log: string[] = [];
+
+  constructor(private readonly opts: AgentCreateOptions, private readonly thinkMs = 250) {}
+
+  private get tools(): ToolHost {
+    return this.opts.hooks.tools;
+  }
+
+  async send(prompt: string): Promise<void> {
+    if (this.running) throw new Error("FakeAgent: turn already running");
+    this.running = true;
+    this.aborted = false;
+    const first = this.turns++ === 0;
+    void (async () => {
+      try {
+        if (first) await this.script(prompt);
+        else await this.reply(prompt);
+      } catch (e) {
+        this.opts.hooks.onError((e as Error).message);
+      } finally {
+        this.running = false;
+        this.opts.hooks.onTurnEnd();
+      }
+    })();
+  }
+
+  async abort(): Promise<void> {
+    this.aborted = true;
+  }
+
+  async dispose(): Promise<void> {
+    this.aborted = true;
+  }
+
+  /** Run a tool; on interruption answer briefly and redo. Returns false when aborted. */
+  private async step(name: string, call: () => Promise<string>): Promise<string | false> {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      if (this.aborted) return false;
+      await sleep(this.thinkMs);
+      if (this.aborted) return false;
+      const result = await call();
+      this.log.push(`${name}: ${result.split("\n")[0]}`);
+      if (result.startsWith("ABORTED")) return false;
+      const words = interruptionWords(result);
+      if (words === undefined) return result;
+      await sleep(this.thinkMs);
+      const answer = await this.tools.say({ text: `Good point. You said: ${words}. Let me keep that in mind and continue where I was.` });
+      this.log.push(`say(answer): ${answer.split("\n")[0]}`);
+      if (answer.startsWith("ABORTED")) return false;
+    }
+    return false;
+  }
+
+  private async script(prompt: string): Promise<void> {
+    const t = this.tools;
+    const task = /"([\s\S]*)"/.exec(prompt)?.[1] ?? prompt;
+    if ((await this.step("say", () => t.say({ text: `Hi! I'll drive. You asked: ${task.slice(0, 80)}. Let's start with a FizzBuzz function.` }))) === false) return;
+    if (
+      (await this.step("type_code", () =>
+        t.typeCode({
+          path: "fizzbuzz.js",
+          code: FAKE_FIZZBUZZ,
+          explanation: "I'm writing the fizzbuzz function. It loops from one to n and checks fifteen first, so FizzBuzz wins over Fizz and Buzz.",
+        }),
+      )) === false
+    )
+      return;
+    const answer = await this.step("ask_navigator", () => t.askNavigator({ question: "Should I add a little runner that prints the first fifteen values?" }));
+    if (answer === false) return;
+    if (
+      (await this.step("replace_code", () =>
+        t.replaceCode({
+          path: "fizzbuzz.js",
+          find: "module.exports = { fizzbuzz };\n",
+          replace: FAKE_MAIN,
+          explanation: "Okay. I'm adding a main block so running the file prints the first fifteen values.",
+        }),
+      )) === false
+    )
+      return;
+    if ((await this.step("run_command", () => t.runCommand({ command: "node fizzbuzz.js", explanation: "Let's run it and check the output." }))) === false) return;
+    await this.step("say", () => t.say({ text: "Done. FizzBuzz is in fizzbuzz dot js and it prints the first fifteen values." }));
+  }
+
+  private async reply(prompt: string): Promise<void> {
+    const m = /"([\s\S]*)"/.exec(prompt);
+    const words = m?.[1] ?? prompt;
+    await this.step("say", () => this.tools.say({ text: `You said: ${words}. Got it, thanks.` }));
+  }
+}
+
+export const fakeAgentFactory: AgentFactory = {
+  kind: "fake",
+  defaultModel: "fake-driver",
+  async listModels() {
+    return [
+      { id: "fake-driver", name: "Fake scripted driver" },
+      { id: "fake-driver-2", name: "Fake scripted driver (alt)" },
+    ];
+  },
+  async create(opts) {
+    const thinkMs = Number(process.env.PAIRPILOT_FAKE_THINK_MS ?? 250);
+    return new FakeAgent(opts, thinkMs);
+  },
+  async shutdown() {},
+};

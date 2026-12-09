@@ -1,0 +1,246 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { PauseGate } from "../src/server/core/clock";
+import { InterruptRouter } from "../src/server/core/router";
+import { SpeechCoordinator } from "../src/server/tools/speech";
+import { ToolHost, type UiPort } from "../src/server/tools/toolHost";
+import type { AgentStatus, ServerMessage, Settings, TranscriptRole } from "../src/shared/protocol";
+import { ManualClock } from "./fakeClock";
+
+const ROOT = path.resolve(".test-workspaces");
+
+class RecordingUi implements UiPort {
+  messages: ServerMessage[] = [];
+  statuses: AgentStatus[] = [];
+  transcriptLog: Array<{ role: TranscriptRole; text: string }> = [];
+  broadcast(msg: ServerMessage) {
+    this.messages.push(msg);
+  }
+  setStatus(s: AgentStatus) {
+    this.statuses.push(s);
+  }
+  transcript(role: TranscriptRole, text: string) {
+    this.transcriptLog.push({ role, text });
+  }
+  filesChanged() {}
+  of<T extends ServerMessage["type"]>(type: T): Extract<ServerMessage, { type: T }>[] {
+    return this.messages.filter((m) => m.type === type) as Extract<ServerMessage, { type: T }>[];
+  }
+}
+
+const settle = async () => {
+  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 2));
+};
+
+let ws: string;
+let n = 0;
+
+function setup(opts: { muted?: boolean; speed?: number } = {}) {
+  const clock = new ManualClock();
+  const gate = new PauseGate();
+  const ui = new RecordingUi();
+  const sent: string[] = [];
+  const router = new InterruptRouter({ sendPrompt: (t) => sent.push(t) });
+  const settings: Settings = { speed: opts.speed ?? 10, muted: opts.muted ?? true };
+  const speech = new SpeechCoordinator({ clock, gate, broadcast: (m) => ui.broadcast(m), textOnly: () => settings.muted });
+  const host = new ToolHost({ workspace: ws, clock, gate, router, speech, ui, settings: () => settings, rng: () => 0.5 });
+  router.turnStarted();
+  /** Advance virtual time while letting real fs I/O complete. */
+  async function run<T>(p: Promise<T>, stepMs = 50, max = 2000): Promise<T> {
+    let done = false;
+    let value!: T;
+    p.then((v) => {
+      done = true;
+      value = v;
+    });
+    for (let i = 0; i < max && !done; i++) {
+      await settle();
+      await clock.advance(stepMs);
+    }
+    await settle();
+    if (!done) throw new Error("tool did not finish");
+    return value;
+  }
+  return { clock, gate, ui, router, sent, settings, speech, host, run };
+}
+
+beforeEach(async () => {
+  ws = path.join(ROOT, `ws-${process.pid}-${++n}`);
+  await fs.mkdir(ws, { recursive: true });
+});
+afterEach(async () => {
+  await fs.rm(ws, { recursive: true, force: true });
+});
+
+describe("ToolHost.typeCode", () => {
+  it("types gradually, then writes the file", async () => {
+    const t = setup();
+    const result = await t.run(t.host.typeCode({ path: "src/a.js", code: "const a = 1;\n", explanation: "Defining a." }));
+    expect(result).toBe("typed 13 chars into src/a.js");
+    expect(await fs.readFile(path.join(ws, "src/a.js"), "utf8")).toBe("const a = 1;\n");
+    const inserts = t.ui.of("editor_insert");
+    expect(inserts.length).toBeGreaterThan(5);
+    expect(inserts.map((m) => m.text).join("")).toBe("const a = 1;\n");
+    expect(t.ui.of("editor_saved")[0]?.content).toBe("const a = 1;\n");
+    expect(t.ui.transcriptLog).toContainEqual({ role: "agent", text: "Defining a." });
+  });
+
+  it("append mode adds to the existing content", async () => {
+    await fs.writeFile(path.join(ws, "a.js"), "line1\n");
+    const t = setup({ speed: 0 });
+    await t.run(t.host.typeCode({ path: "a.js", code: "line2\n", explanation: "", mode: "append" }));
+    expect(await fs.readFile(path.join(ws, "a.js"), "utf8")).toBe("line1\nline2\n");
+    expect(t.ui.of("editor_insert")[0]).toMatchObject({ at: 6, text: "line2\n" });
+  });
+
+  it("interruption mid-typing stops, rolls the editor back and leaves the file untouched", async () => {
+    await fs.writeFile(path.join(ws, "a.js"), "ORIGINAL\n");
+    const t = setup();
+    const p = t.host.typeCode({ path: "a.js", code: "x".repeat(200), explanation: "Typing lots of x." });
+    await settle();
+    await t.clock.advance(1000);
+    await settle();
+    expect(t.router.state).toBe("tool");
+    const typedSoFar = t.ui.of("editor_insert").length;
+    expect(typedSoFar).toBeGreaterThan(3);
+    expect(t.router.onUtterance("why so many x?")).toBe("interrupted");
+    const result = await t.run(p);
+    expect(result).toMatch(/^INTERRUPTED by the navigator\. Their words: "why so many x\?"\. The edit to a\.js was NOT applied/);
+    expect(t.ui.of("editor_insert").length).toBeLessThan(200);
+    expect(t.ui.of("editor_rollback")).toEqual([{ type: "editor_rollback", path: "a.js", content: "ORIGINAL\n" }]);
+    expect(t.ui.of("speech_stop").length).toBeGreaterThan(0);
+    expect(await fs.readFile(path.join(ws, "a.js"), "utf8")).toBe("ORIGINAL\n");
+    expect(t.router.state).toBe("thinking");
+  });
+
+  it("an utterance queued while thinking cancels the tool before it starts", async () => {
+    const t = setup();
+    t.router.onUtterance("hold on");
+    const result = await t.run(t.host.typeCode({ path: "a.js", code: "abc", explanation: "x" }));
+    expect(result).toMatch(/^INTERRUPTED.*"hold on"/);
+    expect(t.ui.of("editor_insert")).toEqual([]);
+    await expect(fs.stat(path.join(ws, "a.js"))).rejects.toThrow();
+  });
+
+  it("rejects paths escaping the workspace", async () => {
+    const t = setup();
+    expect(await t.host.typeCode({ path: "../evil.js", code: "x", explanation: "" })).toMatch(/^ERROR: .*outside the workspace/);
+  });
+
+  it("Stop cancels with an ABORTED result", async () => {
+    const t = setup();
+    const p = t.host.typeCode({ path: "a.js", code: "y".repeat(100), explanation: "" });
+    await settle();
+    await t.clock.advance(500);
+    t.host.cancelActive();
+    expect(await t.run(p)).toMatch(/^ABORTED/);
+  });
+});
+
+describe("ToolHost.replaceCode", () => {
+  it("highlights, deletes and retypes exactly one occurrence", async () => {
+    await fs.writeFile(path.join(ws, "a.js"), "let a = 1;\nlet b = 2;\n");
+    const t = setup({ speed: 40 });
+    const r = await t.run(t.host.replaceCode({ path: "a.js", find: "let b = 2;", replace: "const b = 3;", explanation: "Make b const." }));
+    expect(r).toMatch(/^replaced 10 chars with 12 chars/);
+    expect(await fs.readFile(path.join(ws, "a.js"), "utf8")).toBe("let a = 1;\nconst b = 3;\n");
+    expect(t.ui.of("editor_highlight")[0]).toMatchObject({ from: 11, to: 21 });
+    expect(t.ui.of("editor_delete").reduce((s, m) => s + (m.to - m.from), 0)).toBe(10);
+    expect(t.ui.of("editor_insert").map((m) => m.text).join("")).toBe("const b = 3;");
+  });
+
+  it("errors when find is missing or ambiguous", async () => {
+    await fs.writeFile(path.join(ws, "a.js"), "x\nx\n");
+    const t = setup();
+    expect(await t.host.replaceCode({ path: "a.js", find: "y", replace: "z", explanation: "" })).toMatch(/^ERROR: .*not found/);
+    expect(await t.host.replaceCode({ path: "a.js", find: "x", replace: "z", explanation: "" })).toMatch(/^ERROR: .*2 times/);
+    expect(await t.host.replaceCode({ path: "nope.js", find: "x", replace: "z", explanation: "" })).toMatch(/does not exist/);
+  });
+
+  it("interruption rolls back to the original file content", async () => {
+    await fs.writeFile(path.join(ws, "a.js"), "AAAA\nBBBB\n");
+    const t = setup({ speed: 10 });
+    const p = t.host.replaceCode({ path: "a.js", find: "BBBB", replace: "CCCCCCCCCCCCCCCCCCCC", explanation: "" });
+    await settle();
+    await t.clock.advance(2500);
+    await settle();
+    t.router.onUtterance("stop that");
+    expect(await t.run(p)).toMatch(/^INTERRUPTED/);
+    const rb = t.ui.of("editor_rollback");
+    expect(rb[rb.length - 1]?.content).toBe("AAAA\nBBBB\n");
+    expect(await fs.readFile(path.join(ws, "a.js"), "utf8")).toBe("AAAA\nBBBB\n");
+  });
+});
+
+describe("ToolHost.say / askNavigator / runCommand", () => {
+  it("say waits for the browser to report speech done", async () => {
+    const t = setup({ muted: false });
+    let result: string | undefined;
+    void t.host.say({ text: "Hello navigator." }).then((r) => (result = r));
+    await settle();
+    const speak = t.ui.of("speak")[0]!;
+    expect(speak.text).toBe("Hello navigator.");
+    await t.clock.advance(1000);
+    expect(result).toBeUndefined();
+    t.speech.done(speak.id);
+    await settle();
+    expect(result).toBe("said");
+  });
+
+  it("say interrupted by the navigator stops speech and reports their words", async () => {
+    const t = setup({ muted: false });
+    const p = t.host.say({ text: "A long explanation." });
+    await settle();
+    t.router.onUtterance("quick question");
+    expect(await t.run(p)).toMatch(/^INTERRUPTED by the navigator while you were speaking\. Their words: "quick question"/);
+    expect(t.ui.of("speech_stop").length).toBeGreaterThan(0);
+  });
+
+  it("text-only say resolves after a reading-time delay", async () => {
+    const t = setup({ muted: true });
+    expect(await t.run(t.host.say({ text: "one two three" }))).toBe("said");
+    expect(t.clock.now()).toBeGreaterThanOrEqual(400);
+  });
+
+  it("ask_navigator returns the next utterance as the answer", async () => {
+    const t = setup();
+    const p = t.host.askNavigator({ question: "Tabs or spaces?" });
+    await t.clock.advance(2000);
+    await settle();
+    expect(t.router.state).toBe("asking");
+    expect(t.ui.of("waiting_for_navigator")[0]?.question).toBe("Tabs or spaces?");
+    expect(t.router.onUtterance("spaces")).toBe("answered");
+    expect(await p).toBe('The navigator answered: "spaces"');
+  });
+
+  it("ask_navigator: barging in during the question counts as the answer", async () => {
+    const t = setup();
+    const p = t.host.askNavigator({ question: "Should I add tests for every edge case now?" });
+    await settle();
+    t.router.onUtterance("yes");
+    expect(await t.run(p)).toBe('The navigator answered: "yes"');
+  });
+
+  it("run_command returns exit code and output", async () => {
+    const t = setup({ speed: 0 });
+    const r = await t.run(t.host.runCommand({ command: "echo hi && exit 3", explanation: "" }), 50, 400);
+    expect(r).toMatch(/exit code 3/);
+    expect(r).toMatch(/hi/);
+    expect(t.ui.of("term_exit")[0]).toMatchObject({ code: 3, killed: false });
+  });
+
+  it("run_command interrupted kills the process", async () => {
+    const t = setup({ speed: 0 });
+    const p = t.host.runCommand({ command: "sleep 30", explanation: "" });
+    for (let i = 0; i < 40 && t.ui.of("term_start").length === 0; i++) {
+      await settle();
+      await t.clock.advance(50);
+    }
+    await new Promise((r) => setTimeout(r, 100));
+    t.router.onUtterance("too slow");
+    const r = await t.run(p, 50, 400);
+    expect(r).toMatch(/^INTERRUPTED.*"too slow".*was killed/);
+    expect(t.ui.of("term_exit")[0]?.killed).toBe(true);
+  });
+});
