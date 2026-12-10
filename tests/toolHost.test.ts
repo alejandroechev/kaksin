@@ -94,24 +94,54 @@ describe("ToolHost.typeCode", () => {
     expect(t.ui.of("editor_insert")[0]).toMatchObject({ at: 6, text: "line2\n" });
   });
 
-  it("interruption mid-typing stops, rolls the editor back and leaves the file untouched", async () => {
+  it("interruption mid-typing stops and saves the part typed so far, telling the agent what remains", async () => {
     await fs.writeFile(path.join(ws, "a.js"), "ORIGINAL\n");
     const t = setup();
-    const p = t.host.typeCode({ path: "a.js", code: "x".repeat(200), explanation: "Typing lots of x." });
+    const code = "abcdefghij".repeat(20);
+    const p = t.host.typeCode({ path: "a.js", code, explanation: "Typing the alphabet." });
     await settle();
     await t.clock.advance(1000);
     await settle();
     expect(t.router.state).toBe("tool");
-    const typedSoFar = t.ui.of("editor_insert").length;
-    expect(typedSoFar).toBeGreaterThan(3);
-    expect(t.router.onUtterance("why so many x?")).toBe("interrupted");
+    expect(t.ui.of("editor_insert").length).toBeGreaterThan(3);
+    expect(t.router.onUtterance("why so many letters?")).toBe("interrupted");
     const result = await t.run(p);
-    expect(result).toMatch(/^INTERRUPTED by the navigator\. Their words: "why so many x\?"\. The edit to a\.js was NOT applied/);
-    expect(t.ui.of("editor_insert").length).toBeLessThan(200);
-    expect(t.ui.of("editor_rollback")).toEqual([{ type: "editor_rollback", path: "a.js", content: "ORIGINAL\n" }]);
+    const typed = t.ui.of("editor_insert").map((m) => m.text).join("");
+    expect(typed.length).toBeGreaterThan(0);
+    expect(typed.length).toBeLessThan(code.length);
+    expect(result).toMatch(/^INTERRUPTED by the navigator\. Their words: "why so many letters\?"\. The edit to a\.js was PARTLY applied and saved/);
+    expect(result).toContain(`${typed.length} of ${code.length} characters`);
+    expect(result).toContain(`<<<REMAINING\n${code.slice(typed.length)}\nREMAINING>>>`);
+    expect(result).toContain('mode "append"');
+    expect(t.ui.of("editor_rollback")).toEqual([]);
+    expect(t.ui.of("editor_saved").at(-1)).toMatchObject({ path: "a.js", content: typed });
     expect(t.ui.of("speech_stop").length).toBeGreaterThan(0);
-    expect(await fs.readFile(path.join(ws, "a.js"), "utf8")).toBe("ORIGINAL\n");
+    expect(await fs.readFile(path.join(ws, "a.js"), "utf8")).toBe(typed);
     expect(t.router.state).toBe("thinking");
+  });
+
+  it("finishing an interrupted edit with append yields the full code", async () => {
+    const t = setup();
+    const code = "line one\nline two\nline three\n".repeat(4);
+    const p = t.host.typeCode({ path: "a.js", code, explanation: "" });
+    await settle();
+    await t.clock.advance(800);
+    await settle();
+    t.router.onUtterance("hmm");
+    const result = await t.run(p);
+    const remaining = /<<<REMAINING\n([\s\S]*)\nREMAINING>>>/.exec(result)?.[1] ?? "";
+    await t.run(t.host.typeCode({ path: "a.js", code: remaining, explanation: "", mode: "append" }));
+    expect(await fs.readFile(path.join(ws, "a.js"), "utf8")).toBe(code);
+  });
+
+  it("an interruption before anything was typed leaves the file untouched", async () => {
+    await fs.writeFile(path.join(ws, "a.js"), "ORIGINAL\n");
+    const t = setup();
+    const p = t.host.typeCode({ path: "a.js", code: "x".repeat(50), explanation: "" });
+    await settle();
+    t.router.onUtterance("wait");
+    expect(await t.run(p)).toMatch(/The edit to a\.js was NOT applied/);
+    expect(await fs.readFile(path.join(ws, "a.js"), "utf8")).toBe("ORIGINAL\n");
   });
 
   it("an utterance queued while thinking cancels the tool before it starts", async () => {
@@ -158,17 +188,37 @@ describe("ToolHost.replaceCode", () => {
     expect(await t.host.replaceCode({ path: "nope.js", find: "x", replace: "z", explanation: "" })).toMatch(/does not exist/);
   });
 
-  it("interruption rolls back to the original file content", async () => {
-    await fs.writeFile(path.join(ws, "a.js"), "AAAA\nBBBB\n");
+  it("interruption saves the partly applied replacement and says how to finish it", async () => {
+    await fs.writeFile(path.join(ws, "a.js"), "AAAA\nBBBB\nDDDD\n");
     const t = setup({ speed: 10 });
-    const p = t.host.replaceCode({ path: "a.js", find: "BBBB", replace: "CCCCCCCCCCCCCCCCCCCC", explanation: "" });
+    const replace = "CCCCCCCCCCCCCCCCCCCC";
+    const p = t.host.replaceCode({ path: "a.js", find: "BBBB", replace, explanation: "" });
     await settle();
     await t.clock.advance(2500);
     await settle();
     t.router.onUtterance("stop that");
-    expect(await t.run(p)).toMatch(/^INTERRUPTED/);
-    const rb = t.ui.of("editor_rollback");
-    expect(rb[rb.length - 1]?.content).toBe("AAAA\nBBBB\n");
+    const result = await t.run(p);
+    expect(result).toMatch(/^INTERRUPTED.*PARTLY applied and saved/);
+    const region = /<<<PARTIAL\n([\s\S]*)\nPARTIAL>>>/.exec(result)?.[1] ?? "";
+    const onDisk = await fs.readFile(path.join(ws, "a.js"), "utf8");
+    expect(onDisk).toBe(`AAAA\n${region}\nDDDD\n`);
+    expect(onDisk).not.toBe("AAAA\nBBBB\nDDDD\n");
+    expect(result).toContain(`<<<REPLACE\n${replace}\nREPLACE>>>`);
+    expect(t.ui.of("editor_rollback")).toEqual([]);
+    // Following the instructions finishes the edit.
+    expect(await t.run(t.host.replaceCode({ path: "a.js", find: region, replace, explanation: "" }))).toMatch(/^replaced/);
+    expect(await fs.readFile(path.join(ws, "a.js"), "utf8")).toBe(`AAAA\n${replace}\nDDDD\n`);
+  });
+
+  it("Stop still rolls a replacement back", async () => {
+    await fs.writeFile(path.join(ws, "a.js"), "AAAA\nBBBB\n");
+    const t = setup({ speed: 10 });
+    const p = t.host.replaceCode({ path: "a.js", find: "BBBB", replace: "C".repeat(60), explanation: "" });
+    await settle();
+    await t.clock.advance(2500);
+    await settle();
+    t.host.cancelActive();
+    expect(await t.run(p)).toMatch(/^ABORTED/);
     expect(await fs.readFile(path.join(ws, "a.js"), "utf8")).toBe("AAAA\nBBBB\n");
   });
 });

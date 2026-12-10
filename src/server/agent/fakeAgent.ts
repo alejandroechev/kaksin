@@ -32,6 +32,26 @@ export function interruptionWords(result: string): string | undefined {
 }
 
 /**
+ * How to finish an edit an interruption left partly applied, from the tool result's
+ * instructions: "done" when it was fully applied, undefined when it should be redone.
+ */
+export function continuation(result: string, tools: ToolHost): (() => Promise<string>) | "done" | undefined {
+  if (/was fully (typed|applied) and saved/.test(result)) return "done";
+  const file = /The edit to (\S+) was PARTLY applied/.exec(result)?.[1];
+  if (!file) return undefined;
+  const remaining = /<<<REMAINING\n([\s\S]*)\nREMAINING>>>/.exec(result)?.[1];
+  if (remaining !== undefined) {
+    return () => tools.typeCode({ path: file, code: remaining, explanation: "Picking up where I left off.", mode: "append" });
+  }
+  const region = /<<<PARTIAL\n([\s\S]*)\nPARTIAL>>>/.exec(result)?.[1];
+  const replace = /<<<REPLACE\n([\s\S]*)\nREPLACE>>>/.exec(result)?.[1];
+  if (region !== undefined && replace !== undefined) {
+    return () => tools.replaceCode({ path: file, find: region, replace, explanation: "Finishing that change." });
+  }
+  return undefined;
+}
+
+/**
  * Scripted driver for UI development and E2E tests. Exercises every tool the real
  * agent has (say → type_code → ask_navigator → replace_code → run_command) and reacts
  * to interruptions like the real agent is instructed to: answer, then redo the step.
@@ -76,7 +96,8 @@ export class FakeAgent implements DriverAgent {
   }
 
   /** Run a tool; on interruption answer briefly and redo. Returns false when aborted. */
-  private async step(name: string, call: () => Promise<string>): Promise<string | false> {
+  private async step(name: string, first: () => Promise<string>): Promise<string | false> {
+    let call = first;
     for (let attempt = 0; attempt < 5; attempt++) {
       if (this.aborted) return false;
       await sleep(this.thinkMs);
@@ -90,6 +111,11 @@ export class FakeAgent implements DriverAgent {
       const answer = await this.tools.say({ text: `Good point. You said: ${words}. Let me keep that in mind and continue where I was.` });
       this.log.push(`say(answer): ${answer.split("\n")[0]}`);
       if (answer.startsWith("ABORTED")) return false;
+      // Follow the result's instructions, as the real driver is told to: a partly applied
+      // edit is finished from where it stopped; a fully applied one needs nothing more.
+      const next = continuation(result, this.tools);
+      if (next === "done") return result;
+      if (next) call = next;
     }
     return false;
   }

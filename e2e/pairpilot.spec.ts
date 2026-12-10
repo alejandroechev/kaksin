@@ -118,24 +118,25 @@ test("start screen → code typed gradually, explained, saved; ask_navigator ans
   await page.screenshot({ path: path.join(SHOTS, "04-finished.png") });
 });
 
-test("interrupting mid-typing by voice stops typing, rolls back, answers, then redoes the edit", async ({ page }) => {
+test("interrupting mid-typing by voice stops typing, keeps and saves the partial edit, answers, then finishes it", async ({ page }) => {
   const ws = await freshWorkspace("interrupt");
   await startSession(page, ws, "Build FizzBuzz", 30);
   await expect.poll(async () => (await editorText(page)).length, { timeout: 20_000 }).toBeGreaterThan(60);
 
   await speak(page, "wait why do you check fifteen first");
-  // Typing stopped and the partial edit was rolled back (new file → empty).
-  await expect.poll(() => editorText(page), { timeout: 5_000 }).toBe("");
   await expect(page.locator(".msg.interrupt")).toContainText("wait why do you check fifteen first");
-  await page.waitForTimeout(400);
-  expect((await editorText(page)).length).toBeLessThan(5);
-  await expect(fs.stat(path.join(ws, "fizzbuzz.js"))).rejects.toThrow();
+  // Typing stopped, and what was typed so far stays in the editor and is saved to disk.
+  const kept = await editorText(page);
+  expect(kept.length).toBeGreaterThan(60);
+  expect(FAKE_FIZZBUZZ.startsWith(kept)).toBe(true);
+  await expect.poll(() => fs.readFile(path.join(ws, "fizzbuzz.js"), "utf8").catch(() => ""), { timeout: 5_000 }).toBe(kept);
 
   // The agent answers (spoken) …
   await expect(page.locator(".msg.agent", { hasText: "You said: wait why do you check fifteen first" })).toBeVisible();
+  // … while the partial code stays put.
+  expect((await editorText(page)).startsWith(kept)).toBe(true);
   await page.screenshot({ path: path.join(SHOTS, "03-interruption.png") });
-  // … then redoes the interrupted edit.
-  await expect.poll(async () => (await editorText(page)).length, { timeout: 20_000 }).toBeGreaterThan(10);
+  // … then finishes the edit from where it stopped (it never shrinks back to empty).
   await expect.poll(() => editorText(page), { timeout: 40_000 }).toBe(FAKE_FIZZBUZZ);
   await expect.poll(() => fs.readFile(path.join(ws, "fizzbuzz.js"), "utf8").catch(() => ""), { timeout: 10_000 }).toBe(FAKE_FIZZBUZZ);
 });

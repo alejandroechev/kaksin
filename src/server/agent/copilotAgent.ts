@@ -39,7 +39,7 @@ export function buildTools(opts: AgentCreateOptions) {
     }),
     defineTool("type_code", {
       description:
-        "Type code into a workspace file at human pace while speaking `explanation` aloud, then save it. mode 'overwrite' (default) replaces the whole file with `code`; mode 'append' adds `code` to the end. Keep each call to roughly 5–40 lines. Returns 'typed N chars into <path>' or an INTERRUPTED message (then the edit was NOT applied).",
+        "Type code into a workspace file at human pace while speaking `explanation` aloud, then save it. mode 'overwrite' (default) replaces the whole file with `code`; mode 'append' adds `code` to the end. Keep each call to roughly 5–40 lines. Returns 'typed N chars into <path>' or an INTERRUPTED message (the part typed so far is usually saved; the message says how to finish).",
       parameters: z.object({
         path: z.string().describe("File path relative to the workspace root."),
         code: z.string().describe("The exact code to type."),
@@ -51,7 +51,7 @@ export function buildTools(opts: AgentCreateOptions) {
     }),
     defineTool("replace_code", {
       description:
-        "Replace an exact snippet in an existing workspace file: highlights `find`, speaks `explanation`, deletes the snippet visibly and types `replace` at human pace, then saves. `find` must occur exactly once (copy it exactly, including indentation). Returns an error if not found exactly once, or an INTERRUPTED message (edit NOT applied).",
+        "Replace an exact snippet in an existing workspace file: highlights `find`, speaks `explanation`, deletes the snippet visibly and types `replace` at human pace, then saves. `find` must occur exactly once (copy it exactly, including indentation). Returns an error if not found exactly once, or an INTERRUPTED message (the part done so far is usually saved; the message says how to finish).",
       parameters: z.object({
         path: z.string().describe("File path relative to the workspace root."),
         find: z.string().describe("Exact existing text to replace (must match exactly once)."),

@@ -79,18 +79,20 @@ describe("PairSession with the FakeAgent", () => {
     expect(h.messages.filter((m) => m.type === "term_data").map((m) => (m as { data: string }).data).join("")).toContain("FizzBuzz");
   });
 
-  it("interrupting mid-typing makes the driver answer and redo the edit", async () => {
+  it("interrupting mid-typing keeps the partial edit; the driver answers and finishes it", async () => {
     const h = harness({ speed: 18, muted: true });
     await h.session.start();
     await waitFor(() => h.messages.filter((m) => m.type === "editor_insert").length > 3);
     h.session.utterance("why check fifteen first?");
     await waitFor(() => h.session.router.state === "asking");
     const log = h.agent().log;
-    expect(log[1]).toMatch(/^type_code: INTERRUPTED/);
+    expect(log[1]).toMatch(/^type_code: INTERRUPTED.*PARTLY applied and saved/);
     expect(log[2]).toBe("say(answer): said");
-    expect(log[3]).toMatch(/^type_code: typed/);
+    // It finishes from where it stopped: appends only the remaining code.
+    expect(log[3]).toMatch(/^type_code: typed \d+ chars into fizzbuzz\.js/);
+    expect(Number(/typed (\d+)/.exec(log[3] ?? "")?.[1])).toBeLessThan(FAKE_FIZZBUZZ.length);
     expect(h.transcript.some((t) => t.role === "agent" && t.text.includes("why check fifteen first?"))).toBe(true);
-    expect(h.messages.some((m) => m.type === "editor_rollback")).toBe(true);
+    expect(h.messages.some((m) => m.type === "editor_rollback")).toBe(false);
     expect(await fs.readFile(path.join(ws, "fizzbuzz.js"), "utf8")).toBe(FAKE_FIZZBUZZ);
     await h.session.stop();
   });

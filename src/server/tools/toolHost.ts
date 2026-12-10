@@ -72,6 +72,10 @@ export const ABORTED_RESULT = "ABORTED: the navigator pressed Stop. Do not conti
 export function interruptedEdit(utterance: string, file: string): string {
   return `INTERRUPTED by the navigator. Their words: "${utterance}". The edit to ${file} was NOT applied. Answer them with say (briefly), then continue — redo the edit if still appropriate.`;
 }
+/** An interruption that left a partly applied (and saved) edit: `progress` says what was done and how to finish. */
+export function interruptedPartialEdit(utterance: string, progress: string): string {
+  return `INTERRUPTED by the navigator. Their words: "${utterance}". ${progress} Answer them with say (briefly), then continue — finish the edit as described if it is still appropriate, or adjust it to what they said.`;
+}
 export function interruptedSay(utterance: string): string {
   return `INTERRUPTED by the navigator while you were speaking. Their words: "${utterance}". Answer them with say (briefly), then continue the task.`;
 }
@@ -169,8 +173,9 @@ export class ToolHost {
     const rel = normalizeRel(args.path);
     const mode = args.mode === "append" ? "append" : "overwrite";
     const code = String(args.code ?? "");
+    let progress: string | undefined;
     return this.paced(
-      (u) => interruptedEdit(u, rel),
+      (u) => (progress ? interruptedPartialEdit(u, progress) : interruptedEdit(u, rel)),
       async (run) => {
         const original = await readOrEmpty(abs);
         const base = mode === "append" ? original : "";
@@ -199,6 +204,19 @@ export class ToolHost {
           await speaking;
         }
         if (run.signal.aborted || typed < code.length) {
+          // An interruption keeps what was typed so far: it is saved and the agent finishes it.
+          // Stop (cancel) and an edit with nothing typed still roll back.
+          if (run.utterance !== undefined && !run.cancelReason && typed > 0) {
+            await fs.mkdir(path.dirname(abs), { recursive: true });
+            await fs.writeFile(abs, live.current, "utf8");
+            ui.broadcast({ type: "editor_saved", path: rel, content: live.current });
+            ui.filesChanged();
+            progress =
+              typed >= code.length
+                ? `The edit to ${rel} was fully typed and saved.`
+                : `The edit to ${rel} was PARTLY applied and saved: ${typed} of ${code.length} characters were typed. The code NOT yet typed is:\n<<<REMAINING\n${code.slice(typed)}\nREMAINING>>>\nTo finish it, call type_code on ${rel} with mode "append" and that remaining code.`;
+            return "partly applied";
+          }
           ui.broadcast({ type: "editor_rollback", path: rel, content: live.rollback() });
           return "rolled back";
         }
@@ -229,8 +247,9 @@ export class ToolHost {
     if (!found.ok) return `ERROR: ${found.error}`;
     const find = String(args.find);
     const replace = String(args.replace ?? "");
+    let progress: string | undefined;
     return this.paced(
-      (u) => interruptedEdit(u, rel),
+      (u) => (progress ? interruptedPartialEdit(u, progress) : interruptedEdit(u, rel)),
       async (run) => {
         const { ui } = this.deps;
         const live = new LiveEdit(rel, original);
@@ -270,6 +289,20 @@ export class ToolHost {
           await speaking;
         }
         if (run.signal.aborted || typed < replace.length) {
+          const deleted = find.length - (end - from);
+          // The edited spot now holds the typed part of `replace` followed by what is left of `find`.
+          const region = live.current.slice(from, end + typed);
+          const keep = run.utterance !== undefined && !run.cancelReason && (deleted > 0 || typed > 0) && region.length > 0;
+          if (keep && (await readOrEmpty(abs)) === original) {
+            await fs.writeFile(abs, live.current, "utf8");
+            ui.broadcast({ type: "editor_saved", path: rel, content: live.current });
+            ui.filesChanged();
+            progress =
+              typed >= replace.length
+                ? `The edit to ${rel} was fully applied and saved.`
+                : `The edit to ${rel} was PARTLY applied and saved: ${deleted} of ${find.length} characters of the old snippet were removed and ${typed} of ${replace.length} characters of the new code were typed. That spot in the file now reads exactly:\n<<<PARTIAL\n${region}\nPARTIAL>>>\nTo finish it, call replace_code on ${rel} with find set to exactly that text and replace set to the full new code:\n<<<REPLACE\n${replace}\nREPLACE>>>`;
+            return "partly applied";
+          }
           ui.broadcast({ type: "editor_rollback", path: rel, content: live.rollback() });
           return "rolled back";
         }

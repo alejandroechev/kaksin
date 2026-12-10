@@ -2,7 +2,7 @@
 
 **Voice-based pair programming where the AI is the driver and you are the navigator.**
 
-PairPilot's driver is a GitHub Copilot agent (via the [Copilot SDK](https://www.npmjs.com/package/@github/copilot-sdk)). It writes code into a shared editor **at human pace** — character by character, with natural jitter and pauses — while **explaining out loud** what it is doing and why. You watch, listen, and can **interrupt by voice at any moment**: the typing stops, the half-typed edit is rolled back, the driver answers you, then carries on (redoing the edit if it still makes sense). At natural decision points it asks you, and waits for your spoken answer.
+PairPilot's driver is a GitHub Copilot agent (via the [Copilot SDK](https://www.npmjs.com/package/@github/copilot-sdk)). It writes code into a shared editor **at human pace** — character by character, with natural jitter and pauses — while **explaining out loud** what it is doing and why. You watch, listen, and can **interrupt by voice at any moment**: the typing stops, what it has typed so far is kept and saved, the driver answers you, then finishes the edit from where it stopped (or adjusts it to what you said). At natural decision points it asks you, and waits for your spoken answer.
 
 ![Mid-typing](docs/screenshots/02-mid-typing.png)
 
@@ -47,11 +47,11 @@ Environment variables: `PAIRPILOT_PORT` (default 4317), `PAIRPILOT_AGENT=fake` (
 - **Interrupt any time.** What happens depends on what the driver is doing:
   | Driver is… | Your utterance… |
   | --- | --- |
-  | typing / speaking / running a command | stops it immediately; the partial edit is rolled back in the editor (the file on disk is untouched), the command is killed, and the driver receives `INTERRUPTED by the navigator. Their words: "…"`. It answers you briefly, then continues — redoing the edit if appropriate. |
+  | typing / speaking / running a command | stops it immediately; the part of the edit typed so far stays in the editor and is saved to disk, the command is killed, and the driver receives `INTERRUPTED by the navigator. Their words: "…"` plus exactly what was applied and how to finish it (the code still to append, or the partial text to replace). It answers you briefly, then finishes the edit. An edit interrupted before anything was typed is simply not applied. |
   | asking you a question | is the answer. |
   | thinking (no tool running) | is queued and delivered before its next step (that step is cancelled), or as a new message if the turn ends first. |
   | idle | starts a new turn. |
-- **Pause / Resume** freezes typing and speech mid-sentence; **Stop** aborts the turn (the in-flight edit is rolled back).
+- **Pause / Resume** freezes typing and speech mid-sentence; **Stop** aborts the turn (unlike an interruption, the in-flight edit is rolled back). To just hold on for a moment, use **Pause**, not your voice.
 - **Mute** switches to text-only: narration appears in the transcript and tools wait a reading-time delay (~200 wpm) instead of the voice.
 - **Speed** slider: 5–80 characters/second (default 18, human-like) or **Instant**. **Rate** and **Voice** control the speech (defaults to Samantha / Daniel / Google US English when available).
 - The editor **follows the driver** by default; click any file in the list to look around (read-only) and re-check **Follow agent** to jump back.
@@ -98,7 +98,7 @@ flowchart LR
 Key ideas:
 
 - **Pacing is the tool handler.** The SDK waits for a custom tool's handler to resolve, so `type_code` resolves only after the code was typed out (and the explanation spoken). The pacing engine (`src/server/core/pacing.ts`) emits chunks at the configured characters/second with jitter and pauses after newlines/punctuation, batching into ≥30 ms UI ticks.
-- **Edits are live but transactional.** Typing streams `editor_insert` / `editor_delete` events to the browser; the file is written to disk only when the edit completes. On interruption or Stop the editor gets an `editor_rollback` with the on-disk content.
+- **Edits are live but transactional.** Typing streams `editor_insert` / `editor_delete` events to the browser; the file is written to disk when the edit completes, or with the part typed so far when you interrupt (the tool result then tells the driver how to finish: `type_code` in append mode with the remaining code, or `replace_code` on the partial text). Stop rolls the editor back to the on-disk content with `editor_rollback`.
 - **One voice, one caret.** Models sometimes issue parallel tool calls; the ToolHost runs them strictly one at a time in request order, and calls requested before an interruption are answered with `SKIPPED: …` instead of running on a stale plan.
 - **Restricted driver.** The Copilot session only has read-only built-ins (`view`, `glob`, `grep`) plus PairPilot's five tools, so every write and command goes through the paced, interruptible, visible path. Paths are resolved inside the workspace; anything escaping it is rejected.
 - **Same interface, two drivers.** `CopilotAgent` and the scripted `FakeAgent` implement `DriverAgent` and share the ToolHost, so the UI and E2E tests exercise the real tool behaviour without network access.
@@ -107,8 +107,8 @@ Source map: `src/server/core` (pure logic: pacing, clock/pause gate, edits, path
 
 ## Tests
 
-- **Unit (Vitest, `npm test`)** — pacing (fake clock: timing, punctuation/newline pauses, batching, pause/resume, instant mode, abort), edits (exactly-once replace, rollback), path safety, interruption router (all four driver states + Stop), ToolHost (gradual typing, rollback on interrupt, queued interrupts, parallel-call serialization, `ask_navigator`, commands incl. kill), sentence splitting, echo filter, and full FakeAgent sessions.
-- **E2E (Playwright, `npm run e2e`)** — `SpeechRecognition` and `speechSynthesis` are replaced via `addInitScript` with fakes the test drives. Covers: gradual typing (editor length sampled repeatedly and seen to grow), spoken explanation in the transcript, file written to disk, voice interruption mid-typing → typing stops + rollback + spoken answer + redo, `ask_navigator` answered by voice and by text, idle follow-up, Stop, Pause/Resume, hands-free echo filter + barge-in, unsupported-browser banner. It also writes the screenshots in `docs/screenshots/`.
+- **Unit (Vitest, `npm test`)** — pacing (fake clock: timing, punctuation/newline pauses, batching, pause/resume, instant mode, abort), edits (exactly-once replace, rollback), path safety, interruption router (all four driver states + Stop), ToolHost (gradual typing, partial edits saved on interrupt and finished by append/replace, rollback on Stop, queued interrupts, parallel-call serialization, `ask_navigator`, commands incl. kill), sentence splitting, echo filter, and full FakeAgent sessions.
+- **E2E (Playwright, `npm run e2e`)** — `SpeechRecognition` and `speechSynthesis` are replaced via `addInitScript` with fakes the test drives. Covers: gradual typing (editor length sampled repeatedly and seen to grow), spoken explanation in the transcript, file written to disk, voice interruption mid-typing → typing stops + partial edit kept and saved + spoken answer + the edit finished from where it stopped, `ask_navigator` answered by voice and by text, idle follow-up, Stop, Pause/Resume, hands-free echo filter + barge-in, unsupported-browser banner. It also writes the screenshots in `docs/screenshots/`.
 - **Real SDK smoke (`npm run smoke:real`)** — starts the server with the real Copilot driver and drives it over the WebSocket like the browser (simulated TTS completion, 120 cps typing), injects a spoken question after 12 incremental editor updates of the first edit, answers any `ask_navigator`, and asserts: a `say`, a paced `type_code` with many incremental updates, edits never overlapping, an `INTERRUPTED` tool result followed by a spoken answer, both files on disk, and `node --test` exiting 0. The latest run is in [`docs/smoke-real-transcript.md`](docs/smoke-real-transcript.md).
 
 ## Notes on the Copilot SDK
