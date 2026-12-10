@@ -2,6 +2,7 @@ import "./styles.css";
 import { CodeEditor } from "./editor";
 import { Speaker, pickDefaultVoice } from "./tts";
 import { Listener } from "./stt";
+import { listedFiles } from "./workFiles";
 import type { AgentStatus, ClientMessage, ModelInfo, ServerMessage, TranscriptEntry } from "../shared/protocol";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -27,6 +28,8 @@ const state = {
   sessionActive: false,
   agentDoc: null as { path: string; text: string; caret: number | null } | null,
   files: [] as string[],
+  /** Files mid-work: the one being typed (maybe not on disk yet) and partly edited ones. */
+  work: { editing: null as string | null, unfinished: [] as string[] },
   defaultModel: "",
   models: [] as ModelInfo[],
   lastSpeed: 18,
@@ -165,13 +168,24 @@ function addTranscript(entry: TranscriptEntry): void {
 
 function renderFiles(): void {
   const ul = $("file-list");
+  const onDisk = new Set(state.files);
   ul.replaceChildren(
-    ...state.files.map((f) => {
+    ...listedFiles(state.files, state.work).map((f) => {
       const li = document.createElement("li");
       li.textContent = f;
-      li.title = f;
+      li.dataset.path = f;
+      const editing = f === state.work.editing;
+      const unfinished = state.work.unfinished.includes(f);
+      li.title = editing
+        ? `${f}: the driver is typing it${onDisk.has(f) ? "" : " (new, not saved yet)"}`
+        : unfinished
+          ? `${f}: partly edited, the driver will finish it`
+          : f;
       li.classList.toggle("active", f === editor.path);
       li.classList.toggle("agent", f === state.agentDoc?.path);
+      li.classList.toggle("editing", editing);
+      li.classList.toggle("unfinished", unfinished && !editing);
+      li.classList.toggle("virtual", !onDisk.has(f));
       li.onclick = () => {
         if (state.agentDoc?.path === f) {
           setFollow(true);
@@ -243,6 +257,8 @@ function handle(msg: ServerMessage): void {
       state.status = msg.status;
       state.paused = msg.paused;
       state.files = msg.files;
+      state.work = msg.work;
+      if (msg.liveDoc) state.agentDoc = { path: msg.liveDoc.path, text: msg.liveDoc.content, caret: msg.liveDoc.content.length };
       state.defaultModel = msg.defaultModel;
       if (!state.models.length) state.models = [{ id: msg.defaultModel, name: msg.defaultModel }];
       renderModels();
@@ -329,6 +345,10 @@ function handle(msg: ServerMessage): void {
     }
     case "files":
       state.files = msg.files;
+      renderFiles();
+      break;
+    case "work_files":
+      state.work = { editing: msg.editing, unfinished: msg.unfinished };
       renderFiles();
       break;
     case "file_content":

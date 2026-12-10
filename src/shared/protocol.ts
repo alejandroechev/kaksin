@@ -42,6 +42,11 @@ export type ClientMessage =
   | { type: "stop" }
   | { type: "open_file"; path: string };
 
+export interface WorkFiles {
+  editing: string | null;
+  unfinished: string[];
+}
+
 export type ServerMessage =
   | {
       type: "hello";
@@ -50,6 +55,9 @@ export type ServerMessage =
       session: SessionInfo | null;
       transcript: TranscriptEntry[];
       files: string[];
+      /** Files the driver is working on (see `work_files`), and the live content of the one being typed. */
+      work: WorkFiles;
+      liveDoc: { path: string; content: string } | null;
       defaultWorkspace: string;
       defaultModel: string;
       agentKind: "copilot" | "fake";
@@ -68,6 +76,8 @@ export type ServerMessage =
   | { type: "editor_rollback"; path: string; content: string }
   | { type: "editor_saved"; path: string; content: string }
   | { type: "files"; files: string[] }
+  /** Files mid-work: the one being typed right now (may not exist on disk yet), and files an interruption left partly edited. */
+  | ({ type: "work_files" } & WorkFiles)
   | { type: "file_content"; path: string; content: string | null }
   | { type: "term_start"; id: string; command: string }
   | { type: "term_data"; id: string; data: string }

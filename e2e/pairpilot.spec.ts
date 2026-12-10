@@ -141,6 +141,37 @@ test("interrupting mid-typing by voice stops typing, keeps and saves the partial
   await expect.poll(() => fs.readFile(path.join(ws, "fizzbuzz.js"), "utf8").catch(() => ""), { timeout: 10_000 }).toBe(FAKE_FIZZBUZZ);
 });
 
+test("files mid-work show in the file list: the new file being typed, then an unfinished one after an interruption", async ({ page }) => {
+  const ws = await freshWorkspace("workfiles");
+  await startSession(page, ws, "Build FizzBuzz", 30);
+  const item = page.locator('#file-list li[data-path="fizzbuzz.js"]');
+  // Not on disk yet, but listed as being typed.
+  await expect(item).toHaveClass(/editing/, { timeout: 20_000 });
+  await expect(item).toHaveClass(/virtual/);
+  await expect(fs.stat(path.join(ws, "fizzbuzz.js"))).rejects.toThrow();
+  await expect.poll(async () => (await editorText(page)).length, { timeout: 20_000 }).toBeGreaterThan(30);
+
+  // Navigate away to a real file and back to the virtual one: its live content is there and still growing.
+  await page.locator('#file-list li[data-path="package.json"]').click();
+  await expect(page.locator("#editor-path")).toHaveText("package.json");
+  await expect.poll(() => editorText(page)).toContain('"commonjs"');
+  await item.click();
+  await expect(page.locator("#editor-path")).toHaveText("fizzbuzz.js");
+  const before = (await editorText(page)).length;
+  expect(FAKE_FIZZBUZZ.startsWith(await editorText(page))).toBe(true);
+  await expect.poll(async () => (await editorText(page)).length, { timeout: 10_000 }).toBeGreaterThan(before);
+  await page.screenshot({ path: path.join(SHOTS, "05-file-being-typed.png") });
+
+  // An interruption saves the partial file and marks it unfinished until the driver completes it.
+  await speak(page, "hold on why fifteen");
+  await expect(item).toHaveClass(/unfinished/);
+  await expect(item).not.toHaveClass(/virtual/);
+  // While the driver appends the rest it shows as being typed; once saved it is a plain file again.
+  await expect(item).toHaveClass(/editing/, { timeout: 20_000 });
+  await expect(item).not.toHaveClass(/editing|unfinished/, { timeout: 40_000 });
+  expect(await fs.readFile(path.join(ws, "fizzbuzz.js"), "utf8")).toBe(FAKE_FIZZBUZZ);
+});
+
 test("typed questions use the same path: answer ask_navigator, then talk to an idle agent", async ({ page }) => {
   const ws = await freshWorkspace("text");
   await startSession(page, ws, "Build FizzBuzz", 0);

@@ -95,8 +95,20 @@ export class ToolHost {
   private chain: Promise<void> = Promise.resolve();
   private epoch = 0;
   private lastBreak: { kind: "interrupt" | "abort"; words: string } | undefined;
+  private editing: string | null = null;
+  private readonly unfinished = new Set<string>();
 
   constructor(private readonly deps: ToolHostDeps) {}
+
+  /** Tell the UI which files are mid-work: the one being typed and the partly edited ones. */
+  private setWork(editing: string | null, file?: string, unfinished?: boolean): void {
+    this.editing = editing;
+    if (file !== undefined) {
+      if (unfinished) this.unfinished.add(file);
+      else this.unfinished.delete(file);
+    }
+    this.deps.ui.broadcast({ type: "work_files", editing: this.editing, unfinished: [...this.unfinished].sort() });
+  }
 
   get workspace(): string {
     return this.deps.workspace;
@@ -185,6 +197,7 @@ export class ToolHost {
         ui.transcript("tool", `✎ typing ${rel}${mode === "append" ? " (append)" : ""}`);
         if (args.explanation?.trim()) ui.transcript("agent", args.explanation.trim());
         ui.broadcast({ type: "editor_open", path: rel, content: base });
+        this.setWork(rel);
         ui.setStatus("typing");
         const speaking = this.deps.speech.speak(args.explanation ?? "", run.signal);
         const start = base.length;
@@ -215,14 +228,17 @@ export class ToolHost {
               typed >= code.length
                 ? `The edit to ${rel} was fully typed and saved.`
                 : `The edit to ${rel} was PARTLY applied and saved: ${typed} of ${code.length} characters were typed. The code NOT yet typed is:\n<<<REMAINING\n${code.slice(typed)}\nREMAINING>>>\nTo finish it, call type_code on ${rel} with mode "append" and that remaining code.`;
+            this.setWork(null, rel, typed < code.length);
             return "partly applied";
           }
           ui.broadcast({ type: "editor_rollback", path: rel, content: live.rollback() });
+          this.setWork(null);
           return "rolled back";
         }
         await fs.mkdir(path.dirname(abs), { recursive: true });
         await fs.writeFile(abs, live.current, "utf8");
         ui.broadcast({ type: "editor_saved", path: rel, content: live.current });
+        this.setWork(null, rel, false);
         ui.filesChanged();
         return `typed ${code.length} chars into ${rel}`;
       },
@@ -258,6 +274,7 @@ export class ToolHost {
         if (args.explanation?.trim()) ui.transcript("agent", args.explanation.trim());
         ui.broadcast({ type: "editor_open", path: rel, content: original });
         ui.broadcast({ type: "editor_highlight", path: rel, from, to: from + find.length });
+        this.setWork(rel);
         ui.setStatus("typing");
         const speaking = this.deps.speech.speak(args.explanation ?? "", run.signal);
         // Let the navigator see the highlighted lines before they disappear.
@@ -301,19 +318,23 @@ export class ToolHost {
               typed >= replace.length
                 ? `The edit to ${rel} was fully applied and saved.`
                 : `The edit to ${rel} was PARTLY applied and saved: ${deleted} of ${find.length} characters of the old snippet were removed and ${typed} of ${replace.length} characters of the new code were typed. That spot in the file now reads exactly:\n<<<PARTIAL\n${region}\nPARTIAL>>>\nTo finish it, call replace_code on ${rel} with find set to exactly that text and replace set to the full new code:\n<<<REPLACE\n${replace}\nREPLACE>>>`;
+            this.setWork(null, rel, typed < replace.length);
             return "partly applied";
           }
           ui.broadcast({ type: "editor_rollback", path: rel, content: live.rollback() });
+          this.setWork(null);
           return "rolled back";
         }
         // Re-check the file didn't change on disk while we were typing.
         const now = await readOrEmpty(abs);
         if (now !== original) {
           ui.broadcast({ type: "editor_rollback", path: rel, content: now });
+          this.setWork(null);
           return `ERROR: ${rel} changed on disk during the edit; re-read it and retry.`;
         }
         await fs.writeFile(abs, live.current, "utf8");
         ui.broadcast({ type: "editor_saved", path: rel, content: live.current });
+        this.setWork(null, rel, false);
         ui.filesChanged();
         return `replaced ${find.length} chars with ${replace.length} chars in ${rel}`;
       },

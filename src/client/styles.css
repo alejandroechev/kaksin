@@ -303,6 +303,18 @@ input[type="range"] {
   content: " ✎";
   color: var(--ok);
 }
+#file-list li.editing::after {
+  content: " ✎ typing";
+  color: var(--ok);
+}
+#file-list li.unfinished::after {
+  content: " ◐ unfinished";
+  color: #f5b14c;
+}
+#file-list li.virtual {
+  font-style: italic;
+  opacity: 0.85;
+}
 .center {
   display: flex;
   flex-direction: column;

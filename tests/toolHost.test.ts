@@ -168,6 +168,35 @@ describe("ToolHost.typeCode", () => {
   });
 });
 
+describe("ToolHost work files", () => {
+  const work = (t: ReturnType<typeof setup>) => t.ui.of("work_files").map((m) => ({ editing: m.editing, unfinished: m.unfinished }));
+
+  it("announces the file being typed, then clears it when saved", async () => {
+    const t = setup({ speed: 40 });
+    await t.run(t.host.typeCode({ path: "new.js", code: "abc", explanation: "" }));
+    expect(work(t)).toEqual([
+      { editing: "new.js", unfinished: [] },
+      { editing: null, unfinished: [] },
+    ]);
+  });
+
+  it("marks an interrupted edit unfinished until a later edit to that file completes", async () => {
+    const t = setup();
+    const p = t.host.typeCode({ path: "a.js", code: "x".repeat(200), explanation: "" });
+    await settle();
+    await t.clock.advance(800);
+    await settle();
+    t.router.onUtterance("wait");
+    await t.run(p);
+    expect(work(t).at(-1)).toEqual({ editing: null, unfinished: ["a.js"] });
+    t.settings.speed = 0;
+    await t.run(t.host.typeCode({ path: "b.js", code: "b", explanation: "" }));
+    expect(work(t).at(-1)).toEqual({ editing: null, unfinished: ["a.js"] });
+    await t.run(t.host.typeCode({ path: "a.js", code: "rest", explanation: "", mode: "append" }));
+    expect(work(t).at(-1)).toEqual({ editing: null, unfinished: [] });
+  });
+});
+
 describe("ToolHost.replaceCode", () => {
   it("highlights, deletes and retypes exactly one occurrence", async () => {
     await fs.writeFile(path.join(ws, "a.js"), "let a = 1;\nlet b = 2;\n");

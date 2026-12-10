@@ -17,6 +17,7 @@ import {
   type Settings,
   type TranscriptEntry,
   type TranscriptRole,
+  type WorkFiles,
 } from "../shared/protocol";
 
 export interface HubOptions {
@@ -41,6 +42,9 @@ export class Hub implements UiPort {
   private transcriptLog: TranscriptEntry[] = [];
   private seq = 0;
   private files: string[] = [];
+  private work: WorkFiles = { editing: null, unfinished: [] };
+  /** Live content of the file the driver is typing, so a reloaded page can show it. */
+  private liveDoc: { path: string; content: string } | null = null;
   private models: ModelInfo[] | undefined;
   private filesTimer: NodeJS.Timeout | undefined;
   readonly workspaceRoot: string;
@@ -62,6 +66,8 @@ export class Hub implements UiPort {
       session: this.session?.info ?? null,
       transcript: this.transcriptLog.slice(-300),
       files: this.files,
+      work: this.work,
+      liveDoc: this.work.editing ? this.liveDoc : null,
       defaultWorkspace: path.join(this.workspaceRoot, "<timestamp>"),
       defaultModel: this.opts.factory.defaultModel,
       agentKind: this.opts.factory.kind,
@@ -166,6 +172,7 @@ export class Hub implements UiPort {
 
   // ---- UiPort ----
   broadcast(msg: ServerMessage): void {
+    this.track(msg);
     const data = JSON.stringify(msg);
     for (const c of this.clients) if (c.readyState === WebSocket.OPEN) c.send(data);
   }
@@ -181,6 +188,26 @@ export class Hub implements UiPort {
     this.transcriptLog.push(entry);
     if (this.transcriptLog.length > 1000) this.transcriptLog.splice(0, this.transcriptLog.length - 1000);
     this.broadcast({ type: "transcript", entry });
+  }
+
+  private track(msg: ServerMessage): void {
+    const d = this.liveDoc;
+    switch (msg.type) {
+      case "work_files":
+        this.work = { editing: msg.editing, unfinished: msg.unfinished };
+        break;
+      case "editor_open":
+      case "editor_rollback":
+      case "editor_saved":
+        this.liveDoc = { path: msg.path, content: msg.content };
+        break;
+      case "editor_insert":
+        if (d?.path === msg.path) d.content = d.content.slice(0, msg.at) + msg.text + d.content.slice(msg.at);
+        break;
+      case "editor_delete":
+        if (d?.path === msg.path) d.content = d.content.slice(0, msg.from) + d.content.slice(msg.to);
+        break;
+    }
   }
 
   filesChanged(): void {
