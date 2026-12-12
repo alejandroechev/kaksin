@@ -2,19 +2,52 @@
 // SDK version doesn't speak; always use the SDK's bundled runtime instead.
 delete process.env.COPILOT_CLI_PATH;
 
+import fs from "node:fs/promises";
 import { startApp } from "./app";
 import { copilotAgentFactory } from "./agent/copilotAgent";
-import { fakeAgentFactory } from "./agent/fakeAgent";
+import { AgentSettings, ConfigStore, defaultConfigDir } from "./agent/agentSettings";
+import { AgentService } from "./agent/service";
+import { detectEnvironment, httpProbe } from "./agent/detect";
 
 const port = Number(process.env.PAIRPILOT_PORT ?? 4317);
-const factory = process.env.PAIRPILOT_AGENT === "fake" ? fakeAgentFactory : copilotAgentFactory;
+
+// The driver: PAIRPILOT_AGENT / _PROVIDER / _MODEL / _BASE_URL, else the choice saved in
+// ~/.pairpilot/config.json (made on the start screen), else GitHub Copilot.
+const settings = await AgentSettings.open(new ConfigStore(defaultConfigDir()), process.env);
+const agents = new AgentService(settings, {
+  detect: () =>
+    detectEnvironment({
+      env: process.env,
+      // PAIRPILOT_DETECT_LOCAL=0: don't probe for a local Ollama / LM Studio.
+      probe: (url) => (process.env.PAIRPILOT_DETECT_LOCAL === "0" ? Promise.resolve(false) : httpProbe(url)),
+      exists: (f) =>
+        fs
+          .access(f)
+          .then(() => true)
+          .catch(() => false),
+      copilot: async () => {
+        if (process.env.PAIRPILOT_SKIP_COPILOT_DETECT === "1") return { ok: false, error: "not checked (PAIRPILOT_SKIP_COPILOT_DETECT=1)" };
+        let timer: NodeJS.Timeout | undefined;
+        try {
+          const models = await Promise.race([
+            copilotAgentFactory.listModels(),
+            new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error("no answer within 20 s")), 20_000))),
+          ]);
+          return { ok: models.length > 0, models: models.length, ...(models.length ? {} : { error: "no models available" }) };
+        } finally {
+          clearTimeout(timer);
+        }
+      },
+    }),
+});
 
 const app = await startApp({
   port,
-  factory,
+  agents,
   workspaceRoot: process.env.PAIRPILOT_WORKSPACE_ROOT || undefined,
 });
-console.log(`PairPilot (${factory.kind} driver) listening on ${app.url}`);
+const sel = settings.selection();
+console.log(`PairPilot (${sel.agent} driver${sel.agent === "copilot" || sel.agent === "fake" ? "" : `, ${sel.provider}`}) listening on ${app.url}`);
 
 if (!process.env.PAIRPILOT_NO_OPEN) {
   const { default: open } = await import("open");
@@ -29,7 +62,12 @@ async function shutdown() {
   const t = setTimeout(() => process.exit(0), 5000);
   t.unref();
   await app.close().catch(() => undefined);
+  // Detection may have started the Copilot runtime even when another backend drives.
+  await copilotAgentFactory.shutdown().catch(() => undefined);
   process.exit(0);
 }
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
+
+/** For e2e/agentServer.ts (which imports this entry point). */
+export { agents };

@@ -7,6 +7,8 @@ import { PairSession } from "./session";
 import { listFiles } from "./files";
 import { resolveInWorkspace } from "./core/paths";
 import type { AgentFactory } from "./agent/types";
+import type { AgentService } from "./agent/service";
+import { AGENT_LABELS, PROVIDER_LABELS, type ProviderId } from "../shared/agents";
 import { pickDefaultModel } from "./agent/models";
 import type { UiPort } from "./tools/toolHost";
 import {
@@ -22,7 +24,10 @@ import {
 } from "../shared/protocol";
 
 export interface HubOptions {
-  factory: AgentFactory;
+  /** A fixed backend (tests), or… */
+  factory?: AgentFactory;
+  /** …the navigator's choice, switchable from the start screen (used when given). */
+  agents?: AgentService;
   /** Parent folder for auto-created workspaces (default ~/PairPilotWorkspace). */
   workspaceRoot?: string;
   commandTimeoutMs?: number;
@@ -49,13 +54,38 @@ export class Hub implements UiPort {
   private work: WorkFiles = { editing: null, unfinished: [] };
   /** Live content of the file the driver is typing, so a reloaded page can show it. */
   private liveDoc: { path: string; content: string } | null = null;
-  private models: ModelInfo[] | undefined;
+  private models: { factory: AgentFactory; models: Promise<ModelInfo[]> } | undefined;
+  /** The backend the current session was created with (shut down once a session on another one starts). */
+  private sessionFactory: AgentFactory | undefined;
   private filesTimer: NodeJS.Timeout | undefined;
   readonly workspaceRoot: string;
 
   constructor(private readonly opts: HubOptions) {
     this.workspaceRoot = path.resolve(opts.workspaceRoot ?? path.join(os.homedir(), "PairPilotWorkspace"));
-    this.defaultModel = opts.factory.defaultModel;
+    if (!opts.factory && !opts.agents) throw new Error("Hub needs a factory or an agent service.");
+    this.defaultModel = this.factory.defaultModel;
+    opts.agents?.onChange(() => this.agentChanged());
+  }
+
+  /** The backend new sessions use. */
+  get factory(): AgentFactory {
+    return this.opts.agents?.factory() ?? this.opts.factory!;
+  }
+
+  /** Which SDK and provider, for display. */
+  private agentInfo(): { agentKind: AgentFactory["kind"]; agentLabel: string } {
+    const sel = this.opts.agents?.settings.selection();
+    const kind = this.factory.kind;
+    const provider = sel && sel.agent === kind ? PROVIDER_LABELS[sel.provider as ProviderId] : undefined;
+    return { agentKind: kind, agentLabel: provider && kind !== "copilot" && kind !== "fake" ? `${AGENT_LABELS[kind]} · ${provider}` : AGENT_LABELS[kind] };
+  }
+
+  /** The navigator switched SDK or provider: models are re-listed, and the next session uses it. */
+  private agentChanged(): void {
+    this.models = undefined;
+    this.defaultModel = this.factory.defaultModel;
+    this.broadcast({ type: "agent", ...this.agentInfo() });
+    for (const c of this.clients) void this.sendModels(c);
   }
 
   get currentSession(): PairSession | undefined {
@@ -75,7 +105,7 @@ export class Hub implements UiPort {
       liveDoc: this.work.editing ? this.liveDoc : null,
       defaultWorkspace: tildify(path.join(this.workspaceRoot, "<timestamp>")),
       defaultModel: this.defaultModel,
-      agentKind: this.opts.factory.kind,
+      ...this.agentInfo(),
       paused: this.gate.paused,
     });
     void this.sendModels(ws);
@@ -158,13 +188,17 @@ export class Hub implements UiPort {
     if (!task?.trim()) throw new Error("Tell me what to build first.");
     if (this.session) await this.session.dispose();
     this.session = undefined;
+    const factory = this.factory;
+    // The previous session ran on another backend: it's done with it.
+    if (this.sessionFactory && this.sessionFactory !== factory) await this.sessionFactory.shutdown().catch(() => undefined);
+    this.sessionFactory = factory;
     const ws = workspace?.trim() ? path.resolve(expandHome(workspace.trim())) : path.join(this.workspaceRoot, timestampName());
     await fs.mkdir(ws, { recursive: true });
     this.transcriptLog = [];
-    const info = { workspace: ws, workspaceLabel: tildify(ws), model: model?.trim() || this.defaultModel, task: task.trim(), agentKind: this.opts.factory.kind };
+    const info = { workspace: ws, workspaceLabel: tildify(ws), model: model?.trim() || this.defaultModel, task: task.trim(), agentKind: factory.kind };
     const session = new PairSession({
       info,
-      factory: this.opts.factory,
+      factory,
       ui: this,
       gate: this.gate,
       settings: () => this.settings,
@@ -173,7 +207,7 @@ export class Hub implements UiPort {
     });
     this.session = session;
     this.broadcast({ type: "session_started", session: info });
-    this.transcript("system", `Session started in ${info.workspaceLabel} with ${info.model}.`);
+    this.transcript("system", `Session started in ${info.workspaceLabel} with ${info.model} (${this.agentInfo().agentLabel}).`);
     this.transcript("navigator", info.task);
     this.files = await listFiles(ws);
     this.broadcast({ type: "files", files: this.files });
@@ -243,14 +277,31 @@ export class Hub implements UiPort {
   }
 
   private async sendModels(ws: WebSocket): Promise<void> {
+    // First run: no backend was chosen yet (the Agent step has its own model field); don't start one.
+    if (this.opts.agents?.settings.firstRun) {
+      this.send(ws, { type: "models", models: [], defaultModel: "" });
+      return;
+    }
+    const factory = this.factory;
+    if (this.models?.factory !== factory) {
+      const listing = factory.listModels();
+      this.models = { factory, models: listing };
+      listing.catch(() => {
+        if (this.models?.models === listing) this.models = undefined;
+      });
+    }
+    const pending = this.models;
     try {
-      if (!this.models) {
-        this.models = await this.opts.factory.listModels();
-        this.defaultModel = pickDefaultModel(this.models, this.opts.factory.defaultModel);
-      }
-      this.send(ws, { type: "models", models: this.models, defaultModel: this.defaultModel });
+      let models = await pending.models;
+      if (this.models !== pending) return;
+      const chosen = factory.pickDefault ? factory.pickDefault(models) : pickDefaultModel(models, factory.defaultModel);
+      if (chosen && !models.some((m) => m.id === chosen)) models = [{ id: chosen, name: chosen }, ...models];
+      this.defaultModel = chosen || factory.defaultModel;
+      this.send(ws, { type: "models", models, defaultModel: this.defaultModel });
     } catch (e) {
-      this.send(ws, { type: "models", models: [{ id: this.defaultModel, name: this.defaultModel }], defaultModel: this.defaultModel });
+      if (this.models && this.models !== pending) return;
+      const fallback = factory.defaultModel;
+      this.send(ws, { type: "models", models: fallback ? [{ id: fallback, name: fallback }] : [], defaultModel: fallback });
       this.send(ws, { type: "error", message: `Could not list models: ${(e as Error).message}` });
     }
   }

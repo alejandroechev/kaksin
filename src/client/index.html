@@ -68,6 +68,7 @@
             <label class="setting">Speech rate <span id="rate-label" class="mono">1.00×</span><input type="range" id="rate" min="0.7" max="1.6" step="0.05" value="1" /></label>
             <div class="setting">Voice output <button id="mute-btn" class="chip-btn" type="button" aria-pressed="false"></button></div>
             <label class="setting">Base typing speed (1×): <span id="speed-label" class="mono">18 chars/s</span><input type="range" id="speed" min="5" max="80" step="1" value="18" /></label>
+            <div class="setting" id="settings-agent">Driver</div>
             <label class="setting">Model <select id="model-select"></select><span class="hint">Applies to the next session.</span></label>
             <div class="setting">Microphone <span class="hint">Hold the mic button next to the ask box to dictate; release to send.</span><button id="handsfree-btn" class="chip-btn" type="button" aria-pressed="false" title="Hands-free: always listening; a pause sends">Hands-free</button></div>
             <div class="setting">Workspace <code id="workspace-path" class="workspace">no session</code></div>
@@ -84,6 +85,7 @@
         <div class="card">
           <h1><span class="logo">◆</span> PairPilot</h1>
           <p class="sub">You navigate, the AI drives. It types at human pace, explains out loud, and waits for you whenever you pause or look back.</p>
+          <div id="start-agent"></div>
           <label class="field">
             <span>What should we build?</span>
             <textarea id="task" rows="3" placeholder="e.g. Create fizzbuzz.js exporting fizzbuzz(n) with a tiny node:test test, then run it"></textarea>
@@ -96,7 +98,7 @@
             <span>Workspace folder</span>
             <input id="workspace-input" placeholder="~/PairPilotWorkspace/&lt;timestamp&gt; (new folder)" />
           </label>
-          <label class="field">
+          <label class="field" id="start-model-field">
             <span>Model</span>
             <select id="start-model"></select>
           </label>

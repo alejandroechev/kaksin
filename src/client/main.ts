@@ -4,6 +4,7 @@ import { Speaker } from "./tts";
 import { Listener } from "./stt";
 import { Player } from "./player";
 import { icon } from "./icons";
+import { AgentSetup } from "./agentSetup";
 import { baseSpeed, commandChipText, fileTabs, isNarrow, playerKey, playerStatus, readPane, togglePane, type PaneId } from "./view";
 import { clampRate, filterEnglishVoices, pickDefaultVoice } from "./voices";
 import { chipLabel, type SelectionChip } from "../shared/context";
@@ -113,6 +114,23 @@ const player = new Player({
   liveVoice: { park: () => speaker.park(), unpark: () => speaker.unpark() },
   replay: { speak: (t) => !state.muted && speaker.replay(t), cancel: () => speaker.cancelReplay() },
   onChange: () => scheduleRender(),
+});
+
+// The Agent step: on the start screen (open on first run) and in Settings.
+const settingsAgent = new AgentSetup($("settings-agent"), {
+  id: "agent-settings",
+  openOnFirstRun: false,
+  onSaved: () => {
+    void startAgent.load();
+    if (state.sessionActive) setBanner("The new driver applies to the next session (⋯ → New session).", true);
+  },
+});
+const startAgent = new AgentSetup($("start-agent"), {
+  id: "agent-start",
+  openOnFirstRun: true,
+  onSaved: () => void settingsAgent.load(),
+  // Until a choice is saved the model list is the previous backend's (the Agent step has its own model field); the demo has none.
+  onState: (s) => ($("start-model-field").hidden = s.firstRun || s.current.agent === "fake"),
 });
 
 function onStartScreen(): boolean {
@@ -440,6 +458,7 @@ function renderMenu(): void {
   next.append("New session");
   next.onclick = () => {
     closeMenu();
+    void startAgent.load();
     $("start-screen").hidden = false;
     $<HTMLButtonElement>("start-btn").disabled = false;
     $<HTMLTextAreaElement>("task").focus();
@@ -550,7 +569,12 @@ function handle(msg: ServerMessage): void {
         $("start-screen").hidden = true;
         askInput.focus();
       }
-      if (msg.agentKind === "fake") document.title = "PairPilot (fake driver)";
+      document.title = msg.agentKind === "fake" ? "PairPilot (fake driver)" : "PairPilot";
+      $("settings-agent").title = msg.agentLabel;
+      break;
+    case "agent":
+      document.title = msg.agentKind === "fake" ? "PairPilot (fake driver)" : "PairPilot";
+      $("settings-agent").title = msg.agentLabel;
       break;
     case "models":
       state.models = msg.models;
@@ -750,7 +774,7 @@ function wireControls(): void {
     askInput.focus({ preventScroll: true });
   });
 
-  $("start-btn").onclick = () => {
+  $("start-btn").onclick = async () => {
     const task = $<HTMLTextAreaElement>("task").value.trim();
     if (!task) {
       $("start-error").hidden = false;
@@ -759,7 +783,19 @@ function wireControls(): void {
     }
     $("start-error").hidden = true;
     $<HTMLButtonElement>("start-btn").disabled = true;
-    send({ type: "start", task, workspace: $<HTMLInputElement>("workspace-input").value.trim() || undefined, model: $<HTMLSelectElement>("start-model").value || undefined });
+    let model = $<HTMLSelectElement>("start-model").value || undefined;
+    // First run: the pre-selected agent becomes the choice (the server switches before the session starts).
+    if (startAgent.pendingFirstRun) {
+      if (!(await startAgent.save())) {
+        $<HTMLButtonElement>("start-btn").disabled = false;
+        $("start-error").hidden = false;
+        $("start-error").textContent = "Choose an agent first (see above).";
+        return;
+      }
+      // The model list still shows the previous backend's models: use the new one's default.
+      model = startAgent.currentModel || undefined;
+    }
+    send({ type: "start", task, workspace: $<HTMLInputElement>("workspace-input").value.trim() || undefined, model });
   };
 
   // Layout: an open pane overlays the editor in a narrow window; the caret stays above the subtitles.
@@ -828,6 +864,8 @@ checkSupport();
 renderMenu();
 renderChips();
 openPane(state.pane);
+void startAgent.load();
+void settingsAgent.load();
 render();
 setInterval(scheduleRender, 250);
 connect();

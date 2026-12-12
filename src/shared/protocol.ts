@@ -1,5 +1,7 @@
 /** Wire protocol between the PairPilot server and the browser UI (JSON over WebSocket). */
 
+import type { AgentKind } from "./agents";
+
 export type AgentStatus = "idle" | "thinking" | "speaking" | "typing" | "running" | "waiting";
 
 /** Typing speed in characters per second (what 1× means); 0 means "instant" (tests only). */
@@ -30,7 +32,7 @@ export interface SessionInfo {
   workspaceLabel: string;
   model: string;
   task: string;
-  agentKind: "copilot" | "fake";
+  agentKind: AgentKind;
 }
 
 export type ClientMessage =
@@ -71,9 +73,13 @@ export type ServerMessage =
       liveDoc: { path: string; content: string } | null;
       defaultWorkspace: string;
       defaultModel: string;
-      agentKind: "copilot" | "fake";
+      agentKind: AgentKind;
+      /** e.g. "Claude Agent SDK · Anthropic API". */
+      agentLabel: string;
       paused: boolean;
     }
+  /** The navigator switched the driver's SDK or provider (used from the next session on). */
+  | { type: "agent"; agentKind: AgentKind; agentLabel: string }
   | { type: "models"; models: ModelInfo[]; defaultModel: string }
   | { type: "status"; status: AgentStatus }
   | { type: "session_started"; session: SessionInfo }
