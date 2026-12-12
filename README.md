@@ -132,7 +132,7 @@ SELECTION>>>
   - The guard is a guard for an honest agent, not a sandbox. Every command is followed by a **before/after snapshot of the workspace**. Any file a command changed anyway raises a **warning chip** under the subtitles and adds a `WARNING` naming the files to the tool result.
 - **Built-in tools are limited** to the read-only `view`, `glob` and `grep`, plus PairPilot's five tools. Everything else is unavailable.
 - **Rewinding holds the driver.**
-  - While you're paused or behind live, nothing happens: no tool result returns to the driver, no new step starts, no command launches, nothing changes on disk, and built-in reads wait too.
+  - While you're paused or behind live, nothing happens: no tool result returns to the driver, no new step starts, no command launches, nothing changes on disk, and built-in reads don't start (or hand back their results) either.
   - When you're back at live, the step finishes and the driver continues.
   - A rewind you ask for while a save or a command is in flight waits ("Rewind after save…", "Rewind after command finishes…") until it ends. Enter or going live cancels it.
   - If your browser disconnects, the driver is released.
@@ -151,7 +151,7 @@ flowchart LR
   end
   subgraph Server["Node server (npm start, :4317)"]
     HUB["Hub<br/>WebSocket /ws · per-client holds<br/>rewind handshake"]
-    GATE["PauseGate<br/>effect tokens (step/write/command)"]
+    GATE["PauseGate<br/>effect tokens (step/write/command/read)"]
     SES["PairSession + InterruptRouter"]
     TH["ToolHost<br/>say · type_code · replace_code<br/>run_command (guard + snapshot) · ask_navigator"]
     AG{{"DriverAgent"}}
@@ -173,20 +173,25 @@ flowchart LR
   FA --> TH
   TH -- "every effect at live" --> GATE
   TH -- "writes, commands" --> FS
-  CP -- "view / glob / grep<br/>(onPermissionRequest + onPreToolUse wait for live)" --> FS
+  CP -- "view / glob / grep<br/>(start and result wait for live)" --> FS
 ```
 
 - **Pacing is the tool handler.** The SDK waits for a custom tool's handler, so `type_code` returns only once the code was typed and the explanation spoken. Speech goes sentence by sentence (`sentence_start` / `sentence_end` frames drive the subtitles and the timeline's beats).
 - **One synchronous decision point for "live".** The server's `PauseGate` grants **effect tokens**. Every effect (a frame shown, a sentence starting, a file write, a command launch, a result handed back, a built-in read) takes a token with `tryEnter()` **in the same synchronous step as it acts**, with no `await` between the check and the act. While the gate is held, the effect waits and tries again.
   - A write holds its token until the write and its frames are done.
   - A command holds its token from launch until its process exits.
+  - A built-in read holds its token from approval until its result is handed back.
   - Each queued call re-checks at its start that no interruption came while it waited.
 - **The browser owns the timeline; the server owns the gate.**
   - The client sends `hold` while it is paused or behind. The gate is held while any connected client holds, and a client's hold is released when its socket closes.
-  - Going behind is a handshake. The client sends `hold` with a rewind id; the server holds the gate at once, and answers `rewind_ready` only when no save or command is in flight (after `rewind_pending` if one is). Only then does the playhead move.
+  - Going behind is a handshake. The client sends `hold` with a rewind id; the server holds the gate at once, and answers `rewind_ready` only when no save, command or built-in read is in flight (after `rewind_pending` for a save or a command). Only then does the playhead move.
   - Once behind, further moves are local: the hold never lapsed.
 - **The timeline stands still while the driver is held or idle**, so playing forward at 1× always catches up with live.
-- **Built-in reads:** the Node SDK's `onPreToolUse` hook and `onPermissionRequest` handler can both be async, and both await the gate. A `view`, `glob` or `grep` therefore starts only at live, and is denied if you interrupted meanwhile. The hook does the work: the runtime doesn't ask permission for reads inside the workspace, as the real smoke run's gate log shows. The handler covers any read it does ask about.
+- **Built-in reads:** the Node SDK's hooks and permission handler can be async, and they await the gate.
+  - `onPreToolUse` approves a `view`, `glob` or `grep` only at live. An approved read then holds a "read" token, so a rewind waits for it.
+  - `onPostToolUse` (and `onPostToolUseFailure`) hand its result back to the model only at live.
+  - A read is denied if you interrupted meanwhile.
+  - The hooks do the work: the runtime doesn't ask permission for reads inside the workspace, as the real smoke run's gate log shows. `onPermissionRequest` gates any read it does ask about.
 - **Parallel tool calls are serialized.** Models sometimes issue them anyway; one voice and one caret means calls run one at a time. Calls requested before an interruption return `SKIPPED`.
 
 Source map:
@@ -239,7 +244,7 @@ Source map:
   - `skipCustomInstructions`, `enableSkills: false`, `enableSessionStore: false` and `mcpServers: {}` keep your global MCP servers, skills and instruction files out of the driver.
   - `systemMessage: { mode: "append" }` carries the driver rules.
   - The custom tools use `skipPermission: true`.
-  - The `onPermissionRequest` handler and the `onPreToolUse` hook gate reads.
+  - The `onPreToolUse` / `onPostToolUse` / `onPostToolUseFailure` hooks and the `onPermissionRequest` handler gate reads.
 
 ## Limitations
 
@@ -248,7 +253,7 @@ Source map:
 - **A rewound sentence replays from its start when you go live.** Chrome's pause and resume for speech is unreliable, so the live voice is cut and replayed instead.
 - **A forgotten rewind holds the driver indefinitely.** The behind chip and the status label make it visible.
 - **The timeline lives in memory** and grows with the session; a reload starts it empty. It records only frames this browser saw.
-- **A built-in read's result can't be held.** A `view`, `glob` or `grep` starts only at live, but one that started just before you rewound returns its result to the model inside the SDK. It never changes anything.
+- **A read whose result never reaches the post-tool-use hooks** (the runtime reports some denials and timeouts without them) holds rewinds for at most 20 s, or until the turn ends.
 - **Single session, single user.** Several tabs mirror the same session, and any of them holding the driver holds it for all.
 - **The editor is read-only for you.** You steer with words, selections and the player.
 - **`run_command` isn't sandboxed**, beyond the guard, the snapshot warning, the workspace folder and the 120 s timeout.

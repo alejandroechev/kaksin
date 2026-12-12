@@ -133,7 +133,7 @@ export class Hub implements UiPort {
         if (msg.hold && typeof id === "number") {
           // The gate is held from now on, so nothing new starts; the rewind may begin once
           // no save or command is in flight (disk never changes while the navigator is behind).
-          const long = this.gate.inFlight().find((k): k is "write" | "command" => k !== "step");
+          const long = this.gate.inFlight().find((k): k is "write" | "command" => k === "write" || k === "command");
           if (long) this.send(from, { type: "rewind_pending", id, kind: long });
           void this.gate.drained().then(() => this.send(from, { type: "rewind_ready", id }));
         }

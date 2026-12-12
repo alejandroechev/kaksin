@@ -84,6 +84,9 @@ class ToolRun implements Interruptible {
   }
 }
 
+/** A built-in read whose result never comes back stops holding rewinds after this long. */
+export const READ_HOLD_MS = 20_000;
+
 /** How long a Stop lets a write already under way report its outcome before retiring the turn. */
 export const STOP_SETTLE_MS = 2_000;
 
@@ -132,6 +135,8 @@ export class ToolHost {
   private editing: string | null = null;
   private readonly unfinished = new Set<string>();
   private termSeq = 0;
+  /** Built-in reads in flight: each holds a "read" token from approval until its result is handed back. */
+  private readonly reads = new Map<string, () => void>();
 
   constructor(private readonly deps: ToolHostDeps) {}
 
@@ -186,6 +191,61 @@ export class ToolHost {
     const turn = this.turn;
     const answer = await this.atLive("step", undefined, () => (this.epoch === epoch && this.turn === turn ? "approved" : "denied"));
     return answer!.value;
+  }
+
+  /**
+   * A built-in read (view, glob, grep) asks to start: approved at live, in one step with
+   * the check, and denied if an interruption or a Stop overtook it. An approved read
+   * holds a "read" token until {@link readEnd}, so a rewind asked for meanwhile waits
+   * for it instead of letting it run behind live.
+   */
+  async readStart(id: string): Promise<"approved" | "denied"> {
+    const epoch = this.epoch;
+    const turn = this.turn;
+    for (;;) {
+      const release = this.deps.gate.tryEnter("read");
+      if (release) {
+        if (this.epoch !== epoch || this.turn !== turn) {
+          release();
+          return "denied";
+        }
+        this.reads.get(id)?.();
+        const timer = setTimeout(() => this.endRead(id), READ_HOLD_MS);
+        timer.unref?.();
+        this.reads.set(id, () => {
+          clearTimeout(timer);
+          release();
+        });
+        return "approved";
+      }
+      await this.deps.gate.wait();
+    }
+  }
+
+  /** A built-in read finished: its token is released and its result is handed back at live. */
+  async readEnd(id: string): Promise<void> {
+    this.endRead(id);
+    await this.atLive("step", undefined, () => {});
+  }
+
+  /**
+   * The runtime asks permission for a read (e.g. outside the workspace). A read the
+   * pre-tool-use hook already approved holds its token, and a rewind waits for it, so it
+   * must not wait on the gate again; any other read is gated like {@link readGate}.
+   */
+  readPermission(): Promise<"approved" | "denied"> {
+    return this.reads.size > 0 ? Promise.resolve("approved") : this.readGate();
+  }
+
+  /** The turn ended (or was stopped): no read still in flight holds rewinds. */
+  endReads(): void {
+    for (const id of [...this.reads.keys()]) this.endRead(id);
+  }
+
+  private endRead(id: string): void {
+    const release = this.reads.get(id);
+    this.reads.delete(id);
+    release?.();
   }
 
   say(args: { text: string }): Promise<string> {
@@ -277,6 +337,7 @@ export class ToolHost {
 
   /** Ends the current turn: its queue is dropped (its waiting calls end ABORTED) and its late completions show nothing. */
   private retireTurn(): void {
+    this.endReads();
     this.turn++;
     this.endTurn();
     this.turnEnded = new Promise((r) => (this.endTurn = r));

@@ -103,6 +103,11 @@ export class Player {
     this.deps.onChange();
   }
 
+  /** After a reconnect: the server dropped this client's hold with the old socket; send it again. */
+  resync(): void {
+    this.deps.hold(this.held);
+  }
+
   /** The live document after a reload (the timeline starts empty). */
   restoreLiveDoc(doc: { path: string; content: string } | null): void {
     this.liveDoc = doc ? { path: doc.path, content: doc.content, caret: doc.content.length, highlight: null } : null;

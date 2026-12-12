@@ -2,7 +2,7 @@ import { CopilotClient, defineTool, type CopilotSession } from "@github/copilot-
 import { z } from "zod";
 import type { AgentCreateOptions, AgentFactory, DriverAgent } from "./types";
 import { DRIVER_SYSTEM_PROMPT, TOOL_DESCRIPTIONS } from "./systemPrompt";
-import { CUSTOM_TOOLS, READ_ONLY_BUILTINS, permissionDecision, preToolUseDecision } from "./gating";
+import { CUSTOM_TOOLS, READ_ONLY_BUILTINS, permissionDecision, postToolUseGate, preToolUseDecision } from "./gating";
 import { PREFERRED_MODEL } from "./models";
 import type { ModelInfo } from "../../shared/protocol";
 
@@ -99,6 +99,8 @@ class CopilotAgent implements DriverAgent {
       }
     });
     session.on("session.idle", () => {
+      // A read whose result never came back (denied, timed out) stops holding rewinds.
+      hooks.tools.endReads();
       if (!this.disposed) hooks.onTurnEnd();
     });
     session.on("session.error", (e) => {
@@ -137,14 +139,28 @@ export const copilotAgentFactory: AgentFactory = {
   },
   async create(opts: AgentCreateOptions): Promise<DriverAgent> {
     const client = await getClient();
+    const tools = opts.hooks.tools;
+    // Built-in reads are correlated pre → post by tool call id (in order, on runtimes without one).
+    const unnamed: string[] = [];
+    let seq = 0;
+    const readId = (toolCallId: string | undefined, starting: boolean) => {
+      if (toolCallId) return toolCallId;
+      if (!starting) return unnamed.shift() ?? "";
+      const id = `read-${++seq}`;
+      unnamed.push(id);
+      return id;
+    };
     const session = await client.createSession({
       model: opts.model || PREFERRED_MODEL,
       streaming: true,
       workingDirectory: opts.workspace,
       // Built-in reads wait until the navigator is at live (they're held while rewound).
-      onPermissionRequest: async (request) => traced(`permission ${request.kind}`, await permissionDecision(request.kind, () => opts.hooks.tools.readGate())),
+      onPermissionRequest: async (request) => traced(`permission ${request.kind}`, await permissionDecision(request.kind, () => tools.readPermission())),
       hooks: {
-        onPreToolUse: async (input) => traced(`preToolUse ${input.toolName}`, await preToolUseDecision(input.toolName, () => opts.hooks.tools.readGate())),
+        // A read starts only at live and holds rewinds until its result is handed back, at live.
+        onPreToolUse: async (input) => traced(`preToolUse ${input.toolName}`, await preToolUseDecision(input.toolName, () => tools.readStart(readId(input.toolCallId, true)))),
+        onPostToolUse: (input) => postToolUseGate(input.toolName, () => tools.readEnd(readId(input.toolCallId, false))),
+        onPostToolUseFailure: (input) => postToolUseGate(input.toolName, () => tools.readEnd(readId(input.toolCallId, false))),
       },
       skipCustomInstructions: true,
       enableSkills: false,

@@ -62,6 +62,8 @@ function connect(): void {
   ws.onopen = () => {
     send({ type: "settings", muted: state.muted || !speaker.supported });
     while (outbox.length) ws.send(JSON.stringify(outbox.shift()));
+    // A pause (e.g. text in the ask box) outlives a reconnect; the server forgot it with the old socket.
+    player.resync();
   };
   ws.onmessage = (ev) => handle(JSON.parse(String(ev.data)) as ServerMessage);
   ws.onclose = () => {

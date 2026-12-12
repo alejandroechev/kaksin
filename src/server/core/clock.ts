@@ -20,8 +20,8 @@ export const realClock: Clock = {
     }),
 };
 
-/** What an effect token is for: an instant step, or a long one a rewind must wait for. */
-export type EffectKind = "step" | "write" | "command";
+/** What an effect token is for: an instant step, or a long one a rewind must wait for (a built-in read runs until its result is handed back). */
+export type EffectKind = "step" | "write" | "command" | "read";
 
 /**
  * Pause/resume gate shared by typing, speech and reading delays. It is also the

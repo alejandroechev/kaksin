@@ -516,3 +516,70 @@ describe("ToolHost: the gate (the agent waits while the navigator is behind)", (
     expect(answer).toBe("denied");
   });
 });
+
+describe("ToolHost: built-in reads finish at live", () => {
+  it("an approved read holds a rewind until its result is handed back, and the handoff waits for live", async () => {
+    const t = setup();
+    expect(await t.host.readStart("r1")).toBe("approved");
+    expect(t.gate.inFlight()).toContain("read");
+    let drained = false;
+    void t.gate.drained().then(() => (drained = true));
+    t.gate.pause();
+    let handedBack = false;
+    void t.host.readEnd("r1").then(() => (handedBack = true));
+    await settle();
+    expect(drained).toBe(true);
+    expect(handedBack).toBe(false);
+    t.gate.resume();
+    await settle();
+    expect(handedBack).toBe(true);
+  });
+
+  it("a read asked for while held starts only at live; one an interruption overtook is denied", async () => {
+    const t = setup();
+    t.gate.pause();
+    let answer: string | undefined;
+    void t.host.readStart("r2").then((a) => (answer = a));
+    await settle();
+    expect(answer).toBeUndefined();
+    t.gate.resume();
+    await settle();
+    expect(answer).toBe("approved");
+    await t.host.readEnd("r2");
+    t.gate.pause();
+    answer = undefined;
+    void t.host.readStart("r3").then((a) => (answer = a));
+    t.host.cancelActive();
+    t.gate.resume();
+    await settle();
+    expect(answer).toBe("denied");
+    expect(t.gate.inFlight()).toEqual([]);
+  });
+
+  it("a read whose result never comes back can't hold rewinds forever", async () => {
+    const t = setup();
+    await t.host.readStart("lost");
+    t.host.endReads();
+    expect(t.gate.inFlight()).toEqual([]);
+  });
+});
+
+describe("ToolHost: read permission after the pre-tool-use approval", () => {
+  it("doesn't wait on the gate again (a pending rewind waits for that read)", async () => {
+    const t = setup();
+    await t.host.readStart("r1");
+    t.gate.pause();
+    let answer: string | undefined;
+    void t.host.readPermission().then((a) => (answer = a));
+    await settle();
+    expect(answer).toBe("approved");
+    t.host.endReads();
+    answer = undefined;
+    void t.host.readPermission().then((a) => (answer = a));
+    await settle();
+    expect(answer).toBeUndefined();
+    t.gate.resume();
+    await settle();
+    expect(answer).toBe("approved");
+  });
+});

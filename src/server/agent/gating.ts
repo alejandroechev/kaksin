@@ -20,11 +20,20 @@ export async function permissionDecision(kind: string | undefined, gate: ReadGat
   return { kind: "reject" };
 }
 
-/** The pre-tool-use hook: every built-in read waits for the gate, even one the runtime would not ask permission for. */
+/**
+ * The pre-tool-use hook: every built-in read waits for the gate, even one the runtime
+ * would not ask permission for. `gate` should hold the read until {@link postToolUseGate}.
+ */
 export async function preToolUseDecision(toolName: string, gate: ReadGate): Promise<{ permissionDecision?: "allow" | "deny"; permissionDecisionReason?: string }> {
   if ((CUSTOM_TOOLS as readonly string[]).includes(toolName)) return {};
   if ((READ_ONLY_BUILTINS as readonly string[]).includes(toolName)) {
     return (await gate()) === "approved" ? { permissionDecision: "allow" } : { permissionDecision: "deny", permissionDecisionReason: NOT_READ };
   }
   return { permissionDecision: "deny", permissionDecisionReason: `${toolName} is not available in a PairPilot session.` };
+}
+
+/** The post-tool-use hooks: a built-in read's result is handed back to the model only at live. */
+export async function postToolUseGate(toolName: string, end: () => Promise<void>): Promise<Record<string, never>> {
+  if ((READ_ONLY_BUILTINS as readonly string[]).includes(toolName)) await end();
+  return {};
 }

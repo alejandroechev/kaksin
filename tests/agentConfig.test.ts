@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DRIVER_SYSTEM_PROMPT, TOOL_DESCRIPTIONS } from "../src/server/agent/systemPrompt";
-import { permissionDecision, preToolUseDecision, READ_ONLY_BUILTINS, CUSTOM_TOOLS } from "../src/server/agent/gating";
+import { permissionDecision, postToolUseGate, preToolUseDecision, READ_ONLY_BUILTINS, CUSTOM_TOOLS } from "../src/server/agent/gating";
 
 describe("the driver can't change files with run_command", () => {
   it("the system prompt and run_command's description forbid it", () => {
@@ -46,5 +46,17 @@ describe("built-in reads wait for live", () => {
     expect(await preToolUseDecision("type_code", yes.fn)).toEqual({});
     expect((await preToolUseDecision("bash", yes.fn)).permissionDecision).toBe("deny");
     expect(yes.calls()).toBe(1);
+  });
+});
+
+describe("a built-in read's result waits for live", () => {
+  it("post-tool-use: a read hands its result back through the gate; other tools pass", async () => {
+    let ended = 0;
+    const end = async () => {
+      ended++;
+    };
+    expect(await postToolUseGate("view", end)).toEqual({});
+    expect(await postToolUseGate("type_code", end)).toEqual({});
+    expect(ended).toBe(1);
   });
 });

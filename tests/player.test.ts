@@ -189,6 +189,20 @@ describe("Player: the ask box is the control", () => {
     expect(s.lastHold()).toEqual({ hold: false });
   });
 
+  it("after a reconnect the hold is sent again (the server dropped it with the socket)", async () => {
+    const s = await scripted();
+    s.feed({ type: "status", status: "typing" });
+    s.p.askInput("w");
+    s.p.goLive();
+    const n = s.holds.length;
+    s.p.resync();
+    expect(s.holds.length).toBe(n + 1);
+    expect(s.lastHold()).toEqual({ hold: true });
+    s.p.askInput("");
+    s.p.resync();
+    expect(s.lastHold()).toEqual({ hold: false });
+  });
+
   it("typing doesn't pause an idle driver, or one waiting for my answer", async () => {
     const s = await scripted();
     s.feed({ type: "status", status: "idle" });
