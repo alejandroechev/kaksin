@@ -85,12 +85,15 @@ export class PairSession {
     this.sendToAgent(taskPrompt(this.deps.info.task));
   }
 
-  /** A navigator utterance (voice or typed). */
-  utterance(text: string): void {
+  /**
+   * A navigator utterance (voice or typed). `message` is what the driver receives (the
+   * words plus any context block), `label` what the transcript shows; both default to the words.
+   */
+  utterance(text: string, message?: string, label?: string): void {
     const t = text.trim();
     if (!t || this.disposed) return;
-    this.deps.ui.transcript("navigator", t);
-    const outcome = this.router.onUtterance(t);
+    this.deps.ui.transcript("navigator", label?.trim() || t);
+    const outcome = this.router.onUtterance(message?.trim() || t);
     if (outcome === "queued") this.deps.ui.transcript("system", "Queued — the driver will hear this before its next step.");
   }
 

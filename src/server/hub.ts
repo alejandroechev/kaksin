@@ -7,6 +7,7 @@ import { PairSession } from "./session";
 import { listFiles } from "./files";
 import { resolveInWorkspace } from "./core/paths";
 import type { AgentFactory } from "./agent/types";
+import { pickDefaultModel } from "./agent/models";
 import type { UiPort } from "./tools/toolHost";
 import {
   DEFAULT_SPEED,
@@ -36,7 +37,10 @@ export function timestampName(d = new Date()): string {
 export class Hub implements UiPort {
   private clients = new Set<WebSocket>();
   private settings: Settings = { speed: DEFAULT_SPEED, muted: false };
-  private gate = new PauseGate();
+  /** Held while any connected navigator is paused or behind live: the driver waits. */
+  readonly gate = new PauseGate();
+  private holds = new Map<WebSocket, boolean>();
+  private defaultModel: string;
   private session: PairSession | undefined;
   private status: AgentStatus = "idle";
   private transcriptLog: TranscriptEntry[] = [];
@@ -51,6 +55,7 @@ export class Hub implements UiPort {
 
   constructor(private readonly opts: HubOptions) {
     this.workspaceRoot = path.resolve(opts.workspaceRoot ?? path.join(os.homedir(), "PairPilotWorkspace"));
+    this.defaultModel = opts.factory.defaultModel;
   }
 
   get currentSession(): PairSession | undefined {
@@ -69,7 +74,7 @@ export class Hub implements UiPort {
       work: this.work,
       liveDoc: this.work.editing ? this.liveDoc : null,
       defaultWorkspace: path.join(this.workspaceRoot, "<timestamp>"),
-      defaultModel: this.opts.factory.defaultModel,
+      defaultModel: this.defaultModel,
       agentKind: this.opts.factory.kind,
       paused: this.gate.paused,
     });
@@ -81,22 +86,34 @@ export class Hub implements UiPort {
       } catch {
         return;
       }
-      this.handle(msg).catch((e: Error) => this.broadcast({ type: "error", message: e.message }));
+      this.handle(msg, ws).catch((e: Error) => this.broadcast({ type: "error", message: e.message }));
     });
     ws.on("close", () => {
       this.clients.delete(ws);
+      // A navigator who left can't hold the driver any more.
+      this.holds.delete(ws);
+      this.applyHolds();
       // Nobody is left to report speech completion: don't leave the agent hanging.
       if (this.clients.size === 0) this.session?.speech.releaseAll();
     });
   }
 
-  async handle(msg: ClientMessage): Promise<void> {
+  /** The gate is held while any connected client holds; every client hears about changes. */
+  private applyHolds(): void {
+    const held = [...this.holds.values()].some(Boolean);
+    if (held === this.gate.paused) return;
+    if (held) this.gate.pause();
+    else this.gate.resume();
+    this.broadcast({ type: "paused", paused: held });
+  }
+
+  async handle(msg: ClientMessage, from?: WebSocket): Promise<void> {
     switch (msg.type) {
       case "start":
         await this.startSession(msg.task, msg.workspace, msg.model);
         break;
       case "utterance":
-        this.session?.utterance(msg.text);
+        this.session?.utterance(msg.text, msg.message, msg.label);
         break;
       case "speech_started":
         break;
@@ -108,18 +125,20 @@ export class Hub implements UiPort {
         if (typeof msg.muted === "boolean") this.settings.muted = msg.muted;
         this.broadcast({ type: "settings", settings: this.settings });
         break;
-      case "pause":
-        this.gate.pause();
-        this.broadcast({ type: "paused", paused: true });
+      case "hold": {
+        if (!from) break;
+        this.holds.set(from, msg.hold === true);
+        this.applyHolds();
+        const id = msg.rewind;
+        if (msg.hold && typeof id === "number") {
+          // The gate is held from now on, so nothing new starts; the rewind may begin once
+          // no save or command is in flight (disk never changes while the navigator is behind).
+          const long = this.gate.inFlight().find((k): k is "write" | "command" => k !== "step");
+          if (long) this.send(from, { type: "rewind_pending", id, kind: long });
+          void this.gate.drained().then(() => this.send(from, { type: "rewind_ready", id }));
+        }
         break;
-      case "resume":
-        this.gate.resume();
-        this.broadcast({ type: "paused", paused: false });
-        break;
-      case "stop":
-        await this.session?.stop();
-        this.broadcast({ type: "paused", paused: false });
-        break;
+      }
       case "open_file": {
         let content: string | null = null;
         if (this.session) {
@@ -142,8 +161,7 @@ export class Hub implements UiPort {
     const ws = workspace?.trim() ? path.resolve(expandHome(workspace.trim())) : path.join(this.workspaceRoot, timestampName());
     await fs.mkdir(ws, { recursive: true });
     this.transcriptLog = [];
-    this.gate.resume();
-    const info = { workspace: ws, model: model?.trim() || this.opts.factory.defaultModel, task: task.trim(), agentKind: this.opts.factory.kind };
+    const info = { workspace: ws, model: model?.trim() || this.defaultModel, task: task.trim(), agentKind: this.opts.factory.kind };
     const session = new PairSession({
       info,
       factory: this.opts.factory,
@@ -155,7 +173,6 @@ export class Hub implements UiPort {
     });
     this.session = session;
     this.broadcast({ type: "session_started", session: info });
-    this.broadcast({ type: "paused", paused: false });
     this.transcript("system", `Session started in ${ws} with ${info.model}.`);
     this.transcript("navigator", info.task);
     this.files = await listFiles(ws);
@@ -227,10 +244,13 @@ export class Hub implements UiPort {
 
   private async sendModels(ws: WebSocket): Promise<void> {
     try {
-      this.models ??= await this.opts.factory.listModels();
-      this.send(ws, { type: "models", models: this.models, defaultModel: this.opts.factory.defaultModel });
+      if (!this.models) {
+        this.models = await this.opts.factory.listModels();
+        this.defaultModel = pickDefaultModel(this.models, this.opts.factory.defaultModel);
+      }
+      this.send(ws, { type: "models", models: this.models, defaultModel: this.defaultModel });
     } catch (e) {
-      this.send(ws, { type: "models", models: [{ id: this.opts.factory.defaultModel, name: this.opts.factory.defaultModel }], defaultModel: this.opts.factory.defaultModel });
+      this.send(ws, { type: "models", models: [{ id: this.defaultModel, name: this.defaultModel }], defaultModel: this.defaultModel });
       this.send(ws, { type: "error", message: `Could not list models: ${(e as Error).message}` });
     }
   }

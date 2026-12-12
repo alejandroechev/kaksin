@@ -40,6 +40,11 @@ export async function startApp(opts: AppOptions): Promise<RunningApp> {
       res.end(JSON.stringify({ ok: true, agent: opts.factory.kind }));
       return;
     }
+    if (url.pathname === "/api/fake/log" && opts.factory.debugLog) {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(opts.factory.debugLog()));
+      return;
+    }
     const rel = decodeURIComponent(url.pathname).replace(/^\/+/, "") || "index.html";
     const file = path.resolve(staticDir, rel);
     const inside = file.startsWith(staticDir + path.sep);

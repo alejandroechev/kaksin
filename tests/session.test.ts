@@ -132,10 +132,38 @@ describe("PairSession with the FakeAgent", () => {
   });
 });
 
+describe("navigator messages with context", () => {
+  it("the transcript shows the label; the driver receives the words and the context block", async () => {
+    const h = harness({ speed: 0, muted: true });
+    await h.session.start();
+    await waitFor(() => h.session.router.state === "asking");
+    await h.session.stop();
+    await waitFor(() => h.session.router.state === "idle");
+    const message = "why here?\n\n[Navigator context]\nThey selected a.js line 2:\n<<<SELECTION a.js:2\nx\nSELECTION>>>";
+    h.session.utterance("why here?", message, "why here? — with a.js:2");
+    await waitFor(() => h.transcript.some((t) => t.text.includes("You said: why here?. Got it")));
+    expect(h.transcript).toContainEqual({ role: "navigator", text: "why here? — with a.js:2" });
+    expect(h.agent().received.some((r) => r.includes("<<<SELECTION a.js:2"))).toBe(true);
+  });
+
+  it("the fake driver runs a command it's asked to, and a file-writing one is refused", async () => {
+    const h = harness({ speed: 0, muted: true });
+    await h.session.start();
+    await waitFor(() => h.session.router.state === "asking");
+    await h.session.stop();
+    await waitFor(() => h.session.router.state === "idle");
+    h.session.utterance("run touch notes.txt");
+    await waitFor(() => h.transcript.some((t) => t.text.startsWith("That command was refused")));
+    expect(h.agent().log.some((l) => l.startsWith("run_command: REFUSED"))).toBe(true);
+    await expect(fs.stat(path.join(ws, "notes.txt"))).rejects.toThrow();
+  });
+});
+
 describe("helpers", () => {
   it("interruptionWords extracts the navigator's words", () => {
     expect(interruptionWords('INTERRUPTED by the navigator. Their words: "a "quoted" b". The edit')).toBe('a "quoted" b');
     expect(interruptionWords("typed 3 chars")).toBeUndefined();
+    expect(interruptionWords('INTERRUPTED by the navigator. Their words: "why?\n\n[Navigator context]\nThey selected x". The edit')).toBe("why?");
   });
   it("navigatorPrompt quotes the utterance", () => {
     expect(navigatorPrompt("hi")).toBe('The navigator says: "hi"');

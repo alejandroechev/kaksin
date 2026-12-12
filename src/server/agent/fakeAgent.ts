@@ -1,5 +1,6 @@
 import type { AgentCreateOptions, AgentFactory, DriverAgent } from "./types";
 import type { ToolHost } from "../tools/toolHost";
+import { stripContext } from "../../shared/context";
 
 export const FAKE_FIZZBUZZ = `function fizzbuzz(n) {
   const out = [];
@@ -24,11 +25,14 @@ if (require.main === module) {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Extract the navigator's words from an INTERRUPTED tool result. */
+/** The latest FakeAgent, so the E2E tests can check what the driver received. */
+let lastFakeAgent: FakeAgent | undefined;
+
+/** Extract the navigator's words (without any context block) from an INTERRUPTED tool result. */
 export function interruptionWords(result: string): string | undefined {
   if (!result.startsWith("INTERRUPTED")) return undefined;
-  const m = /Their words: "([\s\S]*?)"\./.exec(result);
-  return m?.[1] ?? "";
+  const m = /Their words: "([\s\S]*?)"\. /.exec(result);
+  return stripContext(m?.[1] ?? "");
 }
 
 /**
@@ -62,8 +66,12 @@ export class FakeAgent implements DriverAgent {
   private aborted = false;
   private running = false;
   readonly log: string[] = [];
+  /** Everything the driver received, in full: prompts and tool results (for E2E checks). */
+  readonly received: string[] = [];
 
-  constructor(private readonly opts: AgentCreateOptions, private readonly thinkMs = 250) {}
+  constructor(private readonly opts: AgentCreateOptions, private readonly thinkMs = 250) {
+    lastFakeAgent = this;
+  }
 
   private get tools(): ToolHost {
     return this.opts.hooks.tools;
@@ -73,6 +81,7 @@ export class FakeAgent implements DriverAgent {
     if (this.running) throw new Error("FakeAgent: turn already running");
     this.running = true;
     this.aborted = false;
+    this.received.push(prompt);
     const first = this.turns++ === 0;
     void (async () => {
       try {
@@ -103,6 +112,7 @@ export class FakeAgent implements DriverAgent {
       await sleep(this.thinkMs);
       if (this.aborted) return false;
       const result = await call();
+      this.received.push(result);
       this.log.push(`${name}: ${result.split("\n")[0]}`);
       if (result.startsWith("ABORTED")) return false;
       const words = interruptionWords(result);
@@ -153,7 +163,16 @@ export class FakeAgent implements DriverAgent {
 
   private async reply(prompt: string): Promise<void> {
     const m = /"([\s\S]*)"/.exec(prompt);
-    const words = m?.[1] ?? prompt;
+    const words = stripContext(m?.[1] ?? prompt);
+    // "run <command>" runs it, so tests can exercise run_command's guard and file check.
+    const run = /^run (.+)$/i.exec(words.trim());
+    if (run) {
+      const result = await this.step("run_command", () => this.tools.runCommand({ command: run[1]!, explanation: "Running that now." }));
+      if (result === false) return;
+      const outcome = result.startsWith("REFUSED") ? "That command was refused: I only change files by typing them." : result.includes("WARNING") ? "Careful: that command changed files." : "Done.";
+      await this.step("say", () => this.tools.say({ text: outcome }));
+      return;
+    }
     await this.step("say", () => this.tools.say({ text: `You said: ${words}. Got it, thanks.` }));
   }
 }
@@ -172,4 +191,5 @@ export const fakeAgentFactory: AgentFactory = {
     return new FakeAgent(opts, thinkMs);
   },
   async shutdown() {},
+  debugLog: () => ({ received: lastFakeAgent?.received ?? [], log: lastFakeAgent?.log ?? [] }),
 };

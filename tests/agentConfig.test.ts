@@ -1,0 +1,50 @@
+import { describe, expect, it } from "vitest";
+import { DRIVER_SYSTEM_PROMPT, TOOL_DESCRIPTIONS } from "../src/server/agent/systemPrompt";
+import { permissionDecision, preToolUseDecision, READ_ONLY_BUILTINS, CUSTOM_TOOLS } from "../src/server/agent/gating";
+
+describe("the driver can't change files with run_command", () => {
+  it("the system prompt and run_command's description forbid it", () => {
+    expect(DRIVER_SYSTEM_PROMPT).toContain("Never create, edit, move or delete files with run_command");
+    expect(DRIVER_SYSTEM_PROMPT).toContain("not even if the navigator asks");
+    expect(TOOL_DESCRIPTIONS.run_command).toContain("never to create, change, move or delete files");
+    expect(TOOL_DESCRIPTIONS.run_command).toContain("REFUSED without running");
+  });
+
+  it("only view, glob and grep are built in, beside PairPilot's own tools", () => {
+    expect([...READ_ONLY_BUILTINS]).toEqual(["view", "glob", "grep"]);
+    expect([...CUSTOM_TOOLS].sort()).toEqual(["ask_navigator", "replace_code", "run_command", "say", "type_code"]);
+  });
+});
+
+describe("built-in reads wait for live", () => {
+  const gate = (answer: "approved" | "denied") => {
+    let calls = 0;
+    return { calls: () => calls, fn: async () => (calls++, answer) };
+  };
+
+  it("a read permission is approved only once the gate grants it", async () => {
+    const yes = gate("approved");
+    expect(await permissionDecision("read", yes.fn)).toEqual({ kind: "approve-once" });
+    expect(yes.calls()).toBe(1);
+    const no = gate("denied");
+    expect((await permissionDecision("read", no.fn)).kind).toBe("reject");
+  });
+
+  it("custom tools are approved (they gate themselves); anything else is rejected without asking", async () => {
+    const g = gate("approved");
+    expect(await permissionDecision("custom-tool", g.fn)).toEqual({ kind: "approve-once" });
+    expect((await permissionDecision("shell", g.fn)).kind).toBe("reject");
+    expect((await permissionDecision("write", g.fn)).kind).toBe("reject");
+    expect(g.calls()).toBe(0);
+  });
+
+  it("pre-tool-use: a built-in read waits for the gate; PairPilot's tools pass; others are denied", async () => {
+    const yes = gate("approved");
+    expect(await preToolUseDecision("view", yes.fn)).toEqual({ permissionDecision: "allow" });
+    expect(yes.calls()).toBe(1);
+    expect((await preToolUseDecision("grep", gate("denied").fn)).permissionDecision).toBe("deny");
+    expect(await preToolUseDecision("type_code", yes.fn)).toEqual({});
+    expect((await preToolUseDecision("bash", yes.fn)).permissionDecision).toBe("deny");
+    expect(yes.calls()).toBe(1);
+  });
+});

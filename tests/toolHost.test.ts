@@ -367,3 +367,152 @@ describe("ToolHost.say / askNavigator / runCommand", () => {
     expect(t.ui.of("term_exit")[0]?.killed).toBe(true);
   });
 });
+
+describe("ToolHost: run_command can't change files", () => {
+  it("refuses a file-writing command without running it", async () => {
+    const t = setup({ speed: 0 });
+    const r = await t.run(t.host.runCommand({ command: "touch notes.txt", explanation: "Making a file." }));
+    expect(r).toMatch(/^REFUSED: `touch notes.txt` was NOT run because it uses touch/);
+    expect(t.ui.of("term_start")).toEqual([]);
+    await expect(fs.stat(path.join(ws, "notes.txt"))).rejects.toThrow();
+    expect(t.ui.transcriptLog.some((e) => e.role === "warning" && e.text.includes("touch notes.txt"))).toBe(true);
+  });
+
+  it("flags files a command changed anyway, in the result and on the exit frame", async () => {
+    await fs.writeFile(path.join(ws, "writer.cjs"), "require('fs').writeFileSync('out.txt', 'x')\n");
+    const t = setup({ speed: 0 });
+    const r = await t.run(t.host.runCommand({ command: "node writer.cjs", explanation: "" }), 50, 400);
+    expect(r).toMatch(/exit code 0\.\nWARNING: this command changed files in the workspace: out\.txt \(added\)/);
+    expect(t.ui.of("term_exit")[0]?.changed).toEqual(["out.txt"]);
+    expect(t.ui.transcriptLog.some((e) => e.role === "warning" && e.text.includes("out.txt"))).toBe(true);
+  });
+
+  it("a command that changes nothing has no warning", async () => {
+    const t = setup({ speed: 0 });
+    const r = await t.run(t.host.runCommand({ command: "echo ok", explanation: "" }), 50, 400);
+    expect(r).not.toMatch(/WARNING/);
+    expect(t.ui.of("term_exit")[0]?.changed).toEqual([]);
+  });
+});
+
+describe("ToolHost: speech sentence by sentence", () => {
+  it("marks each sentence's start and end and speaks them one at a time", async () => {
+    const t = setup({ muted: false });
+    let result: string | undefined;
+    void t.host.say({ text: "First one. Second one." }).then((r) => (result = r));
+    await settle();
+    expect(t.ui.of("speak").map((m) => m.text)).toEqual(["First one."]);
+    expect(t.ui.of("sentence_start").map((m) => m.text)).toEqual(["First one."]);
+    t.speech.done(t.ui.of("speak")[0]!.id);
+    await settle();
+    expect(t.ui.of("sentence_end")).toHaveLength(1);
+    expect(t.ui.of("speak").map((m) => m.text)).toEqual(["First one.", "Second one."]);
+    t.speech.done(t.ui.of("speak")[1]!.id);
+    await settle();
+    expect(result).toBe("said");
+    expect(t.ui.of("sentence_end")).toHaveLength(2);
+  });
+
+  it("muted, sentences still start and end (subtitles)", async () => {
+    const t = setup({ muted: true });
+    await t.run(t.host.say({ text: "The first one. The second one." }));
+    expect(t.ui.of("sentence_start").map((m) => m.text)).toEqual(["The first one.", "The second one."]);
+    expect(t.ui.of("speak")).toEqual([]);
+  });
+});
+
+describe("ToolHost: the gate (the agent waits while the navigator is behind)", () => {
+  it("a call requested while held does not start, write or return until released", async () => {
+    const t = setup({ speed: 0 });
+    t.gate.pause();
+    let result: string | undefined;
+    void t.host.typeCode({ path: "a.js", code: "abc", explanation: "" }).then((r) => (result = r));
+    for (let i = 0; i < 20; i++) {
+      await settle();
+      await t.clock.advance(100);
+    }
+    expect(t.ui.of("editor_open")).toEqual([]);
+    expect(t.ui.of("tool_result")).toEqual([]);
+    await expect(fs.stat(path.join(ws, "a.js"))).rejects.toThrow();
+    expect(result).toBeUndefined();
+    t.gate.resume();
+    await t.run(new Promise<void>((r) => void (async () => { while (result === undefined) await settle(); r(); })()));
+    expect(result).toBe("typed 3 chars into a.js");
+    expect(await fs.readFile(path.join(ws, "a.js"), "utf8")).toBe("abc");
+  });
+
+  it("a finished step's result is handed back only at live", async () => {
+    const t = setup({ muted: false });
+    let result: string | undefined;
+    void t.host.say({ text: "Hello." }).then((r) => (result = r));
+    await settle();
+    t.gate.pause();
+    t.speech.done(t.ui.of("speak")[0]!.id);
+    for (let i = 0; i < 10; i++) {
+      await settle();
+      await t.clock.advance(100);
+    }
+    expect(result).toBeUndefined();
+    expect(t.ui.of("tool_result")).toEqual([]);
+    t.gate.resume();
+    await settle();
+    await t.clock.advance(10);
+    await settle();
+    expect(result).toBe("said");
+    expect(t.ui.of("tool_result")).toHaveLength(1);
+  });
+
+  it("typing holds mid-edit while held", async () => {
+    const t = setup({ speed: 20 });
+    const p = t.host.typeCode({ path: "a.js", code: "x".repeat(100), explanation: "" });
+    await settle();
+    await t.clock.advance(1000);
+    await settle();
+    t.gate.pause();
+    const held = t.ui.of("editor_insert").length;
+    expect(held).toBeGreaterThan(0);
+    for (let i = 0; i < 20; i++) {
+      await settle();
+      await t.clock.advance(100);
+    }
+    expect(t.ui.of("editor_insert").length).toBe(held);
+    t.gate.resume();
+    expect(await t.run(p)).toBe("typed 100 chars into a.js");
+  });
+
+  it("a running command holds a command token until it exits", async () => {
+    const t = setup({ speed: 0 });
+    const p = t.host.runCommand({ command: "sleep 0.3; echo done", explanation: "" });
+    for (let i = 0; i < 40 && t.ui.of("term_start").length === 0; i++) {
+      await settle();
+      await t.clock.advance(50);
+    }
+    expect(t.gate.inFlight()).toContain("command");
+    let drained = false;
+    void t.gate.drained().then(() => (drained = true));
+    await settle();
+    expect(drained).toBe(false);
+    expect(await t.run(p, 50, 400)).toMatch(/exit code 0/);
+    expect(drained).toBe(true);
+  });
+
+  it("built-in reads are approved only at live, and denied after an interruption came while waiting", async () => {
+    const t = setup();
+    expect(await t.host.readGate()).toBe("approved");
+    t.gate.pause();
+    let answer: string | undefined;
+    void t.host.readGate().then((a) => (answer = a));
+    await settle();
+    expect(answer).toBeUndefined();
+    t.gate.resume();
+    await settle();
+    expect(answer).toBe("approved");
+    t.gate.pause();
+    answer = undefined;
+    void t.host.readGate().then((a) => (answer = a));
+    t.host.cancelActive();
+    t.gate.resume();
+    await settle();
+    expect(answer).toBe("denied");
+  });
+});

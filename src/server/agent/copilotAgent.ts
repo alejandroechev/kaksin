@@ -1,14 +1,12 @@
-import { CopilotClient, approveAll, defineTool, type CopilotSession } from "@github/copilot-sdk";
+import { CopilotClient, defineTool, type CopilotSession } from "@github/copilot-sdk";
 import { z } from "zod";
 import type { AgentCreateOptions, AgentFactory, DriverAgent } from "./types";
-import { DRIVER_SYSTEM_PROMPT } from "./systemPrompt";
+import { DRIVER_SYSTEM_PROMPT, TOOL_DESCRIPTIONS } from "./systemPrompt";
+import { CUSTOM_TOOLS, READ_ONLY_BUILTINS, permissionDecision, preToolUseDecision } from "./gating";
+import { PREFERRED_MODEL } from "./models";
 import type { ModelInfo } from "../../shared/protocol";
 
-/** Read-only built-in tools the driver may use; everything else is ours. */
-export const READ_ONLY_BUILTINS = ["view", "glob", "grep"] as const;
-export const CUSTOM_TOOLS = ["say", "type_code", "replace_code", "run_command", "ask_navigator"] as const;
-
-export const DEFAULT_MODEL = "claude-sonnet-5.5";
+export { CUSTOM_TOOLS, READ_ONLY_BUILTINS };
 
 let sharedClient: Promise<CopilotClient> | undefined;
 
@@ -31,15 +29,13 @@ export function buildTools(opts: AgentCreateOptions) {
   const host = opts.hooks.tools;
   return [
     defineTool("say", {
-      description:
-        "Speak to the navigator out loud (text-to-speech). Use short, conversational plain sentences — no markdown or code. Returns when speech finished, or an INTERRUPTED message if the navigator cut in.",
+      description: TOOL_DESCRIPTIONS.say,
       parameters: z.object({ text: z.string().describe("What to say, 1–3 short sentences.") }),
       skipPermission: true,
       handler: (args) => host.say(args),
     }),
     defineTool("type_code", {
-      description:
-        "Type code into a workspace file at human pace while speaking `explanation` aloud, then save it. mode 'overwrite' (default) replaces the whole file with `code`; mode 'append' adds `code` to the end. Keep each call to roughly 5–40 lines. Returns 'typed N chars into <path>' or an INTERRUPTED message (the part typed so far is usually saved; the message says how to finish).",
+      description: TOOL_DESCRIPTIONS.type_code,
       parameters: z.object({
         path: z.string().describe("File path relative to the workspace root."),
         code: z.string().describe("The exact code to type."),
@@ -50,8 +46,7 @@ export function buildTools(opts: AgentCreateOptions) {
       handler: (args) => host.typeCode(args),
     }),
     defineTool("replace_code", {
-      description:
-        "Replace an exact snippet in an existing workspace file: highlights `find`, speaks `explanation`, deletes the snippet visibly and types `replace` at human pace, then saves. `find` must occur exactly once (copy it exactly, including indentation). Returns an error if not found exactly once, or an INTERRUPTED message (the part done so far is usually saved; the message says how to finish).",
+      description: TOOL_DESCRIPTIONS.replace_code,
       parameters: z.object({
         path: z.string().describe("File path relative to the workspace root."),
         find: z.string().describe("Exact existing text to replace (must match exactly once)."),
@@ -62,8 +57,7 @@ export function buildTools(opts: AgentCreateOptions) {
       handler: (args) => host.replaceCode(args),
     }),
     defineTool("run_command", {
-      description:
-        "Run a shell command in the workspace (the navigator watches the output in a terminal panel). Speaks `explanation` first. 120 s timeout. Returns the exit code and the last ~4 KB of output, or an INTERRUPTED message.",
+      description: TOOL_DESCRIPTIONS.run_command,
       parameters: z.object({
         command: z.string().describe("Shell command to run from the workspace root."),
         explanation: z.string().describe("One spoken sentence on why you're running it."),
@@ -72,8 +66,7 @@ export function buildTools(opts: AgentCreateOptions) {
       handler: (args) => host.runCommand(args),
     }),
     defineTool("ask_navigator", {
-      description:
-        "Ask the navigator a question out loud and wait for their spoken answer. Use at natural decision points. Returns their answer.",
+      description: TOOL_DESCRIPTIONS.ask_navigator,
       parameters: z.object({ question: z.string().describe("A short spoken question.") }),
       skipPermission: true,
       handler: (args) => host.askNavigator(args),
@@ -128,7 +121,7 @@ class CopilotAgent implements DriverAgent {
 
 export const copilotAgentFactory: AgentFactory = {
   kind: "copilot",
-  defaultModel: DEFAULT_MODEL,
+  defaultModel: PREFERRED_MODEL,
   async listModels(): Promise<ModelInfo[]> {
     const client = await getClient();
     const models = await client.listModels();
@@ -139,10 +132,14 @@ export const copilotAgentFactory: AgentFactory = {
   async create(opts: AgentCreateOptions): Promise<DriverAgent> {
     const client = await getClient();
     const session = await client.createSession({
-      model: opts.model || DEFAULT_MODEL,
+      model: opts.model || PREFERRED_MODEL,
       streaming: true,
       workingDirectory: opts.workspace,
-      onPermissionRequest: approveAll,
+      // Built-in reads wait until the navigator is at live (they're held while rewound).
+      onPermissionRequest: (request) => permissionDecision(request.kind, () => opts.hooks.tools.readGate()),
+      hooks: {
+        onPreToolUse: (input) => preToolUseDecision(input.toolName, () => opts.hooks.tools.readGate()),
+      },
       skipCustomInstructions: true,
       enableSkills: false,
       enableSessionStore: false,

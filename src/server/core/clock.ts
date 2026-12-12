@@ -20,10 +20,50 @@ export const realClock: Clock = {
     }),
 };
 
-/** Pause/resume gate shared by typing, speech timeouts and reading delays. */
+/** What an effect token is for: an instant step, or a long one a rewind must wait for. */
+export type EffectKind = "step" | "write" | "command";
+
+/**
+ * Pause/resume gate shared by typing, speech and reading delays. It is also the
+ * single decision point for "live": an effect — a frame, a sentence starting, a
+ * write, a command launch, a tool result handed back — takes a token with
+ * {@link tryEnter} in the same synchronous step as it acts (no await between the
+ * check and the act). The gate is held while any navigator is paused or behind
+ * live; a rewind waits until the long effects in flight ("write", "command") end.
+ */
 export class PauseGate {
   private _paused = false;
   private waiters: Array<() => void> = [];
+  private readonly tokens: EffectKind[] = [];
+  private drainWaiters: Array<() => void> = [];
+
+  /** Takes an effect token if the gate is open, else null. Release it when the effect ends (at once, for an instant one). */
+  tryEnter(kind: EffectKind): (() => void) | null {
+    if (this._paused) return null;
+    this.tokens.push(kind);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.tokens.splice(this.tokens.indexOf(kind), 1);
+      if (this.tokens.length === 0) for (const w of this.drainWaiters.splice(0)) w();
+    };
+  }
+
+  /** An effect is in flight. */
+  get busy(): boolean {
+    return this.tokens.length > 0;
+  }
+
+  /** The kinds of the effects in flight. */
+  inFlight(): EffectKind[] {
+    return [...this.tokens];
+  }
+
+  /** Resolves once no effect is in flight. */
+  drained(): Promise<void> {
+    return this.tokens.length === 0 ? Promise.resolve() : new Promise((r) => this.drainWaiters.push(r));
+  }
 
   get paused(): boolean {
     return this._paused;
@@ -53,6 +93,18 @@ export class PauseGate {
       signal?.addEventListener("abort", done, { once: true });
     });
   }
+}
+
+/** Runs `effect` only if the gate grants a token now (the check and the act in one step). */
+export function act(gate: PauseGate, effect: () => void): boolean {
+  const release = gate.tryEnter("step");
+  if (!release) return false;
+  try {
+    effect();
+  } finally {
+    release();
+  }
+  return true;
 }
 
 /** Sleep `ms` of un-paused time (pausing stretches the wait). */

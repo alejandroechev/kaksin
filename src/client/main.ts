@@ -422,11 +422,7 @@ function wireControls(): void {
     $("handsfree-btn").setAttribute("aria-pressed", String(on));
   };
   $("rate").addEventListener("input", (e) => (speaker.rate = Number((e.target as HTMLInputElement).value)));
-  $("pause-btn").onclick = () => send({ type: state.paused ? "resume" : "pause" });
-  $("stop-btn").onclick = () => {
-    speaker.cancel();
-    send({ type: "stop" });
-  };
+  $("pause-btn").onclick = () => send({ type: "hold", hold: !state.paused });
   $("new-btn").onclick = () => {
     $("start-screen").hidden = false;
     $<HTMLButtonElement>("start-btn").disabled = false;

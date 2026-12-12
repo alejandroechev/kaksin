@@ -2,7 +2,7 @@
 
 export type AgentStatus = "idle" | "thinking" | "speaking" | "typing" | "running" | "waiting";
 
-/** Typing speed in characters per second; 0 means "instant". */
+/** Typing speed in characters per second (what 1× means); 0 means "instant" (tests only). */
 export type Speed = number;
 
 export interface Settings {
@@ -10,7 +10,7 @@ export interface Settings {
   muted: boolean;
 }
 
-export type TranscriptRole = "agent" | "navigator" | "tool" | "system" | "interrupt" | "note";
+export type TranscriptRole = "agent" | "navigator" | "tool" | "system" | "interrupt" | "note" | "warning";
 
 export interface TranscriptEntry {
   id: number;
@@ -33,13 +33,22 @@ export interface SessionInfo {
 
 export type ClientMessage =
   | { type: "start"; task: string; workspace?: string; model?: string }
-  | { type: "utterance"; text: string; via: "voice" | "text" }
+  /**
+   * The navigator's words. `message` is what the driver receives (the words plus a
+   * `[Navigator context]` block: what they were viewing while rewound, their selections);
+   * `label` is how the transcript shows it. Both default to `text`.
+   */
+  | { type: "utterance"; text: string; via: "voice" | "text"; message?: string; label?: string }
   | { type: "speech_started"; id: string }
   | { type: "speech_done"; id: string }
   | { type: "settings"; speed?: Speed; muted?: boolean }
-  | { type: "pause" }
-  | { type: "resume" }
-  | { type: "stop" }
+  /**
+   * This client is paused or behind live (true) or playing at the live edge (false).
+   * The server's gate is held while any connected client holds. With `rewind`, the
+   * client wants to go behind: the server answers `rewind_ready` with that id once no
+   * save or command is in flight (`rewind_pending` first, if one is).
+   */
+  | { type: "hold"; hold: boolean; rewind?: number }
   | { type: "open_file"; path: string };
 
 export interface WorkFiles {
@@ -69,7 +78,8 @@ export type ServerMessage =
   | { type: "transcript"; entry: TranscriptEntry }
   | { type: "speak"; id: string; text: string }
   | { type: "speech_stop" }
-  | { type: "editor_open"; path: string; content: string }
+  /** An edit starts: `content` is what it types over; `original` the file before it (null: it did not exist). */
+  | { type: "editor_open"; path: string; content: string; original?: string | null }
   | { type: "editor_insert"; path: string; at: number; text: string }
   | { type: "editor_delete"; path: string; from: number; to: number }
   | { type: "editor_highlight"; path: string; from: number; to: number }
@@ -81,9 +91,18 @@ export type ServerMessage =
   | { type: "file_content"; path: string; content: string | null }
   | { type: "term_start"; id: string; command: string }
   | { type: "term_data"; id: string; data: string }
-  | { type: "term_exit"; id: string; code: number | null; timedOut: boolean; killed: boolean }
+  /** `changed`: workspace files the command changed anyway (it should never). */
+  | { type: "term_exit"; id: string; code: number | null; timedOut: boolean; killed: boolean; changed?: string[] }
+  /** A spoken sentence starts / ends (subtitles, timeline beats); sent even when muted. */
+  | { type: "sentence_start"; text: string }
+  | { type: "sentence_end" }
   | { type: "settings"; settings: Settings }
+  /** The driver is held (some navigator is paused or behind live). */
   | { type: "paused"; paused: boolean }
+  /** A rewind waits for a save or a command in flight. */
+  | { type: "rewind_pending"; id: number; kind: "write" | "command" }
+  /** Nothing is in flight and the gate is held: the client may go behind. */
+  | { type: "rewind_ready"; id: number }
   | { type: "waiting_for_navigator"; question: string }
   /** Result returned to the driver for each of its tool calls (diagnostics / smoke tests). */
   | { type: "tool_result"; tool: string; target?: string; result: string }

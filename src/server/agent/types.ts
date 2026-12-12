@@ -35,4 +35,6 @@ export interface AgentFactory {
   listModels(): Promise<ModelInfo[]>;
   create(opts: AgentCreateOptions): Promise<DriverAgent>;
   shutdown(): Promise<void>;
+  /** The fake driver only: what it received, for the E2E tests (served at /api/fake/log). */
+  debugLog?(): unknown;
 }
