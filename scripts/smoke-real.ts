@@ -3,8 +3,12 @@
  *
  * Starts the PairPilot server with the real Copilot driver and drives it over the
  * WebSocket exactly like the browser does: simulated TTS (reports speech_done after a
- * short delay), a spoken question injected mid-edit, and a voice answer to any
- * ask_navigator. Asserts the core behaviours and writes docs/smoke-real-transcript.md.
+ * short delay), a spoken question injected mid-edit, a rewind (hold) in the middle of a
+ * later edit during which nothing may happen, and a voice answer to any ask_navigator.
+ * Asserts the core behaviours and writes docs/smoke-real-transcript.md.
+ *
+ * The model is the server's default (claude-opus-5.5 if the account has it, else the
+ * first available one) unless SMOKE_MODEL is set.
  */
 import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
@@ -13,9 +17,11 @@ import path from "node:path";
 import WebSocket from "ws";
 import type { ClientMessage, ServerMessage } from "../src/shared/protocol";
 import { timestampName } from "../src/server/hub";
+import { diffSnapshots, snapshotWorkspace } from "../src/server/tools/snapshot";
 
 const PORT = Number(process.env.SMOKE_PORT ?? 4319);
-const MODEL = process.env.SMOKE_MODEL ?? "claude-sonnet-5.5";
+let MODEL = process.env.SMOKE_MODEL ?? "";
+const HOLD_MS = 6000;
 const SPEED = 120;
 const TIMEOUT_MS = Number(process.env.SMOKE_TIMEOUT_MS ?? 8 * 60_000);
 const TASK =
@@ -48,12 +54,21 @@ async function waitForHealth(): Promise<void> {
 }
 
 async function main(): Promise<number> {
-  const env: NodeJS.ProcessEnv = { ...process.env, PAIRPILOT_PORT: String(PORT), PAIRPILOT_NO_OPEN: "1", PAIRPILOT_AGENT: "copilot" };
+  const env: NodeJS.ProcessEnv = { ...process.env, PAIRPILOT_PORT: String(PORT), PAIRPILOT_NO_OPEN: "1", PAIRPILOT_AGENT: "copilot", PAIRPILOT_DEBUG_GATE: "1" };
   delete env.COPILOT_CLI_PATH;
   const server = spawn(process.execPath, ["--import", "tsx", "src/server/main.ts"], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
-  server.stdout.on("data", (d) => process.stdout.write(`[server] ${d}`));
+  let gateLines = 0;
+  server.stdout.on("data", (d) => {
+    const text = String(d);
+    for (const line of text.split("\n")) {
+      if (!/^\[gate\] (preToolUse (view|glob|grep)|permission read)/.test(line)) continue;
+      gateLines++;
+      note("gate", line.slice(7));
+    }
+    process.stdout.write(`[server] ${text}`);
+  });
   server.stderr.on("data", (d) => process.stderr.write(`[server] ${d}`));
-  note("server", `spawned pid ${server.pid} (real Copilot driver, model ${MODEL})`);
+  note("server", `spawned pid ${server.pid} (real Copilot driver)`);
 
   const stats = {
     says: [] as string[],
@@ -67,6 +82,8 @@ async function main(): Promise<number> {
     questionSent: false,
     asks: 0,
     errors: [] as string[],
+    /** The rewind: requested mid-edit, ready once nothing was in flight, held HOLD_MS. */
+    hold: { phase: "idle" as "idle" | "requested" | "holding" | "done", pending: "", during: [] as string[], diskChanges: [] as string[], readsDuring: 0, readyAfterMs: 0 },
   };
   let currentInserts = 0;
   let openEdit: string | undefined;
@@ -85,12 +102,50 @@ async function main(): Promise<number> {
       ws.once("error", rej);
     });
 
+    let started = false;
+    const start = (model: string) => {
+      if (started) return;
+      started = true;
+      MODEL = model;
+      send({ type: "settings", speed: SPEED, muted: false });
+      note("navigator→", `(start, ${MODEL}) ${TASK}`);
+      send({ type: "start", task: TASK, workspace, model: MODEL });
+    };
+    let holdRequestedAt = 0;
+    const startHold = () => {
+      stats.hold.phase = "requested";
+      holdRequestedAt = Date.now();
+      note("navigator→", "(rewind) step back: hold the driver");
+      send({ type: "hold", hold: true, rewind: 1 });
+    };
     const done = new Promise<void>((resolve) => {
       ws.on("message", (raw) => {
         const msg = JSON.parse(String(raw)) as ServerMessage;
+        if (stats.hold.phase === "holding" && ["editor_open", "editor_insert", "editor_delete", "editor_saved", "sentence_start", "speak", "term_start", "tool_result"].includes(msg.type)) {
+          stats.hold.during.push(msg.type);
+        }
         switch (msg.type) {
           case "models":
-            note("models", `${msg.models.length} models; default ${msg.defaultModel}; has ${MODEL}: ${msg.models.some((m) => m.id === MODEL)}`);
+            note("models", `${msg.models.length} models; server default ${msg.defaultModel}`);
+            start(MODEL || msg.defaultModel);
+            break;
+          case "rewind_pending":
+            stats.hold.pending = msg.kind;
+            note("rewind", `pending: a ${msg.kind} is in flight`);
+            break;
+          case "rewind_ready":
+            if (stats.hold.phase !== "requested") break;
+            stats.hold.phase = "holding";
+            stats.hold.readyAfterMs = Date.now() - holdRequestedAt;
+            note("rewind", `ready after ${stats.hold.readyAfterMs} ms — behind live for ${HOLD_MS / 1000} s`);
+            void (async () => {
+              const before = await snapshotWorkspace(workspace);
+              await new Promise((r) => setTimeout(r, HOLD_MS));
+              stats.hold.diskChanges = diffSnapshots(before, await snapshotWorkspace(workspace)).map((c) => `${c.path} (${c.change})`);
+              stats.hold.phase = "done";
+              note("rewind", `back to live; while behind: ${stats.hold.during.length} frames/results, ${stats.hold.diskChanges.length} disk changes, ${stats.hold.readsDuring} reads`);
+              send({ type: "hold", hold: false });
+            })();
             break;
           case "status":
             note("status", msg.status);
@@ -107,6 +162,7 @@ async function main(): Promise<number> {
             break;
           case "transcript":
             note(msg.entry.role, msg.entry.text);
+            if (stats.hold.phase === "holding" && msg.entry.role === "tool" && msg.entry.text.startsWith("🔍")) stats.hold.readsDuring++;
             break;
           case "speak": {
             // Simulated browser TTS: "speak" quickly, then report completion.
@@ -133,7 +189,7 @@ async function main(): Promise<number> {
               stats.questionSent = true;
               note("navigator→", `(voice, mid-edit) ${QUESTION}`);
               send({ type: "utterance", text: QUESTION, via: "voice" });
-            }
+            } else if (stats.hold.phase === "idle" && stats.answerAfterInterrupt !== undefined && currentInserts === 8) startHold();
             break;
           case "editor_rollback":
             openEdit = undefined;
@@ -176,9 +232,6 @@ async function main(): Promise<number> {
         }
       });
     });
-    send({ type: "settings", speed: SPEED, muted: false });
-    note("navigator→", `(start) ${TASK}`);
-    send({ type: "start", task: TASK, workspace, model: MODEL });
 
     const timedOut = await Promise.race([done.then(() => false), new Promise<boolean>((r) => setTimeout(() => r(true), TIMEOUT_MS))]);
     if (timedOut) note("smoke", "TIMED OUT waiting for the session to finish");
@@ -201,6 +254,14 @@ async function main(): Promise<number> {
       ["fizzbuzz.js exists", await exists("fizzbuzz.js"), path.join(workspace, "fizzbuzz.js")],
       ["fizzbuzz.test.js exists", await exists("fizzbuzz.test.js"), path.join(workspace, "fizzbuzz.test.js")],
       ["test command ran with exit code 0", !!testRun, testRun ? `${testRun.target} → ${testRun.result.split("\n")[0]}` : JSON.stringify(stats.runResults.map((r) => r.result.split("\n")[0]))],
+      [
+        "a rewind mid-edit held the driver: nothing shown, returned, run or written while behind",
+        stats.hold.phase === "done" && stats.hold.during.length === 0 && stats.hold.diskChanges.length === 0,
+        stats.hold.phase === "done"
+          ? `ready after ${stats.hold.readyAfterMs} ms${stats.hold.pending ? ` (waited for a ${stats.hold.pending})` : ""}; during ${HOLD_MS / 1000} s behind: ${stats.hold.during.length} frames/results [${stats.hold.during.join(", ")}], disk changes [${stats.hold.diskChanges.join(", ")}], built-in reads ${stats.hold.readsDuring}`
+          : `never reached (phase ${stats.hold.phase})`,
+      ],
+      ["built-in reads went through the live gate", gateLines > 0 || !log.some((e) => e.kind === "tool" && e.text.startsWith("🔍")), `${gateLines} gated read decision(s) logged`],
       ["session finished (idle) before timeout", !timedOut, timedOut ? "timed out" : "idle"],
     ];
     const ok = checks.every(([, pass]) => pass);
@@ -237,6 +298,7 @@ async function writeReport(ok: boolean, checks: Array<[string, boolean, string]>
   lines.push(`- Model: \`${MODEL}\`  ·  typing speed: ${SPEED} cps  ·  workspace: \`${workspace.replace(os.homedir(), "~")}\``);
   lines.push(`- Task: ${TASK}`);
   lines.push(`- Mid-edit question (injected as voice after 12 incremental editor updates): "${QUESTION}"`);
+  lines.push(`- Rewind: after the driver answered, a step back (hold) 8 updates into the next edit, kept behind live for ${HOLD_MS / 1000} s`);
   lines.push(`- Simulated TTS completions reported: ${speechDone}`);
   lines.push(`- Overall: **${ok ? "PASS" : "FAIL"}**`);
   lines.push("");
@@ -268,7 +330,8 @@ async function writeReport(ok: boolean, checks: Array<[string, boolean, string]>
     lines.push("```");
   }
   await fs.mkdir(path.join(ROOT, "docs"), { recursive: true });
-  await fs.writeFile(path.join(ROOT, "docs/smoke-real-transcript.md"), lines.join("\n") + "\n");
+  // No personal paths in the committed report.
+  await fs.writeFile(path.join(ROOT, "docs/smoke-real-transcript.md"), lines.join("\n").split(os.homedir()).join("~") + "\n");
   console.log(`\nReport written to docs/smoke-real-transcript.md`);
 }
 

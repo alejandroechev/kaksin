@@ -1,134 +1,256 @@
 # PairPilot
 
-**Voice-based pair programming where the AI is the driver and you are the navigator.**
+**Voice-first pair programming where the AI drives and you navigate.**
 
-PairPilot's driver is a GitHub Copilot agent (via the [Copilot SDK](https://www.npmjs.com/package/@github/copilot-sdk)). It writes code into a shared editor **at human pace** — character by character, with natural jitter and pauses — while **explaining out loud** what it is doing and why. You watch, listen, and can **interrupt by voice at any moment**: the typing stops, what it has typed so far is kept and saved, the driver answers you, then finishes the edit from where it stopped (or adjusts it to what you said). At natural decision points it asks you, and waits for your spoken answer.
+PairPilot's driver is a GitHub Copilot agent (via the [Copilot SDK](https://www.npmjs.com/package/@github/copilot-sdk)). It types code into a shared editor **at human pace** — character by character — while **explaining out loud** what it's doing and why. Its words appear as **subtitles over the code**. You watch, listen, and steer from one **ask box**: the first keystroke (or word you dictate) pauses the driver, Enter interrupts it with your question and resumes. A **video-player bar** lets you pause, step back through what you missed, scrub the timeline and replay it — and while you look back, **the driver waits**. Select code to attach it to your next message.
 
-![Mid-typing](docs/screenshots/02-mid-typing.png)
+![Typing with subtitles](docs/screenshots/02-typing-with-subtitles.png)
 
-| Start screen | Interruption |
+| Start | Rewound, with the timeline's markers |
 | --- | --- |
-| ![Start](docs/screenshots/01-start-screen.png) | ![Interruption](docs/screenshots/03-interruption.png) |
+| ![Start](docs/screenshots/01-start.png) | ![Rewound](docs/screenshots/03-rewound-timeline.png) |
+| **Selection chips in the ask box** | **Tools pane (terminal + tool calls)** |
+| ![Selection chips](docs/screenshots/04-selection-chips.png) | ![Tools pane](docs/screenshots/06-pane-tools.png) |
+| **Chat pane** | **Settings pane** |
+| ![Chat pane](docs/screenshots/05-pane-chat.png) | ![Settings pane](docs/screenshots/07-pane-settings.png) |
 
 ## Requirements
 
 - **Node 22+**
-- **Google Chrome** (recommended — uses the Web Speech API for speech recognition and synthesis). Other browsers work in text mode: you'll see a banner, and you can type instead of talking.
-- A **GitHub Copilot** subscription and a logged-in Copilot user on this machine (the SDK's bundled runtime uses your existing login — e.g. after `copilot` / `gh auth login`).
+- **GitHub Copilot CLI**, installed and **logged in** on this machine (run `copilot` and `/login`), with an active **GitHub Copilot subscription**. PairPilot uses the SDK's bundled runtime with your existing login.
+- **Google Chrome** for voice (Web Speech API for speech recognition and synthesis). Other browsers work without voice: you'll see a banner, and you type instead.
 
-## Run it
+## Quick start
 
 ```bash
 npm install
 npm start          # builds the UI, serves http://localhost:4317 and opens it in your browser
 ```
 
-1. Say or type **what to build** (hold **Hold to dictate** to speak it), optionally pick a workspace folder (default: a fresh `~/PairPilotWorkspace/<timestamp>`) and a model (default `claude-sonnet-5.5`; the list comes from your Copilot account).
-2. Press **Start pairing**. The driver greets you, then starts working in small steps.
+1. Type (or hold **Hold to dictate**) **what to build**. Optionally pick a workspace folder (default: a new `~/PairPilotWorkspace/<timestamp>`) and a model. The default is `claude-opus-5.5` if your account has it, otherwise your account's first model.
+2. Press **Start pairing**. The driver greets you, then works in small steps: it types, explains, runs commands, and asks you at decision points.
 
-Other scripts:
+Environment variables: `PAIRPILOT_PORT` (default 4317), `PAIRPILOT_AGENT=fake` (a scripted driver, no Copilot needed), `PAIRPILOT_NO_OPEN=1` (don't open a browser), `PAIRPILOT_WORKSPACE_ROOT` (the parent folder for new workspaces).
 
-| Command | What it does |
+## How to use it
+
+The screen shows only the present. At the top are the **file tabs**, in the middle the **editor** with **subtitles**, then the **player bar** and the **ask box**. On the right is an **icon rail** for the Chat, Tools and Settings panes.
+
+### The ask box is the control
+
+- **The first keystroke pauses** the driver's typing and speech.
+- **Enter** sends your words, and always resumes. What your words do depends on the driver:
+  - **Typing, speaking or running a command:** they interrupt it. The code typed so far is kept and saved, and the command is killed. The driver gets your words, plus exactly what was applied and how to finish. It answers you, then finishes the edit or adjusts it.
+  - **Waiting on its question** (`ask_navigator`): they're the answer.
+  - **Thinking:** they're queued and delivered before its next step.
+  - **Idle:** they start a new turn.
+- **Clearing the box** resumes without sending.
+- **The ask box keeps the focus.** Clicking the editor or the player gives the focus back to it, so you can always just type.
+- **Voice:** hold the **mic button** next to the box (push-to-talk), or turn on **Hands-free** in Settings.
+  - Dictation goes **into the ask box**, so it pauses the driver just like typing does.
+  - A final result is sent like Enter.
+  - In hands-free mode, the driver's own voice is filtered out. While it talks, your speech only cuts in once at least two words don't match what it is saying.
+
+### Subtitles
+
+- **The driver's sentence:** white, over the bottom of the editor, at most two lines. Subtitles show even when you've muted the voice.
+- **Your last message:** blue, until the driver speaks again.
+- **The driver's question:** highlighted, and it stays up until you answer.
+- **Tool chips** under the subtitle:
+  - a command, e.g. `▶ node fizzbuzz.js → exit 0` (click it to open the Tools pane)
+  - a warning chip when a command changed files (see Safety)
+- The editor scrolls so the driver's caret is never hidden behind the subtitles.
+
+### The player: a DVR on the driver's live stream
+
+Every frame the browser receives is recorded on a timeline: each sentence, every typing chunk, each save, each command's start, output and exit, and your messages and the driver's questions. Recording happens in memory, so a reload starts an empty timeline (the chat history is restored from the server).
+
+- **Buttons:** fast rewind, step back, play/pause, step forward, fast forward. There is no Stop button.
+- **Status label:** e.g. `1× · Speaking`, `2× reverse · Replaying` or `Paused`.
+- **Timeline:** shows the playhead, the live edge (red) and the live time. Markers show edits (purple), commands (green) and your messages (yellow); click one to jump there, or click anywhere on the timeline.
+- **Beats:** a beat is a sentence, an edit or a command. Stepping moves one beat and pauses there.
+- **Speeds:** 2×, 4× and 8×, forward or in reverse. Play returns to 1×. Playing forward stops at the live edge and drops to 1×: you can't play past what the driver has produced.
+- **Speech plays only at 1× forward**, including when replaying past sentences. Faster, or in reverse, you see the subtitles only.
+- **1× is the base typing speed** set in Settings.
+- **While you're behind live:**
+  - The editor shows the files as they were then, and follows the file being changed at that moment.
+  - An **"N behind — back to live"** chip appears on the editor.
+  - Rewinding is **view-only**: files on disk are always "now".
+
+| Keys (the app focused, even with text in the ask box) | Action |
 | --- | --- |
-| `npm run dev` | Server with reload (`tsx watch`, :4317) + Vite dev server with HMR (:5173, proxies `/ws`) |
-| `npm run typecheck` | `tsc --noEmit` over server, client, scripts and tests |
-| `npm test` | Vitest unit tests (core logic, no SDK) |
-| `npm run e2e` | Playwright E2E in Chromium against the FakeAgent with mocked speech APIs (run `npx playwright install chromium` once) |
-| `npm run build` | Production build of the UI into `dist/client` |
-| `npm run smoke:real` | End-to-end smoke run against the **real** Copilot SDK (see below) |
+| <kbd>Option</kbd>+<kbd>←</kbd> / <kbd>Option</kbd>+<kbd>→</kbd> | Step back / forward one beat (hold to scrub) |
+| <kbd>Option</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd> / <kbd>→</kbd> | Cycle 2× → 4× → 8× in reverse / forward |
+| <kbd>Option</kbd>+<kbd>Space</kbd> | Play / pause |
+| <kbd>Option</kbd>+<kbd>L</kbd> | Back to live |
 
-Environment variables: `PAIRPILOT_PORT` (default 4317), `PAIRPILOT_AGENT=fake` (scripted driver, no Copilot needed), `PAIRPILOT_NO_OPEN=1` (don't open a browser), `PAIRPILOT_WORKSPACE_ROOT` (parent folder for new workspaces).
+Use <kbd>Alt</kbd> instead of <kbd>Option</kbd> on Windows and Linux. These keys take precedence over the ask box's word jumps. They are matched on the physical key, because Option changes the typed character on macOS.
 
-## Talking to your driver
+### Asking about the moment you're looking at
 
-- **Push-to-talk (default):** hold **Space** (when focus isn't in a text field) or hold the **mic button**, speak, release. Interim recognition is shown live under the transcript.
-- **Hands-free:** toggle **Hands-free** to keep the mic open; an utterance is sent after a short silence. If you start talking while the driver is speaking, that's a **barge-in**: its voice stops immediately and your words interrupt it. The driver's own voice is filtered out (recognition results that closely match what it's currently saying are ignored), but headphones still help.
-- **Type instead:** the box under the transcript goes through exactly the same path as voice.
-- **Interrupt any time.** What happens depends on what the driver is doing:
-  | Driver is… | Your utterance… |
-  | --- | --- |
-  | typing / speaking / running a command | stops it immediately; the part of the edit typed so far stays in the editor and is saved to disk, the command is killed, and the driver receives `INTERRUPTED by the navigator. Their words: "…"` plus exactly what was applied and how to finish it (the code still to append, or the partial text to replace). It answers you briefly, then finishes the edit. An edit interrupted before anything was typed is simply not applied. |
-  | asking you a question | is the answer. |
-  | thinking (no tool running) | is queued and delivered before its next step (that step is cancelled), or as a new message if the turn ends first. |
-  | idle | starts a new turn. |
-- **Files mid-work are in the file list.** The file the driver is typing appears right away, marked **✎ typing** (in italics while it isn't saved yet), and a file an interruption left partly edited is marked **◐ unfinished** until the driver completes it. Click around freely: clicking the driver's file returns to its live view, other files open read-only.
-- **Pause / Resume** freezes typing and speech mid-sentence; **Stop** aborts the turn (unlike an interruption, the in-flight edit is rolled back). To just hold on for a moment, use **Pause**, not your voice.
-- **Mute** switches to text-only: narration appears in the transcript and tools wait a reading-time delay (~200 wpm) instead of the voice.
-- **Speed** slider: 5–80 characters/second (default 18, human-like) or **Instant**. **Rate** and **Voice** control the speech (defaults to Samantha / Daniel / Google US English when available).
-- The editor **follows the driver** by default; click any file in the list to look around (read-only) and re-check **Follow agent** to jump back.
+Send a message while you're rewound, and it carries what you were looking at: the file, the visible lines, how long ago that was, and that version of the file. Then playback jumps to live, where the answer arrives.
+
+### Selection chips
+
+- **Select code** in the editor and a chip `file:L–L` appears in the ask box. When you're rewound, it reads `file:L–L (N ago)`.
+- **Each new selection adds a chip**, from any file. ✕ removes one, and clicking without selecting keeps them.
+- **A chip keeps the text as it was when you selected it**, even if the driver changes those lines later.
+- **Sending consumes the chips:** the driver receives each one's file, lines and exact text.
+- **Selecting never pauses** the driver.
+
+The context reaches the driver as a structured block after your words:
+
+```text
+why is this here?
+
+[Navigator context]
+They were looking at fizzbuzz.js, lines 1–6, as it was 0:07 ago (it has changed since). That version of the file:
+<<<VIEWING fizzbuzz.js
+…
+VIEWING>>>
+They selected fizzbuzz.js line 4:
+<<<SELECTION fizzbuzz.js:4
+    if (i % 15 === 0) out.push("FizzBuzz");
+SELECTION>>>
+```
+
+### File tabs and panes
+
+- **Tabs:** the files the driver worked on, plus any you opened. ✎ (pencil) marks the file being typed, even before it exists on disk. ⚠ marks a file an interruption left unfinished.
+- **Follow pin:** keeps the editor on the driver's file.
+- **⋯ menu:** lists the workspace's files to open, plus **New session**.
+- **Chat pane:** the full transcript, including warnings.
+- **Tools pane:** the terminal output, and every tool call with its result.
+- **Settings pane:** voice (novelty voices filtered out), speech rate (0.7–1.6), mute, base typing speed, model (applies to the next session), hands-free dictation and the workspace path.
+- **Pane layout:** one pane opens at a time and pushes the editor narrower; it overlays the editor in windows narrower than 760 px. The open pane is remembered across reloads.
+
+## Safety
+
+- **The driver can't change files with commands.** Every file change must be typed with `type_code` or `replace_code`, so you watch it happen.
+  - The system prompt and the `run_command` description forbid writing files with commands, "not even if the navigator asks".
+  - A **command guard** refuses file-writing commands **without running them**: `touch`, `rm`, `mv`, `cp`, `mkdir`, `sed -i`, `>`/`>>` redirections, `tee`, `git checkout/restore/apply/…`, `find -delete`, and inline scripts that write files. Redirecting to `/dev/null` and `2>&1` are allowed. The driver receives `REFUSED: … was NOT run`, and a warning shows in Chat.
+  - The guard is a guard for an honest agent, not a sandbox. Every command is followed by a **before/after snapshot of the workspace**. Any file a command changed anyway raises a **warning chip** under the subtitles and adds a `WARNING` naming the files to the tool result.
+- **Built-in tools are limited** to the read-only `view`, `glob` and `grep`, plus PairPilot's five tools. Everything else is unavailable.
+- **Rewinding holds the driver.**
+  - While you're paused or behind live, nothing happens: no tool result returns to the driver, no new step starts, no command launches, nothing changes on disk, and built-in reads wait too.
+  - When you're back at live, the step finishes and the driver continues.
+  - A rewind you ask for while a save or a command is in flight waits ("Rewind after save…", "Rewind after command finishes…") until it ends. Enter or going live cancels it.
+  - If your browser disconnects, the driver is released.
+- **Paths are confined to the workspace.** Commands run there, with a 120 s timeout, but they aren't sandboxed: you hear what the driver is about to run, and can interrupt.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
   subgraph Browser["Browser UI (Vite + TypeScript)"]
-    STT["SpeechRecognition<br/>push-to-talk / hands-free<br/>echo filter, barge-in"]
-    TTS["speechSynthesis<br/>per-sentence, reports done"]
-    ED["CodeMirror 6<br/>read-only, agent caret,<br/>replace highlight"]
-    TR["Transcript + captions"]
-    TERM["Terminal panel"]
+    ASK["Ask box + mic<br/>(first key pauses, Enter sends)"]
+    PL["Player<br/>timeline · playhead · holds"]
+    ED["CodeMirror 6<br/>read-only, caret, selections"]
+    SUB["Subtitles + tool chips"]
+    TTS["speechSynthesis<br/>live voice (parks) + replay"]
   end
   subgraph Server["Node server (npm start, :4317)"]
-    HUB["Hub<br/>HTTP static + WebSocket /ws<br/>settings, pause gate"]
-    SES["PairSession"]
-    RT["InterruptRouter<br/>idle / thinking / tool / asking"]
-    TH["ToolHost<br/>say · type_code · replace_code<br/>run_command · ask_navigator<br/>(serialized, pacing, rollback)"]
-    SP["SpeechCoordinator"]
-    AG{{"DriverAgent interface"}}
-    CA["CopilotAgent<br/>@github/copilot-sdk session"]
-    FA["FakeAgent<br/>(scripted, PAIRPILOT_AGENT=fake)"]
+    HUB["Hub<br/>WebSocket /ws · per-client holds<br/>rewind handshake"]
+    GATE["PauseGate<br/>effect tokens (step/write/command)"]
+    SES["PairSession + InterruptRouter"]
+    TH["ToolHost<br/>say · type_code · replace_code<br/>run_command (guard + snapshot) · ask_navigator"]
+    AG{{"DriverAgent"}}
+    CA["CopilotAgent<br/>@github/copilot-sdk"]
+    FA["FakeAgent (scripted)"]
   end
-  CP[("Copilot runtime<br/>(bundled, JSON-RPC)")]
+  CP[("Copilot runtime")]
   FS[("Workspace folder")]
 
-  STT -- "utterance" --> HUB
-  TTS -- "speech_done" --> HUB
-  HUB -- "speak / editor_* / term_* / transcript / status" --> Browser
-  HUB --> SES --> RT
-  SES --> AG
+  ASK -- "utterance (+ context block)" --> HUB
+  PL -- "hold / rewind" --> HUB
+  HUB -- "frames: editor_*, sentence_*, term_*, tool_result" --> PL
+  PL --> ED & SUB & TTS
+  HUB --> GATE
+  HUB --> SES --> AG
   AG --> CA --> CP
   AG --> FA
   CP -- "tool calls" --> CA --> TH
   FA --> TH
-  TH --> SP --> HUB
-  TH --> RT
-  TH -- "write on completion,<br/>run commands" --> FS
-  CP -- "view / glob / grep (read-only)" --> FS
+  TH -- "every effect at live" --> GATE
+  TH -- "writes, commands" --> FS
+  CP -- "view / glob / grep<br/>(onPermissionRequest + onPreToolUse wait for live)" --> FS
 ```
 
-Key ideas:
+- **Pacing is the tool handler.** The SDK waits for a custom tool's handler, so `type_code` returns only once the code was typed and the explanation spoken. Speech goes sentence by sentence (`sentence_start` / `sentence_end` frames drive the subtitles and the timeline's beats).
+- **One synchronous decision point for "live".** The server's `PauseGate` grants **effect tokens**. Every effect (a frame shown, a sentence starting, a file write, a command launch, a result handed back, a built-in read) takes a token with `tryEnter()` **in the same synchronous step as it acts**, with no `await` between the check and the act. While the gate is held, the effect waits and tries again.
+  - A write holds its token until the write and its frames are done.
+  - A command holds its token from launch until its process exits.
+  - Each queued call re-checks at its start that no interruption came while it waited.
+- **The browser owns the timeline; the server owns the gate.**
+  - The client sends `hold` while it is paused or behind. The gate is held while any connected client holds, and a client's hold is released when its socket closes.
+  - Going behind is a handshake. The client sends `hold` with a rewind id; the server holds the gate at once, and answers `rewind_ready` only when no save or command is in flight (after `rewind_pending` if one is). Only then does the playhead move.
+  - Once behind, further moves are local: the hold never lapsed.
+- **The timeline stands still while the driver is held or idle**, so playing forward at 1× always catches up with live.
+- **Built-in reads:** the Node SDK's `onPreToolUse` hook and `onPermissionRequest` handler can both be async, and both await the gate. A `view`, `glob` or `grep` therefore starts only at live, and is denied if you interrupted meanwhile. The hook does the work: the runtime doesn't ask permission for reads inside the workspace, as the real smoke run's gate log shows. The handler covers any read it does ask about.
+- **Parallel tool calls are serialized.** Models sometimes issue them anyway; one voice and one caret means calls run one at a time. Calls requested before an interruption return `SKIPPED`.
 
-- **Pacing is the tool handler.** The SDK waits for a custom tool's handler to resolve, so `type_code` resolves only after the code was typed out (and the explanation spoken). The pacing engine (`src/server/core/pacing.ts`) emits chunks at the configured characters/second with jitter and pauses after newlines/punctuation, batching into ≥30 ms UI ticks.
-- **Edits are live but transactional.** Typing streams `editor_insert` / `editor_delete` events to the browser; the file is written to disk when the edit completes, or with the part typed so far when you interrupt (the tool result then tells the driver how to finish: `type_code` in append mode with the remaining code, or `replace_code` on the partial text). Stop rolls the editor back to the on-disk content with `editor_rollback`.
-- **One voice, one caret.** Models sometimes issue parallel tool calls; the ToolHost runs them strictly one at a time in request order, and calls requested before an interruption are answered with `SKIPPED: …` instead of running on a stale plan.
-- **Restricted driver.** The Copilot session only has read-only built-ins (`view`, `glob`, `grep`) plus PairPilot's five tools, so every write and command goes through the paced, interruptible, visible path. Paths are resolved inside the workspace; anything escaping it is rejected.
-- **Same interface, two drivers.** `CopilotAgent` and the scripted `FakeAgent` implement `DriverAgent` and share the ToolHost, so the UI and E2E tests exercise the real tool behaviour without network access.
+Source map:
+- `src/server/core`: pacing, the gate, edits, paths, the router.
+- `src/server/tools`: ToolHost, the command guard, snapshots, speech and the shell.
+- `src/server/agent`: the Copilot and fake drivers, the prompt, gating and the model choice.
+- `src/server/{hub,session,app,main}.ts`.
+- `src/shared`: the protocol, the timeline and playback, the navigator context, CRLF offsets, sentences and the echo filter.
+- `src/client`: the player, the editor, voice, view helpers, icons and `main.ts`.
 
-Source map: `src/server/core` (pure logic: pacing, clock/pause gate, edits, paths, router) · `src/server/tools` (ToolHost, speech coordination, shell runner) · `src/server/agent` (Copilot + fake drivers, system prompt) · `src/server/{hub,session,app,main}.ts` · `src/client` (UI) · `src/shared` (protocol, sentence splitting, echo filter).
+## Development
 
-## Tests
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Server with reload (`tsx watch`, :4317), plus a Vite dev server with HMR (:5173, proxies `/ws`) |
+| `npm run typecheck` | `tsc --noEmit` over the server, the client, the scripts and the tests |
+| `npm test` | Vitest unit tests |
+| `npm run e2e` | Playwright E2E in Chromium, against the fake driver with mocked speech APIs (run `npx playwright install chromium` once); also regenerates `docs/screenshots/` |
+| `npm run smoke:real` | An end-to-end run against the **real** Copilot SDK (see below) |
 
-- **Unit (Vitest, `npm test`)** — pacing (fake clock: timing, punctuation/newline pauses, batching, pause/resume, instant mode, abort), edits (exactly-once replace, rollback), path safety, interruption router (all four driver states + Stop), ToolHost (gradual typing, partial edits saved on interrupt and finished by append/replace, rollback on Stop, queued interrupts, parallel-call serialization, `ask_navigator`, commands incl. kill), sentence splitting, echo filter, and full FakeAgent sessions.
-- **E2E (Playwright, `npm run e2e`)** — `SpeechRecognition` and `speechSynthesis` are replaced via `addInitScript` with fakes the test drives. Covers: gradual typing (editor length sampled repeatedly and seen to grow), spoken explanation in the transcript, file written to disk, voice interruption mid-typing → typing stops + partial edit kept and saved + spoken answer + the edit finished from where it stopped, `ask_navigator` answered by voice and by text, idle follow-up, Stop, Pause/Resume, hands-free echo filter + barge-in, files mid-work in the file list (a new file listed while it's typed, navigating away and back to its live content, marked unfinished after an interruption), unsupported-browser banner. It also writes the screenshots in `docs/screenshots/`.
-- **Real SDK smoke (`npm run smoke:real`)** — starts the server with the real Copilot driver and drives it over the WebSocket like the browser (simulated TTS completion, 120 cps typing), injects a spoken question after 12 incremental editor updates of the first edit, answers any `ask_navigator`, and asserts: a `say`, a paced `type_code` with many incremental updates, edits never overlapping, an `INTERRUPTED` tool result followed by a spoken answer, both files on disk, and `node --test` exiting 0. The latest run is in [`docs/smoke-real-transcript.md`](docs/smoke-real-transcript.md).
+- **Unit tests (Vitest):**
+  - pacing and the gate: tokens, chunks held while paused
+  - the ToolHost: partial edits saved on interrupt, held calls that don't start, write or return; results handed back only at live; command tokens; sentence frames; guard refusals; snapshot warnings; read gating
+  - the command guard: dozens of allowed and refused commands
+  - snapshots, the hub's holds and rewind handshake, the default model, the prompt and the tool configuration
+  - the timeline and playback, the player: handshake, replay, speeds, live clamp, ask-box pause, context on send
+  - the navigator context, CRLF offsets, the view helpers and voices
+  - full FakeAgent sessions
+- **E2E (Playwright):**
+  - the focus layout and panes (persisted, overlaying when narrow), subtitles (sentence, my message, sticky question)
+  - the command chip opening the Tools pane
+  - the player: pause and play, Option keys, steps, markers, 2×/4× clamped at live, reverse, a 1× replay re-speaking past sentences
+  - the driver waiting while behind: no tool result, no file written, no input to the driver, then continuing; a rewind pending until a command finishes; a closed page releasing the driver
+  - a rewound question carrying the viewing block, selection chips (including a past version)
+  - `run_command` refusal and the changed-files warning
+  - the ask box pausing, interrupting and resuming; tabs, the ⋯ menu and Follow
+  - push-to-talk and hands-free dictation into the ask box, the echo filter, an unsupported browser
+- **Real smoke (`npm run smoke:real`):**
+  - Starts the server with the real Copilot driver, and drives it over the WebSocket like the browser does (simulated TTS, 120 chars/s).
+  - Interrupts the first edit, and answers any question.
+  - Then **rewinds in the middle of the next edit for 6 s**, and asserts that nothing was shown, returned, run or written while behind.
+  - Also checks the paced edits, the interruption and its spoken answer, the files, `node --test` passing, and that built-in reads went through the gate.
+  - The model is the server's default; override it with `SMOKE_MODEL`. The latest run is in [`docs/smoke-real-transcript.md`](docs/smoke-real-transcript.md).
 
-## Notes on the Copilot SDK
+### Notes on the Copilot SDK (pinned to 1.0.34)
 
-Pinned to `@github/copilot-sdk@1.0.34`.
+- **`COPILOT_CLI_PATH` must be unset.** If it points at a newer Copilot CLI, the SDK fails with a protocol version mismatch. PairPilot removes it from its own environment, so the bundled runtime is used.
+- **Session config:**
+  - `availableTools: ["view", "glob", "grep", "say", "type_code", "replace_code", "run_command", "ask_navigator"]`
+  - `skipCustomInstructions`, `enableSkills: false`, `enableSessionStore: false` and `mcpServers: {}` keep your global MCP servers, skills and instruction files out of the driver.
+  - `systemMessage: { mode: "append" }` carries the driver rules.
+  - The custom tools use `skipPermission: true`.
+  - The `onPermissionRequest` handler and the `onPreToolUse` hook gate reads.
 
-- **`COPILOT_CLI_PATH` must be unset.** If your shell points it at a newer Copilot CLI, the SDK fails with `SDK protocol version mismatch: SDK supports versions 3-3, but server reports version 4`. PairPilot deletes it from its own environment so the SDK's bundled runtime is used.
-- **Always pass a model.** The runtime default isn't available on every account; PairPilot defaults to `claude-sonnet-5.5` and lists the rest via `client.listModels()`.
-- **Session config used:** `workingDirectory` = workspace, `availableTools: ["view", "glob", "grep", "say", "type_code", "replace_code", "run_command", "ask_navigator"]`, `skipCustomInstructions: true`, `enableSkills: false`, `enableSessionStore: false`, `mcpServers: {}` (keeps globally configured MCP servers, skills and instruction files out of the driver), `systemMessage: { mode: "append" }` with the driver rules, custom tools with `skipPermission: true`, and `onPermissionRequest: approveAll` for the read-only built-ins.
-- **Parallel tool calls happen** even when the system prompt asks for one at a time (observed in the first real smoke run: two `type_code` calls and a `say` overlapped). There is no SDK switch for this, so the ToolHost serializes calls itself (see above).
-- **`session.abort()`** resolves the turn promptly: pending custom-tool handlers are resolved by PairPilot with an `ABORTED` result and `session.idle` follows. As a safety net, a navigator utterance during wind-down is queued and a 10 s fallback marks the turn ended.
-- The driver sometimes ends a turn with a short markdown summary as a plain assistant message; it's shown in the transcript as a muted note, not spoken.
+## Limitations
 
-## Known limitations
+- **Voice quality depends on the browser.** Chrome's voices and cloud recognition are best. Recognition needs network access and microphone permission (allowed on `localhost`).
+- **Echo filtering is a heuristic.** With loudspeakers in hands-free mode, an echo can occasionally slip through. Use headphones or push-to-talk.
+- **A rewound sentence replays from its start when you go live.** Chrome's pause and resume for speech is unreliable, so the live voice is cut and replayed instead.
+- **A forgotten rewind holds the driver indefinitely.** The behind chip and the status label make it visible.
+- **The timeline lives in memory** and grows with the session; a reload starts it empty. It records only frames this browser saw.
+- **A built-in read's result can't be held.** A `view`, `glob` or `grep` starts only at live, but one that started just before you rewound returns its result to the model inside the SDK. It never changes anything.
+- **Single session, single user.** Several tabs mirror the same session, and any of them holding the driver holds it for all.
+- **The editor is read-only for you.** You steer with words, selections and the player.
+- **`run_command` isn't sandboxed**, beyond the guard, the snapshot warning, the workspace folder and the 120 s timeout.
 
-- **Voice quality depends on the browser.** Chrome's built-in voices and cloud recognition are best; Safari/Firefox have partial or no `SpeechRecognition` (text input still works). Chrome's recognition needs network access and microphone permission (served from `localhost`, so it's allowed).
-- **Echo filtering is heuristic** (word-sequence similarity with what's being spoken). With loudspeakers in hands-free mode, an echo can occasionally slip through or a short real interjection be dropped — use headphones or push-to-talk for best results.
-- **Barge-in needs ≥2 recognized words** that don't match the driver's speech; very short interjections ("no!") in hands-free mode interrupt only once recognized as a final result.
-- **Single session, single user.** One pairing session per server; multiple browser tabs mirror the same session. Changing the model applies to the next session.
-- **The editor is read-only** for the navigator; you steer by voice/text. External edits made while the driver is mid-`replace_code` cause that edit to fail and be retried.
-- **`run_command` is not sandboxed** beyond running in the workspace folder with a 120 s timeout; the driver can run anything your user can. Review what it says it's about to run (you hear it first) and interrupt if needed.
-- Very large single edits are discouraged by the system prompt but not enforced; the model may occasionally type a whole small file in one call.
+PairPilot is also available as a tile in Workstreams.

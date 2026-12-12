@@ -8,6 +8,12 @@ import type { ModelInfo } from "../../shared/protocol";
 
 export { CUSTOM_TOOLS, READ_ONLY_BUILTINS };
 
+/** PAIRPILOT_DEBUG_GATE=1 logs each gated decision (the real smoke run checks reads are gated). */
+function traced<T>(what: string, decision: T): T {
+  if (process.env.PAIRPILOT_DEBUG_GATE) console.log(`[gate] ${what} → ${JSON.stringify(decision)}`);
+  return decision;
+}
+
 let sharedClient: Promise<CopilotClient> | undefined;
 
 function getClient(): Promise<CopilotClient> {
@@ -136,9 +142,9 @@ export const copilotAgentFactory: AgentFactory = {
       streaming: true,
       workingDirectory: opts.workspace,
       // Built-in reads wait until the navigator is at live (they're held while rewound).
-      onPermissionRequest: (request) => permissionDecision(request.kind, () => opts.hooks.tools.readGate()),
+      onPermissionRequest: async (request) => traced(`permission ${request.kind}`, await permissionDecision(request.kind, () => opts.hooks.tools.readGate())),
       hooks: {
-        onPreToolUse: (input) => preToolUseDecision(input.toolName, () => opts.hooks.tools.readGate()),
+        onPreToolUse: async (input) => traced(`preToolUse ${input.toolName}`, await preToolUseDecision(input.toolName, () => opts.hooks.tools.readGate())),
       },
       skipCustomInstructions: true,
       enableSkills: false,
