@@ -2,6 +2,7 @@ import { EditorState, StateEffect, StateField, Compartment, type Extension, Rang
 import { Decoration, EditorView, WidgetType, lineNumbers, highlightActiveLineGutter, drawSelection, type DecorationSet } from "@codemirror/view";
 import { syntaxHighlighting, defaultHighlightStyle, bracketMatching, foldGutter } from "@codemirror/language";
 import { oneDark } from "@codemirror/theme-one-dark";
+import { minimalEdit } from "./minimalEdit";
 import { javascript } from "@codemirror/lang-javascript";
 import { python } from "@codemirror/lang-python";
 import { markdown } from "@codemirror/lang-markdown";
@@ -95,11 +96,26 @@ const typingLine = EditorView.decorations.compute([agentMarks], (state) => {
   return Decoration.set([Decoration.line({ class: "pp-typing-line" }).range(line.from)]);
 });
 
-/** Read-only CodeMirror 6 view the agent types into. */
+/** A selection the navigator made, in the editor's (LF) offsets. */
+export interface EditorSelection {
+  from: number;
+  to: number;
+  startLine: number;
+  endLine: number;
+}
+
+/**
+ * Read-only CodeMirror 6 view the driver types into. Content is applied as minimal
+ * edits (so a selection survives the driver's typing); the document is kept in LF and
+ * callers pass offsets already translated. The caret is kept clear of the bottom
+ * `obscuredBottom` pixels the subtitles cover. Only selections the user makes are reported.
+ */
 export class CodeEditor {
   readonly view: EditorView;
   private lang = new Compartment();
   path: string | null = null;
+  obscuredBottom = 0;
+  onSelect: ((sel: EditorSelection) => void) | undefined;
 
   constructor(parent: HTMLElement) {
     this.view = new EditorView({
@@ -123,6 +139,18 @@ export class CodeEditor {
       this.lang.of(lang),
       agentMarks,
       typingLine,
+      EditorView.scrollMargins.of(() => ({ bottom: this.obscuredBottom })),
+      EditorView.updateListener.of((u) => {
+        if (!u.selectionSet || !u.transactions.some((tr) => tr.isUserEvent("select"))) return;
+        const r = u.state.selection.main;
+        if (r.empty) return;
+        const doc = u.state.doc;
+        const startLine = doc.lineAt(r.from).number;
+        const endAt = doc.lineAt(r.to);
+        // A selection that stops at the start of a line doesn't include that line.
+        const endLine = r.to === endAt.from && r.to > r.from ? Math.max(startLine, endAt.number - 1) : endAt.number;
+        this.onSelect?.({ from: r.from, to: r.to, startLine, endLine });
+      }),
     ];
   }
 
@@ -130,36 +158,34 @@ export class CodeEditor {
     return this.view.state.doc.toString();
   }
 
-  /** Show `content` for `path`, resetting marks and language. */
-  show(path: string, content: string, caret: number | null = null): void {
-    this.path = path;
-    this.view.setState(EditorState.create({ doc: content, extensions: this.extensions(languageFor(path)) }));
-    if (caret !== null) this.view.dispatch({ effects: setCaret.of(Math.min(caret, content.length)) });
-  }
-
-  insert(at: number, text: string): void {
-    const pos = Math.min(at, this.view.state.doc.length);
-    this.view.dispatch({
-      changes: { from: pos, insert: text },
-      effects: [setCaret.of(pos + text.length), EditorView.scrollIntoView(pos + text.length, { y: "nearest", yMargin: 60 })],
-    });
-  }
-
-  delete(from: number, to: number): void {
+  /** Shows `content` (LF) for `path`: a new state for another file, else a minimal edit; then the marks. */
+  render(path: string | null, content: string, caret: number | null, highlight: { from: number; to: number } | null): void {
+    if (path !== this.path) {
+      this.path = path;
+      this.view.setState(EditorState.create({ doc: content, extensions: this.extensions(path ? languageFor(path) : []) }));
+    } else {
+      const edit = minimalEdit(this.text, content);
+      if (edit) this.view.dispatch({ changes: { from: edit.start, to: edit.end, insert: edit.text } });
+    }
     const len = this.view.state.doc.length;
-    const f = Math.min(from, len);
-    const t = Math.min(to, len);
-    this.view.dispatch({ changes: { from: f, to: t }, effects: [setCaret.of(f), EditorView.scrollIntoView(f, { y: "nearest", yMargin: 60 })] });
+    const marks = this.view.state.field(agentMarks);
+    const c = caret === null ? null : Math.min(caret, len);
+    const h = highlight ? { from: Math.min(highlight.from, len), to: Math.min(highlight.to, len) } : null;
+    if (marks.caret === c && marks.highlight?.from === h?.from && marks.highlight?.to === h?.to) return;
+    const effects: StateEffect<unknown>[] = [setCaret.of(c), setHighlight.of(h)];
+    if (h) effects.push(EditorView.scrollIntoView(h.from, { y: "center" }));
+    else if (c !== null) effects.push(EditorView.scrollIntoView(c, { y: "nearest", yMargin: 24 }));
+    this.view.dispatch({ effects });
   }
 
-  highlight(from: number, to: number): void {
-    const len = this.view.state.doc.length;
-    this.view.dispatch({
-      effects: [setHighlight.of({ from: Math.min(from, len), to: Math.min(to, len) }), setCaret.of(Math.min(to, len)), EditorView.scrollIntoView(Math.min(from, len), { y: "center" })],
-    });
-  }
-
-  clearMarks(): void {
-    this.view.dispatch({ effects: [setHighlight.of(null), setCaret.of(null)] });
+  /** The 1-based lines visible above the subtitles. */
+  visibleLines(): { start: number; end: number } {
+    const scroller = this.view.scrollDOM.getBoundingClientRect();
+    const top = scroller.top - this.view.documentTop;
+    const bottom = Math.max(top, top + scroller.height - this.obscuredBottom - 1);
+    const doc = this.view.state.doc;
+    const start = doc.lineAt(this.view.lineBlockAtHeight(Math.max(0, top)).from).number;
+    const end = doc.lineAt(this.view.lineBlockAtHeight(Math.max(0, bottom)).from).number;
+    return { start, end: Math.max(start, end) };
   }
 }

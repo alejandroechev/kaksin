@@ -37,7 +37,7 @@ function harness(settings: Settings) {
     shutdown: async () => {},
   };
   const session = new PairSession({
-    info: { workspace: ws, model: "fake", task: "fizzbuzz", agentKind: "fake" },
+    info: { workspace: ws, workspaceLabel: ws, model: "fake", task: "fizzbuzz", agentKind: "fake" },
     factory,
     gate: new PauseGate(),
     settings: () => settings,

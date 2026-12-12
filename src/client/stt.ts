@@ -33,19 +33,21 @@ export function recognitionCtor(): RecognitionCtor | undefined {
 }
 
 export interface ListenerCallbacks {
-  /** Live (interim + accumulated) text while the navigator speaks. */
+  /** Live (interim + accumulated) text while the navigator speaks; "" clears it. */
   onInterim(text: string): void;
   /** A complete utterance to send. */
   onFinal(text: string): void;
   onListening(listening: boolean): void;
-  /** Hands-free barge-in: the navigator started talking over the agent. */
-  onBargeIn(): void;
   /** Text the agent is currently speaking (for the echo filter); "" when silent. */
   echoReference(): string;
   onError(message: string): void;
 }
 
-/** Push-to-talk (default) and hands-free speech recognition. */
+/**
+ * Push-to-talk (hold the mic button) and hands-free speech recognition. In hands-free
+ * mode the driver's own voice is filtered out: while it speaks, speech shows (and so
+ * pauses it, like typing) only once at least two words don't match what it is saying.
+ */
 export class Listener {
   readonly supported = recognitionCtor() !== undefined;
   private rec: Recognition | undefined;
@@ -152,19 +154,20 @@ export class Listener {
       } else interim += `${text} `;
     }
     this.interim = interim.trim();
+    const heard = [...this.finals, this.interim].join(" ").trim();
     if (this.mode === "handsfree") {
-      const heard = [...this.finals, this.interim].join(" ").trim();
-      const ref = this.cb.echoReference();
-      if (heard && ref && !this.bargedIn && !isEcho(heard, ref) && heard.split(/\s+/).length >= 2) {
-        this.bargedIn = true;
-        this.cb.onBargeIn();
-      }
       window.clearTimeout(this.silenceTimer);
       if (this.finals.length > 0 && !this.interim) {
         this.silenceTimer = window.setTimeout(() => this.flush(), this.silenceMs);
       }
+      const ref = this.cb.echoReference();
+      if (heard && ref && !this.bargedIn) {
+        // The driver is talking: only real speech (not its echo) may cut in.
+        if (isEcho(heard, ref) || heard.split(/\s+/).length < 2) return;
+        this.bargedIn = true;
+      }
     }
-    this.cb.onInterim([...this.finals, this.interim].join(" ").trim());
+    this.cb.onInterim(heard);
   }
 
   private isAgentEcho(text: string): boolean {

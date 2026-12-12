@@ -129,6 +129,19 @@ describe("Player: rewinding holds the driver", () => {
     expect(s.p.view().behind).toBe(false);
   });
 
+  it("Enter cancels a pending rewind: it never happens later", async () => {
+    const s = await scripted();
+    s.feed({ type: "status", status: "running" });
+    s.p.step(-1);
+    const id = s.lastHold()!.rewind!;
+    s.feed({ type: "rewind_pending", id, kind: "command" });
+    expect(s.p.view().pending).toBe("command");
+    s.p.submit("stop that", { selections: [] });
+    expect(s.order.slice(-2)).toEqual(["utter", "hold:false"]);
+    s.feed({ type: "rewind_ready", id });
+    expect(s.p.view()).toMatchObject({ behind: false, pending: null, paused: false });
+  });
+
   it("playing at 1x from the past replays its sentences, catches up and releases the driver at live", async () => {
     const s = await scripted();
     s.p.seek(0);

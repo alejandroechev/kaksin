@@ -8,65 +8,82 @@
   </head>
   <body>
     <div id="app">
-      <header class="topbar">
-        <div class="brand"><span class="logo">◆</span> PairPilot</div>
-        <div class="workspace" id="workspace-path" title="Workspace">no session</div>
-        <select id="model-select" title="Model"></select>
-        <div class="status-pill" id="status-pill" data-status="idle"><span class="dot"></span><span id="status-text">Idle</span></div>
-        <div class="spacer"></div>
-        <label class="ctl" title="Typing speed (characters per second)">
-          <span>Speed</span>
-          <input type="range" id="speed" min="5" max="80" step="1" value="18" />
-          <span id="speed-label" class="mono">18 cps</span>
-        </label>
-        <button class="chip-btn" id="instant-btn" title="Instant typing" aria-pressed="false">Instant</button>
-        <div class="voice-controls">
-          <button class="mic-btn" id="mic-btn" title="Hold to talk (or hold Space)" aria-pressed="false">
-            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12h-2Z"/></svg>
-            <span class="ring"></span>
-          </button>
-          <button class="chip-btn" id="handsfree-btn" aria-pressed="false" title="Hands-free: always listening">Hands-free</button>
-          <button class="chip-btn" id="mute-btn" aria-pressed="false" title="Mute voice (text-only)">Mute</button>
-          <select id="voice-select" title="Voice"></select>
-          <label class="ctl" title="Speech rate"><span>Rate</span><input type="range" id="rate" min="0.7" max="1.6" step="0.05" value="1.05" /></label>
-        </div>
-        <button class="btn" id="pause-btn">Pause</button>
-        <button class="btn danger" id="stop-btn">Stop</button>
-        <button class="btn ghost" id="new-btn" title="New session">New</button>
-      </header>
       <div id="banner" class="banner" hidden></div>
-      <main class="layout">
-        <aside class="panel files">
-          <div class="panel-title">
-            <span>Files</span>
-            <label class="follow"><input type="checkbox" id="follow" checked /> Follow agent</label>
+      <div id="main" class="main" data-narrow="false">
+        <section id="stage" class="stage">
+          <nav id="tabs" class="tabs" aria-label="Files">
+            <div id="tab-list" class="tab-list"></div>
+            <button id="follow-btn" class="tab-btn" aria-pressed="true" title="Follow the driver's file"></button>
+            <button id="menu-btn" class="tab-btn" aria-label="More" aria-expanded="false" title="Open a file · New session"></button>
+            <div id="menu" class="menu" data-keep-focus hidden></div>
+          </nav>
+          <div id="editor-area" class="editor-area">
+            <div id="editor"></div>
+            <div id="history-note" class="history-note" hidden></div>
+            <button id="behind-chip" class="behind-chip" title="Back to live (Option+L)" hidden></button>
+            <div id="subtitles" class="subtitles">
+              <div id="subtitle" class="subtitle" hidden></div>
+              <div id="sub-chips" class="sub-chips"></div>
+            </div>
           </div>
-          <ul id="file-list"></ul>
-        </aside>
-        <section class="center">
-          <div class="editor-title"><span id="editor-path">—</span><span id="editor-badge" class="badge"></span></div>
-          <div id="editor"></div>
-          <div class="terminal-panel">
-            <div class="panel-title"><span>Terminal</span><button class="link-btn" id="term-clear">clear</button></div>
-            <pre id="terminal"></pre>
+          <div id="player" class="player">
+            <div class="player-buttons">
+              <button id="pp-rewind" class="pbtn" aria-label="Fast rewind" title="Fast rewind: 2× / 4× / 8× (Option+Shift+←)"></button>
+              <button id="pp-step-back" class="pbtn" aria-label="Step back" title="Step back one beat (Option+←)"></button>
+              <button id="pp-play" class="pbtn play" aria-label="Pause" title="Play / pause (Option+Space)"></button>
+              <button id="pp-step-forward" class="pbtn" aria-label="Step forward" title="Step forward one beat (Option+→)"></button>
+              <button id="pp-forward" class="pbtn" aria-label="Fast forward" title="Fast forward: 2× / 4× / 8× (Option+Shift+→)"></button>
+            </div>
+            <span id="player-status" class="player-status" data-status="idle">Idle</span>
+            <div id="timeline" class="timeline" title="Click to jump">
+              <div id="tl-progress" class="tl-progress"></div>
+              <div id="tl-markers"></div>
+              <div id="tl-live-edge" class="tl-live-edge"></div>
+              <div id="tl-playhead" class="tl-playhead"></div>
+            </div>
+            <span id="live-time" class="live-time"><span class="live-dot"></span><span id="live-time-text">live 0:00</span></span>
           </div>
-        </section>
-        <aside class="panel right">
-          <div class="panel-title"><span>Transcript</span></div>
-          <div id="transcript" aria-live="polite"></div>
-          <div id="caption" class="caption" hidden></div>
-          <div id="interim" class="interim" hidden></div>
-          <form id="ask-form" autocomplete="off">
-            <input id="ask-input" placeholder="Ask or instruct… (hold Space to talk)" />
-            <button class="btn" type="submit">Send</button>
+          <form id="ask-form" class="ask" autocomplete="off">
+            <div id="chips" class="chips"></div>
+            <div class="ask-row">
+              <input id="ask-input" placeholder="Ask or instruct… (typing pauses the driver; Enter sends)" />
+              <button id="mic-btn" class="mic-btn" type="button" title="Hold to talk" aria-label="Hold to talk"><span class="ring"></span></button>
+              <button id="send-btn" class="send-btn" type="submit">Send</button>
+            </div>
           </form>
+        </section>
+        <aside id="pane" class="pane" data-keep-focus hidden>
+          <div id="pane-title" class="pane-title"></div>
+          <div id="pane-chat" class="pane-body" hidden>
+            <div id="transcript" aria-live="polite"></div>
+          </div>
+          <div id="pane-tools" class="pane-body" hidden>
+            <div class="pane-sub">Terminal <button class="link-btn" id="term-clear" type="button">clear</button></div>
+            <pre id="terminal"></pre>
+            <div class="pane-sub">Tool calls</div>
+            <div id="tool-calls" class="tool-calls"><span class="empty">The driver's tool calls show here.</span></div>
+          </div>
+          <div id="pane-settings" class="pane-body settings" hidden>
+            <label class="setting">Voice <select id="voice-select"></select></label>
+            <label class="setting">Speech rate <span id="rate-label" class="mono">1.00×</span><input type="range" id="rate" min="0.7" max="1.6" step="0.05" value="1" /></label>
+            <div class="setting">Voice output <button id="mute-btn" class="chip-btn" type="button" aria-pressed="false"></button></div>
+            <label class="setting">Base typing speed (1×): <span id="speed-label" class="mono">18 chars/s</span><input type="range" id="speed" min="5" max="80" step="1" value="18" /></label>
+            <label class="setting">Model <select id="model-select"></select><span class="hint">Applies to the next session.</span></label>
+            <div class="setting">Microphone <span class="hint">Hold the mic button next to the ask box to dictate; release to send.</span><button id="handsfree-btn" class="chip-btn" type="button" aria-pressed="false" title="Hands-free: always listening; a pause sends">Hands-free</button></div>
+            <div class="setting">Workspace <code id="workspace-path" class="workspace">no session</code></div>
+          </div>
         </aside>
-      </main>
+        <nav id="rail" class="rail" aria-label="Panes">
+          <button class="rail-btn" data-pane="chat" aria-label="Chat" title="Chat" aria-pressed="false"></button>
+          <button class="rail-btn" data-pane="tools" aria-label="Tools" title="Tools" aria-pressed="false"></button>
+          <button class="rail-btn" data-pane="settings" aria-label="Settings" title="Settings" aria-pressed="false"></button>
+        </nav>
+      </div>
 
       <div id="start-screen" class="overlay">
         <div class="card">
           <h1><span class="logo">◆</span> PairPilot</h1>
-          <p class="sub">You navigate, the AI drives. It types at human pace, explains out loud, and you can interrupt any time.</p>
+          <p class="sub">You navigate, the AI drives. It types at human pace, explains out loud, and waits for you whenever you pause or look back.</p>
           <label class="field">
             <span>What should we build?</span>
             <textarea id="task" rows="3" placeholder="e.g. Create fizzbuzz.js exporting fizzbuzz(n) with a tiny node:test test, then run it"></textarea>
@@ -83,8 +100,8 @@
             <span>Model</span>
             <select id="start-model"></select>
           </label>
-          <button class="btn primary big" id="start-btn">Start pairing</button>
-          <p class="hint">Best in Chrome (Web Speech API). Hold <kbd>Space</kbd> to talk, or turn on Hands-free. You can always type instead.</p>
+          <button class="btn primary big" id="start-btn" type="button">Start pairing</button>
+          <p class="hint">Best in Chrome (Web Speech API). Type or dictate into the ask box at any time: the first keystroke pauses the driver, Enter sends.</p>
           <p class="hint error" id="start-error" hidden></p>
         </div>
       </div>

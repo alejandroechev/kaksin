@@ -111,3 +111,13 @@ describe("default model", () => {
     expect(a.of("models")[0]?.defaultModel).toBe("gpt-x");
   });
 });
+
+describe("tildify", () => {
+  it("shows paths under the home folder with ~", async () => {
+    const { tildify } = await import("../src/server/hub");
+    const os = await import("node:os");
+    expect(tildify(`${os.homedir()}/PairPilotWorkspace/x`)).toBe("~/PairPilotWorkspace/x");
+    expect(tildify(os.homedir())).toBe("~");
+    expect(tildify("/opt/work")).toBe("/opt/work");
+  });
+});

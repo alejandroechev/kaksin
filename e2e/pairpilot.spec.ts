@@ -15,7 +15,12 @@ async function freshWorkspace(name: string): Promise<string> {
   return dir;
 }
 
-const editorText = (page: Page) => page.evaluate(() => (window as unknown as { __pairpilot: { editorText(): string } }).__pairpilot.editorText());
+type Hooks = { __pairpilot: { editorText(): string; view(): { behind: boolean; position: number; live: number; paused: boolean } } };
+const editorText = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__pairpilot.editorText());
+const playerView = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__pairpilot.view());
+const readDisk = (file: string) => fs.readFile(file, "utf8").catch(() => null);
+const fakeLog = async (page: Page) => (await (await page.request.get("/api/fake/log")).json()) as { received: string[]; log: string[] };
+const spoken = (page: Page) => page.evaluate(() => (window as unknown as { __speech: { spoken: string[] } }).__speech.spoken);
 
 async function setSpeed(page: Page, cps: number) {
   await page.locator("#speed").evaluate((el, v) => {
@@ -23,228 +28,424 @@ async function setSpeed(page: Page, cps: number) {
     input.value = String(v);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   }, cps);
-  await expect(page.locator("#speed-label")).toHaveText(`${cps} cps`);
+  await expect(page.locator("#speed-label")).toHaveText(`${cps} chars/s`);
 }
 
-async function startSession(page: Page, workspace: string, task = "Build FizzBuzz in JavaScript", cps = 40, msPerChar = 8) {
-  await page.addInitScript(installSpeechMocks, { msPerChar });
+async function startSession(page: Page, workspace: string, opts: { task?: string; cps?: number; msPerChar?: number; shot?: string } = {}) {
+  await page.addInitScript(installSpeechMocks, { msPerChar: opts.msPerChar ?? 8 });
   await page.goto("/");
   await expect(page.locator("#start-model option").first()).toBeAttached();
   // A previous session is still on the server: the UI resumes it; open the start screen.
-  if (await page.locator("#start-screen").isHidden()) await page.locator("#new-btn").click();
+  if (await page.locator("#start-screen").isHidden()) {
+    await page.locator("#menu-btn").click();
+    await page.locator("#new-session").click();
+  }
   await expect(page.locator("#start-screen")).toBeVisible();
-  await page.locator("#task").fill(task);
+  await page.locator("#task").fill(opts.task ?? "Build FizzBuzz in JavaScript and run it");
+  await setSpeed(page, opts.cps ?? 40);
+  if (opts.shot) await page.screenshot({ path: path.join(SHOTS, opts.shot) });
   await page.locator("#workspace-input").fill(workspace);
-  if (cps === 0) {
-    await setSpeed(page, 18);
-    await page.locator("#instant-btn").dispatchEvent("click");
-    await expect(page.locator("#speed-label")).toHaveText("instant");
-  } else await setSpeed(page, cps);
   await page.locator("#start-btn").click();
   await expect(page.locator("#start-screen")).toBeHidden();
-  await expect(page.locator("#workspace-path")).toHaveText(workspace);
+  await expect(page.locator("#workspace-path")).toHaveAttribute("title", workspace);
 }
 
-/** Simulate push-to-talk: hold Space, speak, release. */
-async function speak(page: Page, text: string) {
-  await page.locator("#editor").hover();
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await page.keyboard.down("Space");
-  await expect(page.locator("#mic-btn")).toHaveClass(/listening/);
-  await page.evaluate((t) => (window as unknown as { __speech: { say(t: string): void } }).__speech.say(t), text);
-  await page.keyboard.up("Space");
-  await expect(page.locator("#mic-btn")).not.toHaveClass(/listening/);
+const status = (page: Page) => page.locator("#player-status");
+const ask = (page: Page) => page.locator("#ask-input");
+async function send(page: Page, text: string) {
+  await ask(page).fill(text);
+  await ask(page).press("Enter");
 }
-
-const transcript = (page: Page) => page.locator("#transcript");
 
 test.describe.configure({ mode: "serial" });
 
-test("start screen → code typed gradually, explained, saved; ask_navigator answered by voice; command runs", async ({ page }) => {
-  const ws = await freshWorkspace("happy");
-  await page.addInitScript(installSpeechMocks, { msPerChar: 8 });
-  await page.goto("/");
-  await page.locator("#task").fill("Build FizzBuzz in JavaScript and run it");
-  await page.screenshot({ path: path.join(SHOTS, "01-start-screen.png") });
-  await page.locator("#workspace-input").fill(ws);
-  await setSpeed(page, 40);
-  await page.locator("#start-btn").click();
-  await expect(page.locator("#start-screen")).toBeHidden();
+test("focus layout: tabs, editor with subtitles, player, ask box, rail; the whole scripted session", async ({ page }) => {
+  const ws = await freshWorkspace("layout");
+  await startSession(page, ws, { shot: "01-start.png", msPerChar: 30 });
 
-  // The agent greets first (spoken), then starts typing.
-  await expect(transcript(page)).toContainText("Hi! I'll drive.");
-  await expect(page.locator("#editor-path")).toHaveText("fizzbuzz.js");
+  // No top bar, no file list, no visible terminal or transcript: just the present.
+  for (const id of ["#tabs", "#editor", "#player", "#ask-form", "#rail"]) await expect(page.locator(id)).toBeVisible();
+  await expect(page.locator("#pane")).toBeHidden();
+  await expect(page.locator("#terminal")).toBeHidden();
+  await expect(page.locator("#transcript")).toBeHidden();
+  await expect(page.locator("button", { hasText: /^Stop$/ })).toHaveCount(0);
+  await expect(page.locator("#player button svg")).toHaveCount(5);
 
-  // Code appears gradually: sample the editor length repeatedly and watch it grow.
+  // The driver greets (a subtitle), then types gradually, its file in a tab marked as typing.
+  await expect(page.locator("#subtitle")).toContainText("Hi! I'll drive.");
+  await expect(page.locator('.tab[data-path="fizzbuzz.js"]')).toHaveAttribute("data-marker", "typing");
   const samples: number[] = [];
   for (let i = 0; i < 8; i++) {
     samples.push((await editorText(page)).length);
-    await page.waitForTimeout(350);
+    await page.waitForTimeout(300);
   }
-  const distinct = new Set(samples).size;
-  expect(distinct, `samples ${samples.join(",")}`).toBeGreaterThanOrEqual(5);
+  expect(new Set(samples).size, `samples ${samples.join(",")}`).toBeGreaterThanOrEqual(5);
   for (let i = 1; i < samples.length; i++) expect(samples[i]!).toBeGreaterThanOrEqual(samples[i - 1]!);
-  expect(samples[samples.length - 1]!).toBeLessThan(FAKE_FIZZBUZZ.length);
-  expect(samples[samples.length - 1]! - samples[0]!).toBeGreaterThan(20);
-
-  await expect(page.locator("#status-pill")).toHaveAttribute("data-status", /typing|speaking/);
-  await expect(transcript(page)).toContainText("I'm writing the fizzbuzz function");
-  await expect(page.locator(".chip", { hasText: "✎ typing fizzbuzz.js" })).toBeVisible();
   await expect(page.locator(".pp-agent-caret")).toHaveCount(1);
-  await page.screenshot({ path: path.join(SHOTS, "02-mid-typing.png") });
+  await expect(page.locator("#subtitle")).toBeVisible();
+  await expect(page.locator("#subtitle")).toHaveAttribute("data-role", "agent");
+  await expect(page.locator("#subtitle")).toContainText(/fizzbuzz function|fifteen first/);
+  await expect(status(page)).toHaveText(/^1× · (Typing|Speaking)$/);
+  await page.screenshot({ path: path.join(SHOTS, "02-typing-with-subtitles.png") });
 
-  // Saved to disk at the end of the edit.
-  await expect.poll(() => editorText(page), { timeout: 30_000 }).toBe(FAKE_FIZZBUZZ);
-  await expect.poll(() => fs.readFile(path.join(ws, "fizzbuzz.js"), "utf8").catch(() => ""), { timeout: 15_000 }).toBe(FAKE_FIZZBUZZ);
-  await expect(page.locator("#file-list li", { hasText: "fizzbuzz.js" })).toBeVisible();
+  // Clicking the editor gives the focus back to the ask box.
+  await page.locator(".cm-content").click();
+  await expect(ask(page)).toBeFocused();
 
-  // ask_navigator: answer by voice.
-  await expect(page.locator("#status-text")).toHaveText("Waiting for you", { timeout: 20_000 });
-  await expect(transcript(page)).toContainText("Should I add a little runner");
-  await speak(page, "yes please add the runner");
-  await expect(page.locator(".msg.navigator", { hasText: "yes please add the runner" })).toBeVisible();
+  // Panes: one at a time, pushing the editor; the same icon closes it.
+  const wide = (await page.locator("#editor").boundingBox())!.width;
+  await page.locator('.rail-btn[data-pane="chat"]').click();
+  await expect(page.locator("#pane")).toHaveAttribute("data-pane", "chat");
+  await expect(page.locator("#transcript")).toContainText("Hi! I'll drive.");
+  expect((await page.locator("#editor").boundingBox())!.width).toBeLessThan(wide - 200);
+  await page.screenshot({ path: path.join(SHOTS, "05-pane-chat.png") });
+  await page.locator('.rail-btn[data-pane="settings"]').click();
+  await expect(page.locator("#pane")).toHaveAttribute("data-pane", "settings");
+  for (const id of ["#voice-select", "#rate", "#mute-btn", "#speed", "#model-select", "#handsfree-btn", "#workspace-path"]) await expect(page.locator(id)).toBeVisible();
+  await expect(page.locator("#voice-select option")).toHaveText(["Samantha (en-US)", "Daniel (en-GB)"]);
+  await page.screenshot({ path: path.join(SHOTS, "07-pane-settings.png") });
+  await page.locator('.rail-btn[data-pane="settings"]').click();
+  await expect(page.locator("#pane")).toBeHidden();
 
-  // replace_code: highlighted, retyped; then run_command output in the terminal.
-  await expect(page.locator(".chip", { hasText: "✎ editing fizzbuzz.js" })).toBeVisible({ timeout: 20_000 });
-  await expect(page.locator("#terminal")).toContainText("$ node fizzbuzz.js", { timeout: 30_000 });
+  // The file is saved once typed; the driver asks, and its question stays up until answered.
+  await expect.poll(() => readDisk(path.join(ws, "fizzbuzz.js")), { timeout: 30_000 }).toBe(FAKE_FIZZBUZZ);
+  await expect(page.locator('.tab[data-path="fizzbuzz.js"]')).toHaveAttribute("data-marker", "", { timeout: 10_000 });
+  await expect(page.locator("#subtitle")).toHaveAttribute("data-role", "question", { timeout: 20_000 });
+  await expect(page.locator("#subtitle")).toContainText("Should I add a little runner");
+  await page.waitForTimeout(1500);
+  await expect(page.locator("#subtitle")).toHaveAttribute("data-role", "question");
+  await expect(status(page)).toHaveText("1× · Waiting for you");
+  await send(page, "yes please add the runner");
+  await expect(page.locator("#subtitle")).toHaveAttribute("data-role", /navigator|agent/);
+
+  // The command shows as a chip under the subtitles; clicking it opens the Tools pane.
+  const chip = page.locator("#cmd-chip");
+  await expect(chip).toHaveText("node fizzbuzz.js → exit 0", { timeout: 30_000 });
+  await expect(page.locator("#pane")).toBeHidden();
+  await chip.click();
+  await expect(page.locator("#pane")).toHaveAttribute("data-pane", "tools");
+  await expect(page.locator("#terminal")).toContainText("$ node fizzbuzz.js");
   await expect(page.locator("#terminal")).toContainText("FizzBuzz");
-  await expect(page.locator("#terminal")).toContainText("[exit 0]");
-  await expect(transcript(page)).toContainText("Done. FizzBuzz is in fizzbuzz dot js");
-  await expect(page.locator("#status-text")).toHaveText("Idle", { timeout: 20_000 });
-  expect(await fs.readFile(path.join(ws, "fizzbuzz.js"), "utf8")).toContain("require.main === module");
-  // Speech was really "spoken" through speechSynthesis, sentence by sentence.
-  const spoken = await page.evaluate(() => (window as unknown as { __speech: { spoken: string[] } }).__speech.spoken);
-  expect(spoken).toContain("Let's run it and check the output.");
-  await page.screenshot({ path: path.join(SHOTS, "04-finished.png") });
+  await expect(page.locator('.tool-call[data-tool="run_command"]')).toContainText("exit code 0");
+  await expect(page.locator('.tool-call[data-tool="type_code"]')).toContainText("typed");
+  await expect(status(page)).toHaveText("1× · Idle", { timeout: 20_000 });
+  expect(await readDisk(path.join(ws, "fizzbuzz.js"))).toContain("require.main === module");
+  // Speech went through speechSynthesis sentence by sentence.
+  expect(await spoken(page)).toContain("Let's run it and check the output.");
+  await page.screenshot({ path: path.join(SHOTS, "06-pane-tools.png") });
+  await page.locator('.rail-btn[data-pane="tools"]').click();
+  await page.screenshot({ path: path.join(SHOTS, "08-finished.png") });
+
+  // The open pane is remembered across reloads.
+  await page.locator('.rail-btn[data-pane="chat"]').click();
+  await page.reload();
+  await expect(page.locator("#pane")).toHaveAttribute("data-pane", "chat");
+  await expect(page.locator("#transcript")).toContainText("Hi! I'll drive.");
 });
 
-test("interrupting mid-typing by voice stops typing, keeps and saves the partial edit, answers, then finishes it", async ({ page }) => {
+test("the player: pause/play, Option keys, steps, speeds, markers and the live clamp", async ({ page }) => {
+  const ws = await freshWorkspace("player");
+  await startSession(page, ws, { cps: 25 });
+  await expect.poll(async () => (await editorText(page)).length, { timeout: 20_000 }).toBeGreaterThan(40);
+
+  // ⏯ pauses typing and speech; play resumes.
+  await page.locator("#pp-play").click();
+  await expect(status(page)).toHaveText("Paused");
+  await page.waitForTimeout(300);
+  const held = (await editorText(page)).length;
+  await page.waitForTimeout(1200);
+  expect((await editorText(page)).length).toBe(held);
+  await page.locator("#pp-play").click();
+  await expect.poll(async () => (await editorText(page)).length).toBeGreaterThan(held);
+
+  // Option+Space does the same, even with the focus in the ask box.
+  await ask(page).focus();
+  await page.keyboard.press("Alt+Space");
+  await expect(status(page)).toHaveText("Paused");
+  await expect(ask(page)).toHaveValue("");
+  await page.keyboard.press("Alt+Space");
+  await expect(status(page)).toHaveText(/^1× · /);
+
+  // Option+← steps back a beat: behind live, paused, view-only.
+  await page.keyboard.press("Alt+ArrowLeft");
+  await expect(page.locator("#behind-chip")).toBeVisible();
+  await expect(page.locator("#behind-chip")).toContainText("behind — back to live");
+  await expect(status(page)).toHaveText("Paused");
+  const v = await playerView(page);
+  expect(v.behind).toBe(true);
+  expect(v.position).toBeLessThan(v.live);
+  // Markers: the edit; clicking it jumps there.
+  const edit = page.locator('.tl-marker[data-kind="edit"]').first();
+  await expect(edit).toBeAttached();
+  const t = Number(await edit.getAttribute("data-t"));
+  await edit.click({ force: true });
+  await expect.poll(async () => Math.round((await playerView(page)).position)).toBe(Math.round(t));
+  await expect(page.locator("#timeline")).toHaveAttribute("data-position", String(Math.round(t)));
+
+  // Fast forward: 2× then 4×, clamped at live where it drops to 1×.
+  await page.keyboard.press("Alt+Shift+ArrowRight");
+  await expect(status(page)).toHaveText("2× · Replaying");
+  await page.locator("#pp-forward").click();
+  await expect(status(page)).toHaveText("4× · Replaying");
+  await expect(page.locator("#behind-chip")).toBeHidden({ timeout: 20_000 });
+  await expect(status(page)).toHaveText(/^1× · /);
+
+  // Reverse, then Option+L back to live.
+  await page.keyboard.press("Alt+Shift+ArrowLeft");
+  await expect(status(page)).toHaveText("2× reverse · Replaying");
+  await page.waitForTimeout(400);
+  await page.keyboard.press("Alt+KeyL");
+  await expect(page.locator("#behind-chip")).toBeHidden();
+  await expect(status(page)).toHaveText(/^1× · /);
+
+  // Step back then play at 1×: past sentences are spoken again (a replay), then it catches up live.
+  await expect(page.locator("#subtitle")).toHaveAttribute("data-role", "question", { timeout: 30_000 });
+  const before = (await spoken(page)).filter((s) => s.startsWith("Hi! I'll drive.")).length;
+  await page.locator("#timeline").click({ position: { x: 2, y: 3 } });
+  await expect(page.locator("#behind-chip")).toBeVisible();
+  await page.locator("#pp-play").click();
+  await expect.poll(async () => (await spoken(page)).filter((s) => s.startsWith("Hi! I'll drive.")).length).toBeGreaterThan(before);
+  await page.keyboard.press("Alt+KeyL");
+  await expect(page.locator("#behind-chip")).toBeHidden();
+});
+
+test("while I'm rewound the driver waits: no tool result, no disk change; at live it continues", async ({ page }) => {
+  const ws = await freshWorkspace("hold");
+  const file = path.join(ws, "fizzbuzz.js");
+  await startSession(page, ws, { cps: 60 });
+  await expect.poll(async () => (await editorText(page)).length, { timeout: 20_000 }).toBeGreaterThan(20);
+  await page.locator("#pp-step-back").click();
+  await expect(page.locator("#behind-chip")).toBeVisible();
+  const calls = await page.locator(".tool-call").count();
+  const received = (await fakeLog(page)).received.length;
+  // At 60 chars/s the file would be done in ~3 s; behind live nothing completes.
+  await page.waitForTimeout(4500);
+  expect(await readDisk(file)).toBeNull();
+  expect(await page.locator(".tool-call").count()).toBe(calls);
+  expect((await fakeLog(page)).received.length).toBe(received);
+  // The rewound view shows the past, not the live edge.
+  await page.locator("#behind-chip").click();
+  await expect(page.locator("#behind-chip")).toBeHidden();
+  await expect.poll(() => readDisk(file), { timeout: 20_000 }).toBe(FAKE_FIZZBUZZ);
+
+  // A rewind asked for while a command runs waits for it ("Rewind after command finishes…").
+  await expect(page.locator("#subtitle")).toHaveAttribute("data-role", "question", { timeout: 20_000 });
+  await send(page, "no runner, thanks");
+  await expect(status(page)).toHaveText("1× · Idle", { timeout: 40_000 });
+  await send(page, "run sleep 2 && echo slept");
+  await expect(page.locator("#cmd-chip")).toHaveText("sleep 2 && echo slept …", { timeout: 15_000 });
+  await page.locator("#pp-step-back").click();
+  await expect(status(page)).toHaveText("Rewind after command finishes…");
+  await expect(page.locator("#behind-chip")).toBeHidden();
+  await expect(page.locator("#behind-chip")).toBeVisible({ timeout: 10_000 });
+  await page.keyboard.press("Alt+KeyL");
+  await expect(page.locator("#cmd-chip")).toHaveText("sleep 2 && echo slept → exit 0");
+
+  // A navigator who closes the page never leaves the driver held.
+  await page.locator("#pp-play").click();
+  await expect(status(page)).toHaveText("Paused");
+  const page2 = await page.context().newPage();
+  await page2.addInitScript(installSpeechMocks, { msPerChar: 8 });
+  await page.close();
+  await page2.goto("/");
+  await send(page2, "thanks");
+  await page2.locator('.rail-btn[data-pane="chat"]').click();
+  await expect(page2.locator(".msg.agent", { hasText: "You said: thanks" })).toBeVisible({ timeout: 15_000 });
+});
+
+test("a question asked while rewound carries what I was viewing, and playback jumps to live", async ({ page }) => {
+  const ws = await freshWorkspace("context");
+  await startSession(page, ws, { cps: 80 });
+  await expect(page.locator("#subtitle")).toHaveAttribute("data-role", "question", { timeout: 30_000 });
+  await send(page, "yes");
+  await expect(status(page)).toHaveText("1× · Idle", { timeout: 40_000 });
+  // Back to the middle of the first edit: the file as it was then.
+  await expect(page.locator('.tl-marker[data-kind="question"]').first()).toBeAttached();
+  await expect(page.locator('.tl-marker[data-kind="command"]').first()).toBeAttached();
+  const editX = (await page.locator('.tl-marker[data-kind="edit"]').first().boundingBox())!.x;
+  const questionX = (await page.locator('.tl-marker[data-kind="question"]').first().boundingBox())!.x;
+  const bar = (await page.locator("#timeline").boundingBox())!;
+  await page.locator("#timeline").click({ position: { x: (editX + questionX) / 2 - bar.x, y: 3 } });
+  await expect(page.locator("#behind-chip")).toBeVisible();
+  const past = await editorText(page);
+  expect(past.length).toBeGreaterThan(0);
+  expect(FAKE_FIZZBUZZ.startsWith(past) && past !== FAKE_FIZZBUZZ).toBe(true);
+  await page.screenshot({ path: path.join(SHOTS, "03-rewound-timeline.png") });
+  await send(page, "why did you write it like this?");
+  await expect(page.locator("#behind-chip")).toBeHidden();
+  await expect(page.locator("#subtitle")).toContainText("You said: why did you write it like this?", { timeout: 15_000 });
+  const last = (await fakeLog(page)).received.findLast((r) => r.includes("why did you write it like this?"))!;
+  expect(last).toContain("[Navigator context]");
+  expect(last).toMatch(/They were looking at fizzbuzz\.js, lines? [\d–]+, as it was \d+:\d\d ago/);
+  expect(last).toContain("<<<VIEWING fizzbuzz.js");
+});
+
+test("selection chips: selected code goes with my next message, including a past version", async ({ page }) => {
+  const ws = await freshWorkspace("chips");
+  await startSession(page, ws, { cps: 30 });
+  await expect.poll(async () => (await editorText(page)).length, { timeout: 20_000 }).toBeGreaterThan(80);
+  // Selecting never pauses the driver.
+  await page.locator(".cm-line").nth(1).dblclick();
+  await expect(page.locator(".sel-chip")).toHaveCount(1);
+  await expect(page.locator(".sel-chip").first()).toContainText("fizzbuzz.js:2");
+  await expect(status(page)).not.toHaveText("Paused");
+  const line1 = page.locator(".cm-line").first();
+  await line1.dblclick();
+  await expect(page.locator(".sel-chip")).toHaveCount(2);
+  // A click without selecting keeps them; ✕ drops one.
+  await page.locator(".cm-line").nth(2).click();
+  await page.waitForTimeout(400);
+  await expect(page.locator(".sel-chip")).toHaveCount(2);
+  await page.locator(".sel-chip .chip-x").last().click();
+  await expect(page.locator(".sel-chip")).toHaveCount(1);
+
+  // Rewound: a chip says how long ago, and carries that version.
+  await page.keyboard.press("Alt+ArrowLeft");
+  await expect(page.locator("#behind-chip")).toBeVisible();
+  await page.waitForTimeout(1200);
+  await page.locator(".cm-line").first().dblclick();
+  await expect(page.locator(".sel-chip")).toHaveCount(2);
+  await expect(page.locator(".sel-chip").last()).toContainText(/fizzbuzz\.js:1 \(\d+:\d\d ago\)/);
+  await ask(page).fill("what are these for?");
+  await page.screenshot({ path: path.join(SHOTS, "04-selection-chips.png") });
+  await ask(page).press("Enter");
+  await expect(page.locator(".sel-chip")).toHaveCount(0);
+  await expect(page.locator("#behind-chip")).toBeHidden();
+  await expect.poll(async () => (await fakeLog(page)).received.some((r) => r.includes("what are these for?") && r.includes("<<<SELECTION fizzbuzz.js:2"))).toBe(true);
+  const msg = (await fakeLog(page)).received.findLast((r) => r.includes("what are these for?"))!;
+  expect(msg).toMatch(/They selected fizzbuzz\.js line 1, as it was \d+:\d\d ago:\n<<<SELECTION fizzbuzz\.js:1\n[^\n]+\nSELECTION>>>/);
+  await page.locator('.rail-btn[data-pane="chat"]').click();
+  await expect(page.locator(".msg.navigator").last()).toContainText("what are these for? — with fizzbuzz.js:2");
+});
+
+test("run_command can't change files: refused unrun, and a command that changed files anyway is flagged", async ({ page }) => {
+  const ws = await freshWorkspace("guard");
+  await startSession(page, ws, { cps: 80 });
+  await expect(page.locator("#subtitle")).toHaveAttribute("data-role", "question", { timeout: 30_000 });
+  await send(page, "skip the runner");
+  await expect(status(page)).toHaveText("1× · Idle", { timeout: 40_000 });
+
+  await send(page, "run touch notes.txt");
+  await expect(page.locator("#subtitle")).toContainText("That command was refused", { timeout: 15_000 });
+  expect(await readDisk(path.join(ws, "notes.txt"))).toBeNull();
+  await page.locator('.rail-btn[data-pane="chat"]').click();
+  await expect(page.locator(".chip.warning")).toContainText("Refused: touch notes.txt");
+  await expect(page.locator('.tool-call[data-tool="run_command"]', { hasText: "REFUSED: `touch notes.txt` was NOT run" })).toHaveCount(1);
+  await expect(page.locator("#terminal")).not.toContainText("touch notes.txt");
+
+  await expect(status(page)).toHaveText("1× · Idle", { timeout: 15_000 });
+  await fs.writeFile(path.join(ws, "writer.js"), "require('fs').writeFileSync('out.txt', 'sneaky')\n");
+  await send(page, "run node writer.js");
+  await expect(page.locator("#warn-chip")).toContainText("changed out.txt", { timeout: 15_000 });
+  await expect(page.locator(".chip.warning").last()).toContainText("The command changed files: out.txt");
+  await page.locator("#warn-chip").click();
+  await expect(page.locator("#pane")).toHaveAttribute("data-pane", "tools");
+  await expect(page.locator("#terminal")).toContainText("[warning: the command changed out.txt]");
+  await expect(page.locator('.tool-call[data-tool="run_command"]').last()).toHaveAttribute("title", /WARNING: this command changed files in the workspace: out\.txt \(added\)/);
+});
+
+test("the ask box is the control: typing pauses, Enter interrupts, keeps the partial edit, and resumes", async ({ page }) => {
   const ws = await freshWorkspace("interrupt");
-  await startSession(page, ws, "Build FizzBuzz", 30);
+  await startSession(page, ws, { cps: 30 });
   await expect.poll(async () => (await editorText(page)).length, { timeout: 20_000 }).toBeGreaterThan(60);
+  await ask(page).type("w");
+  await expect(status(page)).toHaveText("Paused");
+  const held = (await editorText(page)).length;
+  await page.waitForTimeout(800);
+  expect((await editorText(page)).length).toBe(held);
+  // Clearing the box resumes.
+  await ask(page).press("Backspace");
+  await expect(status(page)).not.toHaveText("Paused");
+  await expect.poll(async () => (await editorText(page)).length).toBeGreaterThan(held);
 
-  await speak(page, "wait why do you check fifteen first");
-  await expect(page.locator(".msg.interrupt")).toContainText("wait why do you check fifteen first");
-  // Typing stopped, and what was typed so far stays in the editor and is saved to disk.
+  await ask(page).type("wait why check fifteen first");
+  await expect(status(page)).toHaveText("Paused");
+  await ask(page).press("Enter");
+  await expect(status(page)).not.toHaveText("Paused");
   const kept = await editorText(page);
-  expect(kept.length).toBeGreaterThan(60);
   expect(FAKE_FIZZBUZZ.startsWith(kept)).toBe(true);
-  await expect.poll(() => fs.readFile(path.join(ws, "fizzbuzz.js"), "utf8").catch(() => ""), { timeout: 5_000 }).toBe(kept);
-
-  // The agent answers (spoken) …
-  await expect(page.locator(".msg.agent", { hasText: "You said: wait why do you check fifteen first" })).toBeVisible();
-  // … while the partial code stays put.
-  expect((await editorText(page)).startsWith(kept)).toBe(true);
-  await page.screenshot({ path: path.join(SHOTS, "03-interruption.png") });
-  // … then finishes the edit from where it stopped (it never shrinks back to empty).
+  await expect.poll(() => readDisk(path.join(ws, "fizzbuzz.js")), { timeout: 5_000 }).toBe(kept);
+  await expect(page.locator('.tab[data-path="fizzbuzz.js"]')).toHaveAttribute("data-marker", "unfinished");
+  await expect(page.locator("#subtitle")).toContainText("You said: wait why check fifteen first", { timeout: 10_000 });
   await expect.poll(() => editorText(page), { timeout: 40_000 }).toBe(FAKE_FIZZBUZZ);
-  await expect.poll(() => fs.readFile(path.join(ws, "fizzbuzz.js"), "utf8").catch(() => ""), { timeout: 10_000 }).toBe(FAKE_FIZZBUZZ);
+  await expect.poll(() => readDisk(path.join(ws, "fizzbuzz.js")), { timeout: 10_000 }).toBe(FAKE_FIZZBUZZ);
+  await expect(page.locator('.tab[data-path="fizzbuzz.js"]')).toHaveAttribute("data-marker", "", { timeout: 10_000 });
 });
 
-test("files mid-work show in the file list: the new file being typed, then an unfinished one after an interruption", async ({ page }) => {
-  const ws = await freshWorkspace("workfiles");
-  await startSession(page, ws, "Build FizzBuzz", 30);
-  const item = page.locator('#file-list li[data-path="fizzbuzz.js"]');
-  // Not on disk yet, but listed as being typed.
-  await expect(item).toHaveClass(/editing/, { timeout: 20_000 });
-  await expect(item).toHaveClass(/virtual/);
-  await expect(fs.stat(path.join(ws, "fizzbuzz.js"))).rejects.toThrow();
-  await expect.poll(async () => (await editorText(page)).length, { timeout: 20_000 }).toBeGreaterThan(30);
-
-  // Navigate away to a real file and back to the virtual one: its live content is there and still growing.
-  await page.locator('#file-list li[data-path="package.json"]').click();
-  await expect(page.locator("#editor-path")).toHaveText("package.json");
+test("tabs: the ⋯ menu opens workspace files; Follow returns to the driver's file", async ({ page }) => {
+  const ws = await freshWorkspace("tabs");
+  await startSession(page, ws, { cps: 25 });
+  await expect(page.locator('.tab[data-path="fizzbuzz.js"]')).toHaveAttribute("data-marker", "typing", { timeout: 20_000 });
+  await page.locator("#menu-btn").click();
+  await page.locator('.menu-item[data-path="package.json"]').click();
+  await expect(page.locator('.tab[data-path="package.json"]')).toHaveAttribute("data-active", "true");
   await expect.poll(() => editorText(page)).toContain('"commonjs"');
-  await item.click();
-  await expect(page.locator("#editor-path")).toHaveText("fizzbuzz.js");
+  await expect(page.locator("#follow-btn")).toHaveAttribute("aria-pressed", "false");
+  await page.locator("#follow-btn").click();
+  await expect(page.locator('.tab[data-path="fizzbuzz.js"]')).toHaveAttribute("data-active", "true");
   const before = (await editorText(page)).length;
   expect(FAKE_FIZZBUZZ.startsWith(await editorText(page))).toBe(true);
   await expect.poll(async () => (await editorText(page)).length, { timeout: 10_000 }).toBeGreaterThan(before);
-  await page.screenshot({ path: path.join(SHOTS, "05-file-being-typed.png") });
-
-  // An interruption saves the partial file and marks it unfinished until the driver completes it.
-  await speak(page, "hold on why fifteen");
-  await expect(item).toHaveClass(/unfinished/);
-  await expect(item).not.toHaveClass(/virtual/);
-  // While the driver appends the rest it shows as being typed; once saved it is a plain file again.
-  await expect(item).toHaveClass(/editing/, { timeout: 20_000 });
-  await expect(item).not.toHaveClass(/editing|unfinished/, { timeout: 40_000 });
-  expect(await fs.readFile(path.join(ws, "fizzbuzz.js"), "utf8")).toBe(FAKE_FIZZBUZZ);
 });
 
-test("typed questions use the same path: answer ask_navigator, then talk to an idle agent", async ({ page }) => {
-  const ws = await freshWorkspace("text");
-  await startSession(page, ws, "Build FizzBuzz", 0);
-  await expect(page.locator("#status-text")).toHaveText("Waiting for you", { timeout: 30_000 });
-  await page.locator("#ask-input").fill("sure, go ahead");
-  await page.locator("#ask-input").press("Enter");
-  await expect(page.locator(".msg.navigator", { hasText: "sure, go ahead" })).toBeVisible();
-  await expect(page.locator("#terminal")).toContainText("[exit 0]", { timeout: 30_000 });
-  await expect(page.locator("#status-text")).toHaveText("Idle", { timeout: 20_000 });
-
-  await page.locator("#ask-input").fill("thanks, what did we build?");
-  await page.locator("#ask-input").press("Enter");
-  await expect(page.locator(".msg.agent", { hasText: "You said: thanks, what did we build?" })).toBeVisible();
-  await expect(page.locator("#status-text")).toHaveText("Idle", { timeout: 20_000 });
+test("narrow window: an open pane overlays the editor instead of narrowing it", async ({ page }) => {
+  await page.setViewportSize({ width: 700, height: 700 });
+  const ws = await freshWorkspace("narrow");
+  await startSession(page, ws, { cps: 25 });
+  await expect(page.locator("#main")).toHaveAttribute("data-narrow", "true");
+  const wide = (await page.locator("#editor").boundingBox())!.width;
+  await page.locator('.rail-btn[data-pane="chat"]').click();
+  await expect(page.locator("#pane")).toBeVisible();
+  expect((await page.locator("#editor").boundingBox())!.width).toBe(wide);
 });
 
-test("Stop aborts the turn: typing halts, edit rolled back, nothing written", async ({ page }) => {
-  const ws = await freshWorkspace("stop");
-  await startSession(page, ws, "Build FizzBuzz", 25);
-  await expect.poll(async () => (await editorText(page)).length, { timeout: 20_000 }).toBeGreaterThan(30);
-  await page.locator("#stop-btn").click();
-  await expect(transcript(page)).toContainText("Stopped by the navigator.");
-  await expect.poll(() => editorText(page), { timeout: 5_000 }).toBe("");
-  await expect(page.locator("#status-text")).toHaveText("Idle", { timeout: 10_000 });
-  await page.waitForTimeout(1200);
-  expect(await editorText(page)).toBe("");
-  await expect(fs.stat(path.join(ws, "fizzbuzz.js"))).rejects.toThrow();
-});
-
-test("Pause holds typing and Resume continues", async ({ page }) => {
-  const ws = await freshWorkspace("pause");
-  await startSession(page, ws, "Build FizzBuzz", 30);
+test("voice: dictation goes into the ask box (pausing like typing) and sends; hands-free ignores the driver's echo", async ({ page }) => {
+  const ws = await freshWorkspace("voice");
+  await startSession(page, ws, { cps: 20, msPerChar: 70 });
   await expect.poll(async () => (await editorText(page)).length, { timeout: 20_000 }).toBeGreaterThan(20);
-  await page.locator("#pause-btn").click();
-  await expect(page.locator("#status-text")).toHaveText("Paused");
-  await page.waitForTimeout(300);
-  const held = (await editorText(page)).length;
-  await page.waitForTimeout(1000);
-  expect((await editorText(page)).length).toBe(held);
-  await page.locator("#pause-btn").click();
-  await expect(page.locator("#pause-btn")).toHaveText("Pause");
-  await expect.poll(async () => (await editorText(page)).length, { timeout: 10_000 }).toBeGreaterThan(held);
-  await page.locator("#stop-btn").click();
-});
+  // Push-to-talk: hold the mic button; interim text fills the ask box and pauses.
+  const mic = page.locator("#mic-btn");
+  const box = (await mic.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await expect(mic).toHaveClass(/listening/);
+  await page.evaluate(() => (window as unknown as { __speech: { say(t: string, f?: boolean): void } }).__speech.say("hold on", false));
+  await expect(ask(page)).toHaveValue("hold on");
+  await expect(status(page)).toHaveText("Paused");
+  await page.evaluate(() => (window as unknown as { __speech: { say(t: string): void } }).__speech.say("hold on a second"));
+  await page.mouse.up();
+  await expect(mic).not.toHaveClass(/listening/);
+  await expect(ask(page)).toHaveValue("");
+  await expect(status(page)).not.toHaveText("Paused");
+  await page.locator('.rail-btn[data-pane="chat"]').click();
+  await expect(page.locator(".msg.navigator", { hasText: "hold on a second" })).toBeVisible();
+  await expect(page.locator(".msg.interrupt")).toContainText("hold on a second");
 
-test("hands-free: the agent's own voice is ignored, real speech barges in", async ({ page }) => {
-  const ws = await freshWorkspace("handsfree");
-  await startSession(page, ws, "Build FizzBuzz", 20, 70);
+  // Hands-free: the driver's own voice is ignored; real speech pauses it and is sent after a silence.
+  await page.locator('.rail-btn[data-pane="settings"]').click();
   await page.locator("#handsfree-btn").click();
   await expect(page.locator("#handsfree-btn")).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator("#mic-btn")).toHaveClass(/listening/);
-  // Wait until the agent is speaking its typing explanation.
+  await expect(mic).toHaveClass(/listening/);
   await expect.poll(() => page.evaluate(() => (window as unknown as { __speech: { speaking: boolean } }).__speech.speaking), { timeout: 20_000 }).toBe(true);
-  await expect(transcript(page)).toContainText("I'm writing the fizzbuzz function");
-  // Echo of the agent's TTS picked up by the mic: must be ignored.
-  await page.evaluate(() => (window as unknown as { __speech: { say(t: string): void } }).__speech.say("I'm writing the fizzbuzz function"));
+  const echo = (await spoken(page)).at(-1)!;
+  await page.evaluate((t) => (window as unknown as { __speech: { say(t: string): void } }).__speech.say(t), echo);
   await page.waitForTimeout(1300);
-  await expect(page.locator(".msg.navigator", { hasText: "I'm writing the fizzbuzz function" })).toHaveCount(0);
-  expect(await page.evaluate(() => (window as unknown as { __speech: { speaking: boolean } }).__speech.speaking)).toBe(true);
-  // Real speech while the agent talks → barge-in (TTS cancelled) and interruption after silence.
-  const cancelsBefore = await page.evaluate(() => (window as unknown as { __speech: { cancels: number } }).__speech.cancels);
-  await page.evaluate(() => (window as unknown as { __speech: { say(t: string): void } }).__speech.say("hold on use a switch statement"));
-  await expect.poll(() => page.evaluate(() => (window as unknown as { __speech: { cancels: number } }).__speech.cancels)).toBeGreaterThan(cancelsBefore);
-  await expect(page.locator(".msg.navigator", { hasText: "hold on use a switch statement" })).toBeVisible();
-  await expect(page.locator(".msg.interrupt")).toContainText("hold on use a switch statement");
+  await expect(ask(page)).toHaveValue("");
+  await expect(page.locator(".msg.navigator", { hasText: echo })).toHaveCount(0);
+  await page.evaluate(() => (window as unknown as { __speech: { say(t: string, f?: boolean): void } }).__speech.say("use a switch statement", false));
+  await expect(ask(page)).toHaveValue("use a switch statement");
+  await expect(status(page)).toHaveText("Paused");
+  await page.evaluate(() => (window as unknown as { __speech: { say(t: string): void } }).__speech.say("use a switch statement"));
+  await page.locator('.rail-btn[data-pane="chat"]').click();
+  await expect(page.locator(".msg.navigator", { hasText: "use a switch statement" })).toBeVisible({ timeout: 5_000 });
+  await page.locator('.rail-btn[data-pane="settings"]').click();
   await page.locator("#handsfree-btn").click();
-  await page.locator("#stop-btn").click();
 });
 
 test("unsupported browser shows a banner and typing still works", async ({ page }) => {
   await page.addInitScript(installSpeechMocks, { removeRecognition: true });
   await page.goto("/");
   await expect(page.locator("#banner")).toContainText("doesn't support speech recognition");
-  await expect(page.locator("#mic-btn")).toBeDisabled();
+  await expect(page.locator("#task-mic")).toBeDisabled();
   await expect(page.locator("#task")).toBeEditable();
 });

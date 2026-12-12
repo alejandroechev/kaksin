@@ -26,6 +26,8 @@ export interface ModelInfo {
 
 export interface SessionInfo {
   workspace: string;
+  /** The workspace for display: under the home folder as ~/… */
+  workspaceLabel: string;
   model: string;
   task: string;
   agentKind: "copilot" | "fake";

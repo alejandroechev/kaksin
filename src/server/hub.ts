@@ -73,7 +73,7 @@ export class Hub implements UiPort {
       files: this.files,
       work: this.work,
       liveDoc: this.work.editing ? this.liveDoc : null,
-      defaultWorkspace: path.join(this.workspaceRoot, "<timestamp>"),
+      defaultWorkspace: tildify(path.join(this.workspaceRoot, "<timestamp>")),
       defaultModel: this.defaultModel,
       agentKind: this.opts.factory.kind,
       paused: this.gate.paused,
@@ -161,7 +161,7 @@ export class Hub implements UiPort {
     const ws = workspace?.trim() ? path.resolve(expandHome(workspace.trim())) : path.join(this.workspaceRoot, timestampName());
     await fs.mkdir(ws, { recursive: true });
     this.transcriptLog = [];
-    const info = { workspace: ws, model: model?.trim() || this.defaultModel, task: task.trim(), agentKind: this.opts.factory.kind };
+    const info = { workspace: ws, workspaceLabel: tildify(ws), model: model?.trim() || this.defaultModel, task: task.trim(), agentKind: this.opts.factory.kind };
     const session = new PairSession({
       info,
       factory: this.opts.factory,
@@ -173,7 +173,7 @@ export class Hub implements UiPort {
     });
     this.session = session;
     this.broadcast({ type: "session_started", session: info });
-    this.transcript("system", `Session started in ${ws} with ${info.model}.`);
+    this.transcript("system", `Session started in ${info.workspaceLabel} with ${info.model}.`);
     this.transcript("navigator", info.task);
     this.files = await listFiles(ws);
     this.broadcast({ type: "files", files: this.files });
@@ -258,6 +258,12 @@ export class Hub implements UiPort {
   private send(ws: WebSocket, msg: ServerMessage): void {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
   }
+}
+
+/** A path under the home folder as ~/…, for display. */
+export function tildify(p: string): string {
+  const home = os.homedir();
+  return p === home ? "~" : p.startsWith(home + path.sep) ? `~${p.slice(home.length)}` : p;
 }
 
 function expandHome(p: string): string {

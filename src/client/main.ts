@@ -1,39 +1,49 @@
 import "./styles.css";
-import { CodeEditor } from "./editor";
-import { Speaker, pickDefaultVoice } from "./tts";
+import { CodeEditor, type EditorSelection } from "./editor";
+import { Speaker } from "./tts";
 import { Listener } from "./stt";
-import { listedFiles } from "./workFiles";
+import { Player } from "./player";
+import { icon } from "./icons";
+import { baseSpeed, commandChipText, fileTabs, isNarrow, playerKey, playerStatus, readPane, togglePane, type PaneId } from "./view";
+import { clampRate, filterEnglishVoices, pickDefaultVoice } from "./voices";
+import { chipLabel, type SelectionChip } from "../shared/context";
+import { formatClock, type TimelineMarker } from "../shared/timeline";
+import { lfOffset, rawSlice, toLf } from "../shared/eol";
 import type { AgentStatus, ClientMessage, ModelInfo, ServerMessage, TranscriptEntry } from "../shared/protocol";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
-const STATUS_LABEL: Record<AgentStatus | "listening" | "paused", string> = {
-  idle: "Idle",
-  thinking: "Thinking…",
-  speaking: "Speaking",
-  typing: "Typing",
-  running: "Running",
-  waiting: "Waiting for you",
-  listening: "Listening",
-  paused: "Paused",
-};
+const PANE_KEY = "pairpilot.pane";
+const PANE_TITLES: Record<PaneId, string> = { chat: "Chat", tools: "Tools", settings: "Settings" };
+const PANE_ICONS = { chat: "chat-bubble-left-right", tools: "command-line", settings: "cog-6-tooth" } as const;
+/** How long after the last selection change it becomes a chip (a drag settles). */
+const SELECTION_SETTLE_MS = 300;
 
 // ---------- state ----------
 const state = {
   status: "idle" as AgentStatus,
-  paused: false,
-  listening: false,
   muted: false,
-  follow: true,
   sessionActive: false,
-  agentDoc: null as { path: string; text: string; caret: number | null } | null,
+  workspace: "",
+  /** Workspace files on disk (the ⋯ menu). */
   files: [] as string[],
-  /** Files mid-work: the one being typed (maybe not on disk yet) and partly edited ones. */
   work: { editing: null as string | null, unfinished: [] as string[] },
+  follow: true,
+  /** Tabs I opened. */
+  opened: [] as string[],
+  /** A file I'm looking at instead of the driver's; null: the driver's. */
+  viewPath: null as string | null,
+  lastAgentPath: null as string | null,
+  /** Files as they are on disk now, for tabs with no history. */
+  disk: new Map<string, string>(),
   defaultModel: "",
   models: [] as ModelInfo[],
-  lastSpeed: 18,
-  instant: false,
+  speed: 18,
+  chips: [] as SelectionChip[],
+  pendingSel: null as SelectionChip | null,
+  pendingSelTimer: 0,
+  pane: readPane(localStorage.getItem(PANE_KEY)),
+  via: "text" as "voice" | "text",
 };
 
 // ---------- socket ----------
@@ -55,6 +65,9 @@ function connect(): void {
   };
   ws.onmessage = (ev) => handle(JSON.parse(String(ev.data)) as ServerMessage);
   ws.onclose = () => {
+    // The server released this client's hold with the socket: back to live.
+    outbox.length = 0;
+    player.goLive();
     setBanner("Disconnected from the PairPilot server — retrying…", true);
     setTimeout(connect, 1000);
   };
@@ -62,167 +75,398 @@ function connect(): void {
 
 // ---------- components ----------
 const editor = new CodeEditor($("editor"));
+const askInput = $<HTMLInputElement>("ask-input");
 const transcriptEl = $("transcript");
 const terminalEl = $("terminal");
-const captionEl = $("caption");
-const interimEl = $("interim");
 
 const speaker = new Speaker({
-  onCaption: (s) => {
-    captionEl.hidden = !s;
-    captionEl.textContent = s ?? "";
-  },
   onStart: (id) => send({ type: "speech_started", id }),
   onDone: (id) => send({ type: "speech_done", id }),
-  onSpeakingChange: () => renderStatus(),
+  onSpeakingChange: () => scheduleRender(),
 });
 
-/** Ids cut off by a barge-in; reported done if no utterance follows (so the agent doesn't hang). */
-let bargeTimer: number | undefined;
-function bargeIn(): void {
-  const cut = speaker.cancel();
-  if (cut.length === 0) return;
-  window.clearTimeout(bargeTimer);
-  bargeTimer = window.setTimeout(() => cut.forEach((id) => send({ type: "speech_done", id })), 5000);
-}
+const realClock = {
+  now: () => performance.now(),
+  sleep: (ms: number, signal?: AbortSignal) =>
+    new Promise<void>((resolve) => {
+      if (signal?.aborted) return resolve();
+      const t = window.setTimeout(done, ms);
+      function done() {
+        window.clearTimeout(t);
+        signal?.removeEventListener("abort", done);
+        resolve();
+      }
+      signal?.addEventListener("abort", done, { once: true });
+    }),
+};
+
+const player = new Player({
+  clock: realClock,
+  hold: (hold, rewind) => send(rewind === undefined ? { type: "hold", hold } : { type: "hold", hold, rewind }),
+  utter: (text, message, label) => {
+    // My words cut the driver's voice at once; the server interrupts its step.
+    speaker.cancel();
+    send({ type: "utterance", text, via: state.via, message, label });
+  },
+  liveVoice: { park: () => speaker.park(), unpark: () => speaker.unpark() },
+  replay: { speak: (t) => !state.muted && speaker.replay(t), cancel: () => speaker.cancelReplay() },
+  onChange: () => scheduleRender(),
+});
 
 function onStartScreen(): boolean {
   return !$("start-screen").hidden;
 }
 
+/** Dictation goes into the ask box (so it pauses like typing); a final result sends like Enter. */
+let dictation: { base: string } | null = null;
+const join = (a: string, b: string) => (a && b ? `${a} ${b}` : a || b);
 const listener = new Listener({
   onInterim: (text) => {
     if (onStartScreen()) {
       $("task-interim").textContent = text;
       return;
     }
-    interimEl.hidden = !text;
-    interimEl.textContent = text;
-    const ring = document.querySelector<HTMLElement>("#mic-btn .ring");
-    ring?.style.setProperty("--level", String(1 + Math.min(0.35, text.length / 400)));
+    if (!text) return;
+    dictation ??= { base: askInput.value.trim() };
+    askInput.value = join(dictation.base, text);
+    player.askInput(askInput.value);
+    $("mic-btn").style.setProperty("--level", String(1 + Math.min(0.35, text.length / 400)));
   },
   onFinal: (text) => {
     if (onStartScreen()) {
       const task = $<HTMLTextAreaElement>("task");
-      task.value = (task.value ? `${task.value} ` : "") + text;
+      task.value = join(task.value, text);
       $("task-interim").textContent = "";
       return;
     }
-    utter(text, "voice");
+    askInput.value = join(dictation?.base ?? askInput.value.trim(), text);
+    dictation = null;
+    submitAsk("voice");
   },
   onListening: (on) => {
-    state.listening = on;
     $("mic-btn").classList.toggle("listening", on);
     $("task-mic").classList.toggle("listening", on);
-    renderStatus();
   },
-  onBargeIn: () => bargeIn(),
   echoReference: () => (listener.isHandsFree ? speaker.echoReference() : ""),
-  onError: (m) => setBanner(m),
+  onError: (m) => setBanner(m, true),
 });
 
-function utter(text: string, via: "voice" | "text"): void {
-  const t = text.trim();
-  if (!t) return;
-  window.clearTimeout(bargeTimer);
-  // The navigator is talking: stop our own voice right away; the server interrupts the tool.
-  if (speaker.speaking && state.status !== "waiting") speaker.cancel();
-  send({ type: "utterance", text: t, via });
+// ---------- what the editor shows ----------
+interface Shown {
+  path: string | null;
+  /** The file's text as it is (newlines untouched). */
+  raw: string;
+  caret: number | null;
+  highlight: { from: number; to: number } | null;
+  /** This is the version at the playhead (false: only today's version is known). */
+  historical: boolean;
+  absent: boolean;
+  note: string | null;
+}
+
+function shown(): Shown {
+  const v = player.view();
+  const agentPath = v.doc?.path ?? null;
+  if (state.viewPath === null || state.viewPath === agentPath) {
+    return { path: agentPath, raw: v.doc?.content ?? "", caret: v.doc?.caret ?? null, highlight: v.doc?.highlight ?? null, historical: true, absent: false, note: null };
+  }
+  const path = state.viewPath;
+  const version = player.versionAtPlayhead(path);
+  if (version.state === "known") return { path, raw: version.content, caret: null, highlight: null, historical: true, absent: false, note: null };
+  if (version.state === "absent") return { path, raw: "", caret: null, highlight: null, historical: true, absent: true, note: `${path} did not exist at this moment.` };
+  return { path, raw: state.disk.get(path) ?? "", caret: null, highlight: null, historical: false, absent: false, note: v.behind ? `No earlier version of ${path} is known: this is how it is now.` : null };
+}
+
+// ---------- the ask box ----------
+function submitAsk(via: "voice" | "text"): void {
+  const words = askInput.value.trim();
+  if (!words) return;
+  flushSelection();
+  const v = player.view();
+  const s = shown();
+  let viewing;
+  if (v.behind && s.path && !s.absent) {
+    const lines = editor.visibleLines();
+    viewing = { path: s.path, content: s.raw, startLine: lines.start, endLine: lines.end, current: !s.historical };
+  }
+  state.via = via;
+  player.submit(words, { selections: state.chips, viewing });
+  state.chips = [];
+  askInput.value = "";
+  dictation = null;
+  renderChips();
+}
+
+/** A selection is captured as it's made (its text, file and moment); its chip appears once it settles. */
+function onSelect(sel: EditorSelection): void {
+  const s = shown();
+  if (!s.path || s.absent) return;
+  state.pendingSel = player.chip(s.path, sel.startLine, sel.endLine, rawSlice(s.raw, sel.from, sel.to), !s.historical);
+  window.clearTimeout(state.pendingSelTimer);
+  state.pendingSelTimer = window.setTimeout(flushSelection, SELECTION_SETTLE_MS);
+}
+
+function flushSelection(): void {
+  window.clearTimeout(state.pendingSelTimer);
+  const chip = state.pendingSel;
+  state.pendingSel = null;
+  if (!chip) return;
+  state.chips = [...state.chips, chip];
+  renderChips();
+}
+
+function renderChips(): void {
+  $("chips").replaceChildren(
+    ...state.chips.map((c) => {
+      const el = document.createElement("span");
+      el.className = "sel-chip";
+      el.dataset.id = String(c.id);
+      el.title = c.text;
+      const label = document.createElement("span");
+      label.textContent = chipLabel(c);
+      const x = document.createElement("button");
+      x.type = "button";
+      x.className = "chip-x";
+      x.setAttribute("aria-label", `Remove ${chipLabel(c)}`);
+      x.innerHTML = icon("x-mark", 12);
+      x.onclick = () => {
+        state.chips = state.chips.filter((k) => k.id !== c.id);
+        renderChips();
+      };
+      el.append(label, x);
+      return el;
+    }),
+  );
+  $("chips").hidden = state.chips.length === 0;
 }
 
 // ---------- rendering ----------
+let renderQueued = false;
+function scheduleRender(): void {
+  if (renderQueued) return;
+  renderQueued = true;
+  requestAnimationFrame(() => {
+    renderQueued = false;
+    render();
+  });
+}
+
 function setBanner(text: string, transient = false): void {
   const b = $("banner");
   b.hidden = !text;
   b.textContent = text;
-  if (transient) window.setTimeout(() => b.textContent === text && (b.hidden = true), 4000);
+  if (transient) window.setTimeout(() => b.textContent === text && (b.hidden = $("banner").dataset.sticky ? false : true), 4000);
 }
 
-function setWorkspaceLabel(ws: string): void {
-  const el = $("workspace-path");
-  const bdi = document.createElement("bdi");
-  bdi.textContent = ws;
-  el.replaceChildren(bdi);
-  el.title = ws;
+function setText(el: HTMLElement, text: string): void {
+  if (el.textContent !== text) el.textContent = text;
 }
 
-function renderStatus(): void {
-  const pill = $("status-pill");
-  let s: keyof typeof STATUS_LABEL = state.status;
-  if (state.paused) s = "paused";
-  else if (state.listening && (state.status === "idle" || state.status === "waiting" || !speaker.speaking)) s = "listening";
-  pill.dataset.status = s;
-  $("status-text").textContent = STATUS_LABEL[s];
-  $("pause-btn").textContent = state.paused ? "Resume" : "Pause";
+let lastTabsKey = "";
+let lastMarkers: TimelineMarker[] | null = null;
+let lastMarkersLive = -1;
+
+function render(): void {
+  const v = player.view();
+  // Following the driver: its new file comes into view.
+  const agentPath = v.doc?.path ?? null;
+  if (agentPath !== state.lastAgentPath) {
+    state.lastAgentPath = agentPath;
+    if (state.follow) state.viewPath = null;
+  }
+  const s = shown();
+
+  // Editor (LF; the driver's offsets translated).
+  const caret = s.caret === null ? null : lfOffset(s.raw, s.caret);
+  const highlight = s.highlight ? { from: lfOffset(s.raw, s.highlight.from), to: lfOffset(s.raw, s.highlight.to) } : null;
+  editor.render(s.path, toLf(s.raw), caret, highlight);
+  $("history-note").hidden = !s.note;
+  setText($("history-note"), s.note ?? "");
+
+  // Tabs.
+  const tabs = fileTabs([...player.paths(), ...state.opened], state.work.editing, state.work.unfinished);
+  const tabsKey = JSON.stringify([tabs, s.path]);
+  if (tabsKey !== lastTabsKey) {
+    lastTabsKey = tabsKey;
+    $("tab-list").replaceChildren(
+      ...tabs.map((t) => {
+        const b = document.createElement("button");
+        b.className = "tab";
+        b.type = "button";
+        b.dataset.path = t.path;
+        b.dataset.marker = t.marker ?? "";
+        b.dataset.active = String(t.path === s.path);
+        b.title = t.marker === "typing" ? `${t.path}: the driver is typing it` : t.marker === "unfinished" ? `${t.path}: an interruption left it unfinished` : t.path;
+        b.textContent = t.path;
+        if (t.marker) b.insertAdjacentHTML("beforeend", `<span class="marker ${t.marker}">${icon(t.marker === "typing" ? "pencil" : "exclamation-triangle", 12)}</span>`);
+        b.onclick = () => openFile(t.path);
+        return b;
+      }),
+    );
+  }
+  $("follow-btn").setAttribute("aria-pressed", String(state.follow));
+
+  // Subtitles and tool chips.
+  const sub = $("subtitle");
+  sub.hidden = !v.subtitle;
+  if (v.subtitle) {
+    sub.dataset.role = v.subtitle.role;
+    setText(sub, v.subtitle.text);
+  }
+  const chipsKey = v.command ? JSON.stringify([commandChipText(v.command), v.command.code, v.command.changed]) : "";
+  const subChips = $("sub-chips");
+  if (subChips.dataset.key !== chipsKey) {
+    subChips.dataset.key = chipsKey;
+    const els: HTMLElement[] = [];
+    if (v.command) {
+      const c = document.createElement("button");
+      c.type = "button";
+      c.id = "cmd-chip";
+      c.className = `tool-chip${v.command.done && v.command.code !== 0 ? " bad" : ""}`;
+      c.title = "Show in Tools";
+      c.innerHTML = icon("play", 11);
+      c.append(commandChipText(v.command));
+      c.onclick = () => openPane("tools");
+      els.push(c);
+      if (v.command.changed.length > 0) {
+        const w = document.createElement("button");
+        w.type = "button";
+        w.id = "warn-chip";
+        w.className = "tool-chip warn";
+        w.title = "The command changed files it shouldn't have — show in Tools";
+        w.innerHTML = icon("exclamation-triangle", 11);
+        w.append(`changed ${v.command.changed.join(", ")}`);
+        w.onclick = () => openPane("tools");
+        els.push(w);
+      }
+    }
+    subChips.replaceChildren(...els);
+  }
+
+  // Behind live.
+  const behind = $("behind-chip");
+  behind.hidden = !v.behind;
+  if (v.behind) {
+    const text = `${formatClock(v.behindMs)} behind — back to live`;
+    if (behind.dataset.text !== text) {
+      behind.dataset.text = text;
+      behind.innerHTML = icon("arrow-uturn-right", 12);
+      behind.append(text);
+    }
+  }
+
+  // Player bar.
+  const play = $("pp-play");
+  const playIcon = v.paused || v.pending ? "play" : "pause";
+  if (play.dataset.icon !== playIcon) {
+    play.dataset.icon = playIcon;
+    play.innerHTML = icon(playIcon, 15);
+    play.setAttribute("aria-label", playIcon === "play" ? "Play" : "Pause");
+  }
+  const label = playerStatus({ paused: v.paused, status: state.status, behind: v.behind, speed: v.speed, direction: v.direction, pending: v.pending });
+  const statusEl = $("player-status");
+  setText(statusEl, label);
+  statusEl.dataset.status = v.pending ? "pending" : v.paused ? "paused" : v.behind ? "replaying" : state.status;
+  const pct = (t: number) => (v.live > 0 ? `${(Math.min(t, v.live) / v.live) * 100}%` : "100%");
+  $("tl-progress").style.width = pct(v.position);
+  $("tl-playhead").style.left = pct(v.position);
+  $("timeline").dataset.position = String(Math.round(v.position));
+  $("timeline").dataset.live = String(Math.round(v.live));
+  if (v.markers !== lastMarkers || Math.abs(v.live - lastMarkersLive) > 200) {
+    lastMarkers = v.markers;
+    lastMarkersLive = v.live;
+    $("tl-markers").replaceChildren(
+      ...v.markers.map((m) => {
+        const el = document.createElement("i");
+        el.className = "tl-marker";
+        el.dataset.kind = m.kind;
+        el.dataset.t = String(m.t);
+        el.title = `${m.kind}: ${m.label} (${formatClock(m.t)})`;
+        el.style.left = pct(m.t);
+        el.onclick = (e) => {
+          e.stopPropagation();
+          player.seek(m.t);
+        };
+        return el;
+      }),
+    );
+  }
+  setText($("live-time-text"), v.behind ? `${formatClock(v.position)} / live ${formatClock(v.live)}` : `live ${formatClock(v.live)}`);
+  $("live-time").classList.toggle("behind", v.behind);
+}
+
+function openFile(path: string): void {
+  if (!state.opened.includes(path)) state.opened = [...state.opened, path];
+  if (path === player.view().doc?.path) {
+    state.viewPath = null;
+  } else {
+    state.follow = false;
+    state.viewPath = path;
+    send({ type: "open_file", path });
+  }
+  closeMenu();
+  scheduleRender();
+}
+
+function closeMenu(): void {
+  $("menu").hidden = true;
+  $("menu-btn").setAttribute("aria-expanded", "false");
+}
+
+function renderMenu(): void {
+  const items: HTMLElement[] = [];
+  const header = document.createElement("div");
+  header.className = "menu-header";
+  header.textContent = state.files.length ? "Open file" : "No files in the workspace yet";
+  items.push(header);
+  for (const f of state.files) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "menu-item mono";
+    b.dataset.path = f;
+    b.innerHTML = icon("document", 13);
+    b.append(f);
+    b.onclick = () => openFile(f);
+    items.push(b);
+  }
+  const sep = document.createElement("hr");
+  const next = document.createElement("button");
+  next.type = "button";
+  next.id = "new-session";
+  next.className = "menu-item";
+  next.innerHTML = icon("plus", 13);
+  next.append("New session");
+  next.onclick = () => {
+    closeMenu();
+    $("start-screen").hidden = false;
+    $<HTMLButtonElement>("start-btn").disabled = false;
+    $<HTMLTextAreaElement>("task").focus();
+  };
+  items.push(sep, next);
+  $("menu").replaceChildren(...items);
+}
+
+function openPane(pane: PaneId | null): void {
+  state.pane = pane;
+  if (pane) localStorage.setItem(PANE_KEY, pane);
+  else localStorage.removeItem(PANE_KEY);
+  const el = $("pane");
+  el.hidden = pane === null;
+  el.dataset.pane = pane ?? "";
+  for (const id of ["chat", "tools", "settings"] as const) $(`pane-${id}`).hidden = pane !== id;
+  setText($("pane-title"), pane ? PANE_TITLES[pane] : "");
+  for (const b of document.querySelectorAll<HTMLButtonElement>(".rail-btn")) b.setAttribute("aria-pressed", String(b.dataset.pane === pane));
+  if (pane === "chat") transcriptEl.scrollTop = transcriptEl.scrollHeight;
 }
 
 function addTranscript(entry: TranscriptEntry): void {
   const el = document.createElement("div");
-  if (entry.role === "tool") el.className = "chip";
-  else el.className = `msg ${entry.role}`;
-  el.textContent = entry.text;
+  el.className = entry.role === "tool" ? "chip" : entry.role === "warning" ? "chip warning" : `msg ${entry.role}`;
+  if (entry.role === "warning") el.innerHTML = icon("exclamation-triangle", 12);
+  el.append(entry.text);
   el.dataset.role = entry.role;
   transcriptEl.append(el);
   transcriptEl.scrollTop = transcriptEl.scrollHeight;
-}
-
-function renderFiles(): void {
-  const ul = $("file-list");
-  const onDisk = new Set(state.files);
-  ul.replaceChildren(
-    ...listedFiles(state.files, state.work).map((f) => {
-      const li = document.createElement("li");
-      li.textContent = f;
-      li.dataset.path = f;
-      const editing = f === state.work.editing;
-      const unfinished = state.work.unfinished.includes(f);
-      li.title = editing
-        ? `${f}: the driver is typing it${onDisk.has(f) ? "" : " (new, not saved yet)"}`
-        : unfinished
-          ? `${f}: partly edited, the driver will finish it`
-          : f;
-      li.classList.toggle("active", f === editor.path);
-      li.classList.toggle("agent", f === state.agentDoc?.path);
-      li.classList.toggle("editing", editing);
-      li.classList.toggle("unfinished", unfinished && !editing);
-      li.classList.toggle("virtual", !onDisk.has(f));
-      li.onclick = () => {
-        if (state.agentDoc?.path === f) {
-          setFollow(true);
-          return;
-        }
-        setFollow(false);
-        send({ type: "open_file", path: f });
-      };
-      return li;
-    }),
-  );
-}
-
-function setEditorTitle(): void {
-  $("editor-path").textContent = editor.path ?? "—";
-  const agentHere = state.agentDoc && editor.path === state.agentDoc.path;
-  $("editor-badge").textContent = agentHere ? (state.status === "typing" ? "● driver typing" : "● driver's file") : editor.path ? "viewing (read-only)" : "";
-}
-
-function setFollow(on: boolean): void {
-  state.follow = on;
-  $<HTMLInputElement>("follow").checked = on;
-  if (on && state.agentDoc) showAgentDoc();
-  renderFiles();
-}
-
-function showAgentDoc(): void {
-  const d = state.agentDoc;
-  if (!d) return;
-  editor.show(d.path, d.text, d.caret);
-  setEditorTitle();
-  renderFiles();
-}
-
-/** True when agent edits to `path` should be applied to the visible editor incrementally. */
-function agentVisible(path: string): boolean {
-  return editor.path === path && (state.follow || state.agentDoc?.path === path);
 }
 
 function termAppend(text: string, cls?: string): void {
@@ -233,6 +477,20 @@ function termAppend(text: string, cls?: string): void {
   terminalEl.scrollTop = terminalEl.scrollHeight;
 }
 
+function addToolCall(tool: string, target: string | undefined, result: string): void {
+  const list = $("tool-calls");
+  list.querySelector(".empty")?.remove();
+  const el = document.createElement("div");
+  el.className = "tool-call";
+  el.dataset.tool = tool;
+  el.title = result;
+  const name = document.createElement("strong");
+  name.textContent = tool;
+  el.append(name, `${target ? ` ${target}` : ""} → ${result.split("\n")[0]}`);
+  list.append(el);
+  list.scrollTop = list.scrollHeight;
+}
+
 function renderModels(): void {
   for (const id of ["model-select", "start-model"]) {
     const sel = $<HTMLSelectElement>(id);
@@ -241,24 +499,38 @@ function renderModels(): void {
       ...state.models.map((m) => {
         const o = document.createElement("option");
         o.value = m.id;
-        o.textContent = m.name && m.name !== m.id ? `${m.name}` : m.id;
+        o.textContent = m.name && m.name !== m.id ? m.name : m.id;
         return o;
       }),
     );
-    if (state.models.some((m) => m.id === current)) sel.value = current;
+    sel.value = state.models.some((m) => m.id === current) ? current : state.defaultModel;
   }
+}
+
+function applySettings(speed: number, muted: boolean): void {
+  state.speed = baseSpeed(speed);
+  $<HTMLInputElement>("speed").value = String(state.speed);
+  setText($("speed-label"), `${state.speed} chars/s`);
+  state.muted = muted || !speaker.supported;
+  renderMute();
+}
+
+function renderMute(): void {
+  const b = $("mute-btn");
+  b.setAttribute("aria-pressed", String(state.muted));
+  b.innerHTML = icon(state.muted ? "speaker-x-mark" : "speaker-wave", 14);
+  b.append(state.muted ? "Muted" : "Voice on");
 }
 
 // ---------- server messages ----------
 function handle(msg: ServerMessage): void {
+  player.receive(msg);
   switch (msg.type) {
     case "hello":
       setBanner($("banner").dataset.sticky ?? "");
       state.status = msg.status;
-      state.paused = msg.paused;
       state.files = msg.files;
       state.work = msg.work;
-      if (msg.liveDoc) state.agentDoc = { path: msg.liveDoc.path, text: msg.liveDoc.content, caret: msg.liveDoc.content.length };
       state.defaultModel = msg.defaultModel;
       if (!state.models.length) state.models = [{ id: msg.defaultModel, name: msg.defaultModel }];
       renderModels();
@@ -266,14 +538,17 @@ function handle(msg: ServerMessage): void {
       applySettings(msg.settings.speed, msg.settings.muted);
       transcriptEl.replaceChildren();
       msg.transcript.forEach(addTranscript);
+      player.receive({ type: "status", status: msg.status });
+      player.restoreLiveDoc(msg.liveDoc);
       if (msg.session) {
         state.sessionActive = true;
-        setWorkspaceLabel(msg.session.workspace);
+        state.workspace = msg.session.workspace;
+        setText($("workspace-path"), msg.session.workspaceLabel);
+        $("workspace-path").title = msg.session.workspace;
         $("start-screen").hidden = true;
+        askInput.focus();
       }
       if (msg.agentKind === "fake") document.title = "PairPilot (fake driver)";
-      renderFiles();
-      renderStatus();
       break;
     case "models":
       state.models = msg.models;
@@ -282,20 +557,27 @@ function handle(msg: ServerMessage): void {
       break;
     case "status":
       state.status = msg.status;
-      if (msg.status !== "waiting") $<HTMLInputElement>("ask-input").placeholder = "Ask or instruct… (hold Space to talk)";
-      renderStatus();
-      setEditorTitle();
+      askInput.placeholder = msg.status === "waiting" ? "Answer the driver… (Enter sends)" : "Ask or instruct… (typing pauses the driver; Enter sends)";
       break;
     case "session_started":
       state.sessionActive = true;
-      state.agentDoc = null;
-      setWorkspaceLabel(msg.session.workspace);
+      state.workspace = msg.session.workspace;
+      state.opened = [];
+      state.viewPath = null;
+      state.follow = true;
+      state.disk.clear();
+      state.chips = [];
+      state.pendingSel = null;
+      renderChips();
+      player.reset();
+      setText($("workspace-path"), msg.session.workspaceLabel);
+      $("workspace-path").title = msg.session.workspace;
       $<HTMLSelectElement>("model-select").value = msg.session.model;
       transcriptEl.replaceChildren();
       terminalEl.replaceChildren();
-      editor.show("", "");
+      $("tool-calls").innerHTML = '<span class="empty">The driver\'s tool calls show here.</span>';
       $("start-screen").hidden = true;
-      setEditorTitle();
+      askInput.focus();
       break;
     case "transcript":
       addTranscript(msg.entry);
@@ -307,57 +589,21 @@ function handle(msg: ServerMessage): void {
     case "speech_stop":
       speaker.cancel();
       break;
-    case "editor_open":
-      state.agentDoc = { path: msg.path, text: msg.content, caret: msg.content.length };
-      if (state.follow || editor.path === msg.path) showAgentDoc();
+    case "editor_saved":
+      state.disk.set(msg.path, msg.content);
       break;
-    case "editor_insert": {
-      const d = state.agentDoc;
-      if (!d || d.path !== msg.path) break;
-      d.text = d.text.slice(0, msg.at) + msg.text + d.text.slice(msg.at);
-      d.caret = msg.at + msg.text.length;
-      if (agentVisible(msg.path)) editor.insert(msg.at, msg.text);
-      break;
-    }
-    case "editor_delete": {
-      const d = state.agentDoc;
-      if (!d || d.path !== msg.path) break;
-      d.text = d.text.slice(0, msg.from) + d.text.slice(msg.to);
-      d.caret = msg.from;
-      if (agentVisible(msg.path)) editor.delete(msg.from, msg.to);
-      break;
-    }
-    case "editor_highlight":
-      if (agentVisible(msg.path)) editor.highlight(msg.from, msg.to);
-      break;
-    case "editor_rollback":
-    case "editor_saved": {
-      if (state.agentDoc?.path === msg.path) {
-        state.agentDoc.text = msg.content;
-        state.agentDoc.caret = null;
-      }
-      if (editor.path === msg.path) {
-        if (editor.text !== msg.content) editor.show(msg.path, msg.content);
-        editor.clearMarks();
-      }
-      setEditorTitle();
-      break;
-    }
     case "files":
       state.files = msg.files;
-      renderFiles();
+      renderMenu();
+      // The workspace changed (a save, a command): read opened tabs again.
+      for (const p of state.opened) if (p !== player.view().doc?.path) send({ type: "open_file", path: p });
       break;
     case "work_files":
       state.work = { editing: msg.editing, unfinished: msg.unfinished };
-      renderFiles();
       break;
     case "file_content":
       if (msg.content === null) setBanner(`Could not open ${msg.path}`, true);
-      else {
-        editor.show(msg.path, msg.content);
-        setEditorTitle();
-        renderFiles();
-      }
+      else state.disk.set(msg.path, msg.content);
       break;
     case "term_start":
       termAppend(`$ ${msg.command}\n`, "cmd");
@@ -366,19 +612,15 @@ function handle(msg: ServerMessage): void {
       termAppend(msg.data);
       break;
     case "term_exit":
-      termAppend(`[exit ${msg.code ?? "?"}${msg.timedOut ? ", timed out" : ""}${msg.killed ? ", killed" : ""}]\n\n`, msg.code === 0 ? "exit-ok" : "exit-bad");
+      termAppend(`[exit ${msg.code ?? "?"}${msg.timedOut ? ", timed out" : ""}${msg.killed ? ", killed" : ""}]\n`, msg.code === 0 ? "exit-ok" : "exit-bad");
+      if (msg.changed?.length) termAppend(`[warning: the command changed ${msg.changed.join(", ")}]\n`, "exit-bad");
+      termAppend("\n");
+      break;
+    case "tool_result":
+      addToolCall(msg.tool, msg.target, msg.result);
       break;
     case "settings":
       applySettings(msg.settings.speed, msg.settings.muted);
-      break;
-    case "paused":
-      state.paused = msg.paused;
-      if (msg.paused) speaker.pause();
-      else speaker.resume();
-      renderStatus();
-      break;
-    case "waiting_for_navigator":
-      $<HTMLInputElement>("ask-input").placeholder = "Answer the driver… (hold Space to talk)";
       break;
     case "error":
       setBanner(msg.message, true);
@@ -389,31 +631,61 @@ function handle(msg: ServerMessage): void {
       }
       break;
   }
-}
-
-function applySettings(speed: number, muted: boolean): void {
-  state.instant = speed <= 0;
-  if (speed > 0) state.lastSpeed = speed;
-  const slider = $<HTMLInputElement>("speed");
-  slider.value = String(Math.max(5, Math.min(80, state.lastSpeed)));
-  $("speed-label").textContent = state.instant ? "instant" : `${speed} cps`;
-  $("instant-btn").setAttribute("aria-pressed", String(state.instant));
-  state.muted = muted || !speaker.supported;
-  $("mute-btn").setAttribute("aria-pressed", String(state.muted));
+  scheduleRender();
 }
 
 // ---------- controls ----------
 function wireControls(): void {
-  $("speed").addEventListener("input", (e) => {
-    const v = Number((e.target as HTMLInputElement).value);
-    send({ type: "settings", speed: v });
-    $("speed-label").textContent = `${v} cps`;
+  $("pp-rewind").innerHTML = icon("backward", 15);
+  $("pp-step-back").innerHTML = icon("chevron-left", 15);
+  $("pp-step-forward").innerHTML = icon("chevron-right", 15);
+  $("pp-forward").innerHTML = icon("forward", 15);
+  $("pp-rewind").onclick = () => player.cycleSpeed(-1);
+  $("pp-step-back").onclick = () => player.step(-1);
+  $("pp-play").onclick = () => player.playPause();
+  $("pp-step-forward").onclick = () => player.step(1);
+  $("pp-forward").onclick = () => player.cycleSpeed(1);
+  $("behind-chip").onclick = () => player.goLive();
+  $("timeline").addEventListener("click", (e) => {
+    const r = $("timeline").getBoundingClientRect();
+    const live = player.view().live;
+    if (r.width > 0) player.seek(Math.round(((e.clientX - r.left) / r.width) * live));
   });
-  $("instant-btn").onclick = () => send({ type: "settings", speed: state.instant ? state.lastSpeed : 0 });
+
+  $("follow-btn").innerHTML = icon("map-pin", 13);
+  $("follow-btn").append("Follow");
+  $("follow-btn").onclick = () => {
+    state.follow = !state.follow;
+    if (state.follow) state.viewPath = null;
+    scheduleRender();
+  };
+  $("menu-btn").innerHTML = icon("ellipsis-horizontal", 16);
+  $("menu-btn").onclick = () => {
+    const open = $("menu").hidden;
+    if (open) renderMenu();
+    $("menu").hidden = !open;
+    $("menu-btn").setAttribute("aria-expanded", String(open));
+  };
+  document.addEventListener("mousedown", (e) => {
+    const t = e.target as HTMLElement;
+    if (!$("menu").hidden && !t.closest("#menu, #menu-btn")) closeMenu();
+  });
+
+  for (const b of document.querySelectorAll<HTMLButtonElement>(".rail-btn")) {
+    const id = b.dataset.pane as PaneId;
+    b.innerHTML = icon(PANE_ICONS[id], 18);
+    b.onclick = () => openPane(togglePane(state.pane, id));
+  }
+
+  $("speed").addEventListener("input", (e) => {
+    const v = baseSpeed(Number((e.target as HTMLInputElement).value));
+    setText($("speed-label"), `${v} chars/s`);
+    send({ type: "settings", speed: v });
+  });
   $("mute-btn").onclick = () => {
     state.muted = !state.muted;
     if (state.muted) speaker.cancel().forEach((id) => send({ type: "speech_done", id }));
-    $("mute-btn").setAttribute("aria-pressed", String(state.muted));
+    renderMute();
     send({ type: "settings", muted: state.muted });
   };
   $("handsfree-btn").onclick = () => {
@@ -421,56 +693,59 @@ function wireControls(): void {
     listener.setHandsFree(on);
     $("handsfree-btn").setAttribute("aria-pressed", String(on));
   };
-  $("rate").addEventListener("input", (e) => (speaker.rate = Number((e.target as HTMLInputElement).value)));
-  $("pause-btn").onclick = () => send({ type: "hold", hold: !state.paused });
-  $("new-btn").onclick = () => {
-    $("start-screen").hidden = false;
-    $<HTMLButtonElement>("start-btn").disabled = false;
-    $<HTMLTextAreaElement>("task").focus();
-  };
-  $("follow").addEventListener("change", (e) => setFollow((e.target as HTMLInputElement).checked));
+  $("rate").addEventListener("input", (e) => {
+    speaker.rate = clampRate(Number((e.target as HTMLInputElement).value));
+    setText($("rate-label"), `${speaker.rate.toFixed(2)}×`);
+  });
   $("model-select").addEventListener("change", () => {
     $<HTMLSelectElement>("start-model").value = $<HTMLSelectElement>("model-select").value;
-    if (state.sessionActive) setBanner("Model changes apply to the next session (New).", true);
+    if (state.sessionActive) setBanner("The model applies to the next session (⋯ → New session).", true);
   });
   $("term-clear").onclick = () => terminalEl.replaceChildren();
 
+  // The ask box is the control: the first keystroke pauses, clearing resumes, Enter sends and resumes.
+  askInput.addEventListener("input", () => player.askInput(askInput.value));
   $("ask-form").addEventListener("submit", (e) => {
     e.preventDefault();
-    const input = $<HTMLInputElement>("ask-input");
-    utter(input.value, "text");
-    input.value = "";
-    input.placeholder = "Ask or instruct… (hold Space to talk)";
+    submitAsk("text");
   });
+  editor.onSelect = onSelect;
 
-  // Push-to-talk: mic button (hold) and Space (when not typing in a field).
-  const mic = $("mic-btn");
-  const pttDown = () => {
-    if (speaker.speaking) bargeIn();
-    listener.pttStart();
+  // Push-to-talk: hold the mic button.
+  const ptt = (el: HTMLElement) => {
+    el.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      listener.pttStart();
+    });
+    for (const ev of ["pointerup", "pointerleave", "pointercancel"]) el.addEventListener(ev, () => listener.pttEnd());
   };
-  mic.addEventListener("pointerdown", (e) => {
-    e.preventDefault();
-    pttDown();
-  });
-  for (const ev of ["pointerup", "pointerleave", "pointercancel"]) mic.addEventListener(ev, () => listener.pttEnd());
-  const taskMic = $("task-mic");
-  taskMic.addEventListener("pointerdown", (e) => {
-    e.preventDefault();
-    listener.pttStart();
-  });
-  for (const ev of ["pointerup", "pointerleave", "pointercancel"]) taskMic.addEventListener(ev, () => listener.pttEnd());
+  $("mic-btn").insertAdjacentHTML("afterbegin", icon("microphone", 18));
+  ptt($("mic-btn"));
+  ptt($("task-mic"));
 
-  const isField = (t: EventTarget | null) => t instanceof HTMLElement && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
-  window.addEventListener("keydown", (e) => {
-    if (e.code !== "Space" || e.repeat || isField(e.target) || onStartScreen()) return;
-    e.preventDefault();
-    pttDown();
-  });
-  window.addEventListener("keyup", (e) => {
-    if (e.code !== "Space" || isField(e.target)) return;
-    e.preventDefault();
-    listener.pttEnd();
+  // The player's keys win over the ask box's word jumps (Option/Alt+arrows) while the app is focused.
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      if (onStartScreen()) return;
+      const action = playerKey(e);
+      if (!action) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (action.kind === "step") player.step(action.dir);
+      else if (action.kind === "speed") player.cycleSpeed(action.dir);
+      else if (action.kind === "playPause") player.playPause();
+      else if (action.kind === "live") player.goLive();
+    },
+    { capture: true },
+  );
+
+  // The ask box keeps focus: clicks elsewhere (the editor, the player) return it there.
+  document.addEventListener("mouseup", (e) => {
+    if (onStartScreen()) return;
+    const t = e.target as HTMLElement;
+    if (t.closest("input, select, textarea, [data-keep-focus]")) return;
+    askInput.focus({ preventScroll: true });
   });
 
   $("start-btn").onclick = () => {
@@ -484,13 +759,24 @@ function wireControls(): void {
     $<HTMLButtonElement>("start-btn").disabled = true;
     send({ type: "start", task, workspace: $<HTMLInputElement>("workspace-input").value.trim() || undefined, model: $<HTMLSelectElement>("start-model").value || undefined });
   };
+
+  // Layout: an open pane overlays the editor in a narrow window; the caret stays above the subtitles.
+  new ResizeObserver((entries) => {
+    const w = entries[0]?.contentRect.width ?? 0;
+    $("main").dataset.narrow = String(isNarrow(w));
+  }).observe($("main"));
+  new ResizeObserver((entries) => {
+    const h = entries[0]?.contentRect.height ?? 0;
+    editor.obscuredBottom = h > 0 ? Math.ceil(h) + 14 : 0;
+    $("editor-area").style.setProperty("--sub-h", `${editor.obscuredBottom}px`);
+  }).observe($("subtitles"));
 }
 
 function wireVoices(): void {
   const sel = $<HTMLSelectElement>("voice-select");
   const fill = () => {
-    const voices = speaker.voices().filter((v) => v.lang?.toLowerCase().startsWith("en"));
-    const list = voices.length ? voices : speaker.voices();
+    const english = filterEnglishVoices(speaker.voices());
+    const list = english.length ? english : speaker.voices();
     if (!list.length) return;
     const prev = sel.value;
     sel.replaceChildren(
@@ -517,12 +803,10 @@ function checkSupport(): void {
   if (!listener.supported) missing.push("speech recognition");
   if (!speaker.supported) missing.push("speech synthesis");
   if (missing.length) {
-    const text = `This browser doesn't support ${missing.join(" and ")} — use Chrome for voice. Typing questions still works.`;
+    const text = `This browser doesn't support ${missing.join(" and ")} — use Chrome for voice. Typing still works.`;
     $("banner").dataset.sticky = text;
     setBanner(text);
-    if (!listener.supported) {
-      for (const id of ["mic-btn", "handsfree-btn", "task-mic"]) $<HTMLButtonElement>(id).disabled = true;
-    }
+    if (!listener.supported) for (const id of ["mic-btn", "handsfree-btn", "task-mic"]) $<HTMLButtonElement>(id).disabled = true;
     if (!speaker.supported) state.muted = true;
   }
 }
@@ -532,10 +816,16 @@ function checkSupport(): void {
   editorText: () => editor.text,
   editorPath: () => editor.path,
   status: () => state.status,
+  view: () => player.view(),
+  chips: () => state.chips,
 };
 
 wireControls();
 wireVoices();
 checkSupport();
-renderStatus();
+renderMenu();
+renderChips();
+openPane(state.pane);
+render();
+setInterval(scheduleRender, 250);
 connect();
