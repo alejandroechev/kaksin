@@ -1,7 +1,7 @@
 {
   "name": "pairpilot",
   "version": "1.0.0",
-  "description": "Voice-based pair programming: an AI driver types at human pace while you navigate by voice.",
+  "description": "Pair programming where an AI agent drives at human pace, narrating out loud, while you navigate \u2014 with a DVR to rewind what you missed.",
   "scripts": {
     "start": "vite build && tsx src/server/main.ts",
     "dev": "tsx scripts/dev.ts",
@@ -41,5 +41,11 @@
   "private": true,
   "engines": {
     "node": ">=22"
-  }
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/alejandroechev/pairpilot.git"
+  },
+  "homepage": "https://alejandroechev.github.io/pairpilot/"
 }

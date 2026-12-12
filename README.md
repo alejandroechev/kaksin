@@ -2,6 +2,8 @@
 
 **Voice-first pair programming where the AI drives and you navigate.**
 
+🌐 **Website:** https://alejandroechev.github.io/pairpilot/
+
 PairPilot's driver is a GitHub Copilot agent (via the [Copilot SDK](https://www.npmjs.com/package/@github/copilot-sdk)). It types code into a shared editor **at human pace** — character by character — while **explaining out loud** what it's doing and why. Its words appear as **subtitles over the code**. You watch, listen, and steer from one **ask box**: the first keystroke (or word you dictate) pauses the driver, Enter interrupts it with your question and resumes. A **video-player bar** lets you pause, step back through what you missed, scrub the timeline and replay it — and while you look back, **the driver waits**. Select code to attach it to your next message.
 
 ![Typing with subtitles](docs/screenshots/02-typing-with-subtitles.png)
@@ -259,3 +261,7 @@ Source map:
 - **`run_command` isn't sandboxed**, beyond the guard, the snapshot warning, the workspace folder and the 120 s timeout.
 
 PairPilot is also available as a tile in Workstreams.
+
+## License
+
+[MIT](LICENSE)
