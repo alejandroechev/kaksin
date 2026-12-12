@@ -6,10 +6,13 @@ import { copilotAgentFactory } from "./copilotAgent";
 import { fakeAgentFactory } from "./fakeAgent";
 import { createClaudeAgentFactory } from "./claudeAgent";
 import { createOpenAIAgentFactory, pickOpenAIModel } from "./openaiAgent";
+import { createApiAgentFactory } from "./apiAgent";
 
 /** The backend for a resolved choice. */
 export function buildFactory(r: ResolvedAgent): AgentFactory {
   switch (r.agent) {
+    case "api":
+      return createApiAgentFactory({ provider: r.provider, model: r.model, settings: r.settings });
     case "fake":
       return fakeAgentFactory;
     case "copilot":

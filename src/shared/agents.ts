@@ -1,8 +1,16 @@
 /** Which SDK drives the session, and through which provider (shared by the server and the start screen). */
 
-export type AgentKind = "copilot" | "claude" | "openai" | "fake";
+/** `api`: PairPilot's own agent loop over a provider's HTTP API (no SDK). The others are agent SDKs (and the scripted demo). */
+export type AgentKind = "api" | "copilot" | "claude" | "openai" | "fake";
 
-export type ProviderId = "github" | "anthropic" | "bedrock" | "vertex" | "openai" | "azure" | "compatible" | "fake";
+/** The first choice on the Agent step. */
+export type AgentMode = "api" | "sdk" | "demo";
+
+export function modeOf(agent: AgentKind): AgentMode {
+  return agent === "api" ? "api" : agent === "fake" ? "demo" : "sdk";
+}
+
+export type ProviderId = "github" | "anthropic" | "bedrock" | "vertex" | "openai" | "azure" | "compatible" | "gemini" | "ollama" | "lmstudio" | "openrouter" | "groq" | "fake";
 
 /** A provider setting the navigator can fill in. `apiKey` is the only secret. */
 export type ProviderFieldKey = "apiKey" | "baseUrl" | "endpoint" | "apiVersion" | "region" | "project";
@@ -17,6 +25,7 @@ export interface ProviderField {
 }
 
 export const AGENT_LABELS: Record<AgentKind, string> = {
+  api: "LLM API",
   copilot: "GitHub Copilot",
   claude: "Claude Agent SDK",
   openai: "OpenAI Agents SDK",
@@ -31,10 +40,16 @@ export const PROVIDER_LABELS: Record<ProviderId, string> = {
   openai: "OpenAI",
   azure: "Azure OpenAI",
   compatible: "OpenAI-compatible (Ollama, LM Studio, OpenRouter, Groq, vLLM…)",
+  gemini: "Google Gemini API",
+  ollama: "Ollama (local)",
+  lmstudio: "LM Studio (local)",
+  openrouter: "OpenRouter",
+  groq: "Groq",
   fake: "Built in (no model, no account)",
 };
 
 export const AGENT_PROVIDERS: Record<AgentKind, ProviderId[]> = {
+  api: ["anthropic", "openai", "gemini", "ollama", "lmstudio", "openrouter", "groq", "azure", "compatible"],
   copilot: ["github"],
   claude: ["anthropic", "bedrock", "vertex"],
   openai: ["openai", "azure", "compatible"],
@@ -65,11 +80,44 @@ export const PROVIDER_FIELDS: Record<ProviderId, ProviderField[]> = {
     { key: "baseUrl", label: "Base URL", placeholder: "http://localhost:11434/v1", env: "PAIRPILOT_BASE_URL" },
     { key: "apiKey", label: "API key", placeholder: "optional for local servers", optional: true, env: "PAIRPILOT_API_KEY" },
   ],
+  gemini: [
+    { key: "apiKey", label: "API key", placeholder: "AIza…", env: "GEMINI_API_KEY" },
+    { key: "baseUrl", label: "Base URL", placeholder: "https://generativelanguage.googleapis.com (default)", optional: true },
+  ],
+  ollama: [{ key: "baseUrl", label: "Base URL", placeholder: "http://localhost:11434/v1 (default)", optional: true }],
+  lmstudio: [{ key: "baseUrl", label: "Base URL", placeholder: "http://localhost:1234/v1 (default)", optional: true }],
+  openrouter: [{ key: "apiKey", label: "API key", placeholder: "sk-or-…", env: "OPENROUTER_API_KEY" }],
+  groq: [{ key: "apiKey", label: "API key", placeholder: "gsk_…", env: "GROQ_API_KEY" }],
   fake: [],
+};
+
+/** Each LLM API provider's default base URL (the presets: nobody has to type these). */
+export const PROVIDER_BASE_URLS: Partial<Record<ProviderId, string>> = {
+  anthropic: "https://api.anthropic.com",
+  openai: "https://api.openai.com/v1",
+  gemini: "https://generativelanguage.googleapis.com",
+  ollama: "http://localhost:11434/v1",
+  lmstudio: "http://localhost:1234/v1",
+  openrouter: "https://openrouter.ai/api/v1",
+  groq: "https://api.groq.com/openai/v1",
+};
+
+/**
+ * Recommended models for the LLM API mode, best first: the first one the provider lists
+ * is the default (else the first listed). Local servers: whatever is loaded.
+ */
+export const RECOMMENDED_MODELS: Partial<Record<ProviderId, string[]>> = {
+  anthropic: ["claude-sonnet-5-5", "claude-sonnet-4-5", "claude-opus-4-1"],
+  openai: ["gpt-5.5", "gpt-5", "gpt-4.1"],
+  gemini: ["gemini-3-pro-preview", "gemini-2.5-pro", "gemini-2.5-flash"],
+  ollama: ["qwen3-coder", "qwen2.5-coder:14b", "qwen2.5-coder", "llama3.1"],
+  openrouter: ["anthropic/claude-sonnet-4.5", "openai/gpt-5", "google/gemini-2.5-pro"],
+  groq: ["openai/gpt-oss-120b", "moonshotai/kimi-k2-instruct", "llama-3.3-70b-versatile"],
 };
 
 /** README sections with the setup for each provider. */
 export const DOCS_BASE = "https://github.com/alejandroechev/pairpilot#";
+export const API_DOCS = `${DOCS_BASE}llm-api`;
 export const PROVIDER_DOCS: Record<ProviderId, string> = {
   github: `${DOCS_BASE}github-copilot`,
   anthropic: `${DOCS_BASE}claude-agent-sdk`,
@@ -78,6 +126,11 @@ export const PROVIDER_DOCS: Record<ProviderId, string> = {
   openai: `${DOCS_BASE}openai-agents-sdk`,
   azure: `${DOCS_BASE}openai-agents-sdk`,
   compatible: `${DOCS_BASE}openai-agents-sdk`,
+  gemini: API_DOCS,
+  ollama: API_DOCS,
+  lmstudio: API_DOCS,
+  openrouter: API_DOCS,
+  groq: API_DOCS,
   fake: `${DOCS_BASE}choose-your-agent`,
 };
 
@@ -148,8 +201,13 @@ export function maskKey(key: string | undefined): string | undefined {
   return key.length >= 12 ? `••••${key.slice(-4)}` : "••••";
 }
 
+/** The setup guide for a provider as `agent` uses it. */
+export function providerDocs(agent: AgentKind, provider: ProviderId): string {
+  return agent === "api" ? API_DOCS : PROVIDER_DOCS[provider];
+}
+
 export function isAgentKind(v: unknown): v is AgentKind {
-  return v === "copilot" || v === "claude" || v === "openai" || v === "fake";
+  return v === "api" || v === "copilot" || v === "claude" || v === "openai" || v === "fake";
 }
 
 export function isProviderFor(agent: AgentKind, provider: unknown): provider is ProviderId {

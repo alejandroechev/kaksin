@@ -20,7 +20,7 @@ export interface AgentCreateOptions {
   hooks: AgentHooks;
 }
 
-/** The driver. Implemented by the Copilot SDK, Claude Agent SDK and OpenAI Agents SDK adapters, and by the scripted FakeAgent. */
+/** The driver. Implemented by the LLM API loop, the Copilot SDK, Claude Agent SDK and OpenAI Agents SDK adapters, and by the scripted FakeAgent. */
 export interface DriverAgent {
   readonly kind: AgentKind;
   /** Start a turn with `prompt`. Resolves once the prompt was accepted (not when the turn ends). */

@@ -16,7 +16,7 @@ export async function makeWorkspace(name: string): Promise<string> {
 }
 
 /** A real PairSession (ToolHost, router, gate) driven by `factory`, recording what the UI would see. */
-export function sessionHarness(ws: string, factory: AgentFactory, model: string) {
+export function sessionHarness(ws: string, factory: AgentFactory, model: string, opts: { speed?: number } = {}) {
   const messages: ServerMessage[] = [];
   const transcript: Array<{ role: TranscriptRole; text: string }> = [];
   const statuses: AgentStatus[] = [];
@@ -25,7 +25,7 @@ export function sessionHarness(ws: string, factory: AgentFactory, model: string)
     info: { workspace: ws, workspaceLabel: ws, model, task: "an adder", agentKind: factory.kind },
     factory,
     gate,
-    settings: () => ({ speed: 0, muted: true }),
+    settings: () => ({ speed: opts.speed ?? 0, muted: true }),
     hasListeners: () => false,
     clock: fastClock,
     ui: {
