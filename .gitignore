@@ -6,3 +6,7 @@ playwright-report/
 scratch/
 *.log
 .test-workspaces/
+.aidevops/
+.dev/
+.env
+.env.*
