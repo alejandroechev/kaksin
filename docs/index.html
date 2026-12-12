@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PairPilot — the AI drives, you navigate</title>
-<meta name="description" content="Pair programming where a GitHub Copilot agent types at human pace and explains out loud, while you navigate — with a DVR to rewind what you missed.">
+<meta name="description" content="Pair programming where an AI agent (GitHub Copilot, Claude or any OpenAI model) types at human pace and explains out loud, while you navigate — with a DVR to rewind what you missed.">
 <meta property="og:title" content="PairPilot — the AI drives, you navigate">
 <meta property="og:description" content="An AI pair programmer that types at human pace, narrates out loud, and waits whenever you look back.">
 <meta property="og:image" content="https://alejandroechev.github.io/pairpilot/screenshots/02-typing-with-subtitles.png">
@@ -60,12 +60,22 @@ table{width:100%;border-collapse:collapse;background:var(--panel);border:1px sol
 th,td{text-align:left;padding:11px 16px;border-bottom:1px solid var(--line)}
 th{background:var(--panel2);font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim)}
 tr:last-child td{border-bottom:none}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:28px}
-@media(max-width:820px){.two{grid-template-columns:1fr}}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px}
+@media(max-width:820px){.two{grid-template-columns:minmax(0,1fr)}}
+.note code{word-break:break-word}
 .note{background:rgba(124,92,255,.08);border:1px solid rgba(124,92,255,.35);border-radius:10px;padding:14px 18px;color:var(--fg);font-size:15px}
 .req{list-style:none;padding:0;margin:0;display:grid;gap:10px}
 .req li{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 16px;font-size:15px}
 .req li b{color:var(--fg)}.req li{color:var(--dim)}
+.agents{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px}
+.agents .card h3{font-size:18px}
+.agents .card .tag{display:inline-block;font-size:12px;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:1px 9px;margin:4px 6px 10px 0}
+.agents .card ol{margin:0;padding-left:20px;color:var(--dim);font-size:14.5px}
+.agents .card ol li{margin:3px 0}
+.agents .card code{font-size:.88em;word-break:break-word}
+.flow{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:28px;align-items:start;margin-top:32px}
+@media(max-width:820px){.flow{grid-template-columns:1fr}}
+.flow img{display:block;width:100%;max-width:560px;height:auto;border:1px solid var(--line);border-radius:12px;margin:0 auto}
 footer{border-top:1px solid var(--line);padding:32px 0;color:var(--dim);font-size:14px}
 footer .wrap{display:flex;gap:16px;flex-wrap:wrap;justify-content:space-between}
 </style>
@@ -76,6 +86,7 @@ footer .wrap{display:flex;gap:16px;flex-wrap:wrap;justify-content:space-between}
   <a class="brand" href="#"><svg viewBox="0 0 64 64"><path d="M32 4 60 32 32 60 4 32Z" fill="#7c5cff"/></svg>PairPilot</a>
   <div class="links">
     <a href="#how">How it works</a>
+    <a href="#agents">Agents</a>
     <a href="#start">Get started</a>
     <a href="#use">Using it</a>
     <a href="#safety">Safety</a>
@@ -85,7 +96,7 @@ footer .wrap{display:flex;gap:16px;flex-wrap:wrap;justify-content:space-between}
 
 <header class="hero"><div class="wrap">
   <h1>The AI <span>drives</span>.<br>You navigate.</h1>
-  <p class="lead">PairPilot is pair programming with a GitHub Copilot agent at the keyboard. It types code at human pace, explains each step out loud, and stops the moment you start typing a question. Missed something? Rewind it like a video. The agent waits while you look back.</p>
+  <p class="lead">PairPilot is pair programming with an AI agent at the keyboard: GitHub Copilot, Claude, or any OpenAI-compatible model, including local ones. It types code at human pace, explains each step out loud, and stops the moment you start typing a question. Missed something? Rewind it like a video. The agent waits while you look back.</p>
   <div class="cta">
     <a class="btn primary" href="#start">Get started</a>
     <a class="btn" href="https://github.com/alejandroechev/pairpilot">
@@ -108,29 +119,77 @@ footer .wrap{display:flex;gap:16px;flex-wrap:wrap;justify-content:space-between}
   </div>
 </div></section>
 
+<section id="agents"><div class="wrap">
+  <h2>Choose your agent</h2>
+  <p class="sub">Three agent SDKs can drive. Each gets the same instructions, the same tools and the same safety rules: no write or shell built-ins, reads gated, nothing happening while you're rewound. Pick one on the start screen; switch any time in Settings.</p>
+  <div class="agents">
+    <div class="card">
+      <h3>GitHub Copilot</h3>
+      <span class="tag">Copilot SDK</span><span class="tag">your Copilot subscription</span>
+      <ol>
+        <li>Install the <a href="https://docs.github.com/copilot/how-tos/set-up/install-copilot-cli">Copilot CLI</a>.</li>
+        <li>Run <code>copilot</code>, then <code>/login</code>, once.</li>
+        <li>Start PairPilot: it's detected and pre-selected. Pick any model your plan offers.</li>
+      </ol>
+    </div>
+    <div class="card">
+      <h3>Claude Agent SDK</h3>
+      <span class="tag">Anthropic API</span><span class="tag">Amazon Bedrock</span><span class="tag">Google Vertex AI</span>
+      <ol>
+        <li><b>Anthropic:</b> paste a key from <a href="https://console.anthropic.com/">console.anthropic.com</a>, or set <code>ANTHROPIC_API_KEY</code>. An optional base URL points it at a gateway.</li>
+        <li><b>Bedrock:</b> AWS credentials (<code>aws configure</code> / <code>AWS_PROFILE</code>) and a region.</li>
+        <li><b>Vertex:</b> <code>gcloud auth application-default login</code>, a project and a region.</li>
+      </ol>
+    </div>
+    <div class="card">
+      <h3>OpenAI Agents SDK</h3>
+      <span class="tag">OpenAI</span><span class="tag">Azure OpenAI</span><span class="tag">Ollama · LM Studio · OpenRouter</span>
+      <ol>
+        <li><b>OpenAI:</b> paste a key from <a href="https://platform.openai.com/">platform.openai.com</a>, or set <code>OPENAI_API_KEY</code>.</li>
+        <li><b>Azure:</b> endpoint, key and your deployment name as the model.</li>
+        <li><b>Local or compatible:</b> a base URL such as <code>http://localhost:11434/v1</code> (Ollama, found automatically) or <code>https://openrouter.ai/api/v1</code>.</li>
+      </ol>
+    </div>
+  </div>
+  <div class="flow">
+    <img src="screenshots/09-agent-step.png" alt="The Agent step on the start screen: SDKs and providers with Ready / Not ready badges, credentials and Test connection" loading="lazy">
+    <div>
+      <h3 style="margin-top:0">Set up in the app, the first time</h3>
+      <ol class="steps">
+        <li><b>It detects what's ready.</b><span>A Copilot login, API keys in your environment, cloud credentials, or a local Ollama or LM Studio. The first ready option is pre-selected.</span></li>
+        <li><b>Fill in what's missing.</b><span>Each provider shows a Ready / Not ready badge and a one-line fix. Only the fields it needs appear.</span></li>
+        <li><b>Test the connection.</b><span>Lists the models you can use, or shows the provider's own error.</span></li>
+        <li><b>Start pairing.</b><span>The choice is saved in <code>~/.pairpilot/config.json</code> (readable only by you). Keys are saved only if you ask, and never sent to the browser.</span></li>
+      </ol>
+      <div class="note" style="margin-top:16px"><b>Nothing set up?</b> The scripted demo is selected, so you can try the whole UI without a model or an account.</div>
+    </div>
+  </div>
+  <p style="margin-top:24px;color:var(--dim);font-size:15px">Every provider's setup, the environment variables (<code>PAIRPILOT_AGENT</code>, <code>PAIRPILOT_PROVIDER</code>, <code>PAIRPILOT_MODEL</code>, <code>PAIRPILOT_BASE_URL</code>) and the caveats (small local models may skip narration or dump whole files; API usage is billed to your account) are in the <a href="https://github.com/alejandroechev/pairpilot#choose-your-agent">README</a>.</p>
+</div></section>
+
 <section id="tour"><div class="wrap">
   <h2>A quick tour</h2>
   <p class="sub">The screen shows only the present: the code, the subtitles, the player and your ask box. Chat history, tool output and settings stay in panes on the right until you want them.</p>
   <div class="gallery">
-    <figure><img src="screenshots/01-start.png" alt="Start screen" loading="lazy"><figcaption><b>Start.</b> Say what to build, pick a workspace folder and a model.</figcaption></figure>
+    <figure><img src="screenshots/01-start.png" alt="Start screen" loading="lazy"><figcaption><b>Start.</b> Check the agent, say what to build, pick a workspace folder.</figcaption></figure>
     <figure><img src="screenshots/03-rewound-timeline.png" alt="Rewound, with timeline markers" loading="lazy"><figcaption><b>Rewound.</b> The editor shows the code as it was. Markers on the timeline show edits, commands and your messages.</figcaption></figure>
     <figure><img src="screenshots/04-selection-chips.png" alt="Selection chips in the ask box" loading="lazy"><figcaption><b>Selection chips.</b> Selected lines go with your question, including a past version ("0:06 ago").</figcaption></figure>
     <figure><img src="screenshots/06-pane-tools.png" alt="Tools pane" loading="lazy"><figcaption><b>Tools pane.</b> Terminal output and every tool call the agent made, with results.</figcaption></figure>
     <figure><img src="screenshots/05-pane-chat.png" alt="Chat pane" loading="lazy"><figcaption><b>Chat pane.</b> The full conversation, including warnings.</figcaption></figure>
-    <figure><img src="screenshots/07-pane-settings.png" alt="Settings pane" loading="lazy"><figcaption><b>Settings.</b> Voice, speech rate, mute, base typing speed, model and dictation.</figcaption></figure>
+    <figure><img src="screenshots/07-pane-settings.png" alt="Settings pane" loading="lazy"><figcaption><b>Settings.</b> Voice, speech rate, mute, base typing speed, the driver, model and dictation.</figcaption></figure>
   </div>
 </div></section>
 
 <section id="start"><div class="wrap">
   <h2>Get started</h2>
-  <p class="sub">PairPilot runs locally: a small Node server drives the Copilot agent, and the UI opens in your browser. Your code stays in a folder on your machine.</p>
+  <p class="sub">PairPilot runs locally: a small Node server drives the agent you choose, and the UI opens in your browser. Your code stays in a folder on your machine.</p>
   <div class="two">
     <div>
       <h3 style="margin-top:0">You'll need</h3>
       <ul class="req">
         <li><b>Node.js 22 or newer</b></li>
-        <li><b>GitHub Copilot CLI</b>, installed and logged in: run <code>copilot</code>, then <code>/login</code>. PairPilot reuses that login.</li>
-        <li>An active <b>GitHub Copilot subscription</b>. The models you see are the ones your account offers.</li>
+        <li><b>One way to reach a model:</b> a logged-in <b>GitHub Copilot</b> CLI, an <b>Anthropic</b> key or Claude on Bedrock / Vertex, an <b>OpenAI</b> key or Azure deployment, or a local <b>Ollama</b> / <b>LM Studio</b>. See <a href="#agents">Choose your agent</a>.</li>
+        <li>Or nothing at all, to try the <b>scripted demo</b> first.</li>
         <li><b>Google Chrome</b> for voice (Web Speech API). Other browsers work too; you'll type instead of hearing and dictating.</li>
       </ul>
     </div>
@@ -143,11 +202,12 @@ cd pairpilot
 <span class="c"># install and start (opens http://localhost:4317)</span>
 npm install
 npm start</pre>
-      <div class="note"><b>No Copilot yet?</b> Try the UI with a scripted driver: <code>PAIRPILOT_AGENT=fake npm start</code></div>
+      <div class="note"><b>First run:</b> the start screen's <b>Agent</b> step pre-selects what's ready on your machine. Headless? <code>PAIRPILOT_AGENT=openai PAIRPILOT_PROVIDER=compatible PAIRPILOT_BASE_URL=http://localhost:11434/v1 npm start</code></div>
     </div>
   </div>
   <h3 style="margin-top:36px">Your first session</h3>
   <ol class="steps">
+    <li><b>Check the agent.</b><span>The first time, the Agent step opens: keep the pre-selected option or pick another, and press Test connection.</span></li>
     <li><b>Say what to build.</b><span>For example "Build FizzBuzz in JavaScript with a node:test test, then run it". Leave the workspace empty to get a fresh folder under <code>~/PairPilotWorkspace</code>.</span></li>
     <li><b>Press Start pairing and listen.</b><span>The agent greets you, then types, explains and runs commands in small steps. It asks you at decision points.</span></li>
     <li><b>Start typing to cut in.</b><span>Your first keystroke pauses it. Press Enter to send your question; it answers, then carries on. Clear the box to resume without asking.</span></li>
@@ -193,13 +253,13 @@ npm start</pre>
   <div class="grid">
     <div class="card"><h3>Changes are typed, not scripted</h3><p>Files change only through the agent's typing tools. <code>run_command</code> refuses file-writing commands (<code>rm</code>, <code>mv</code>, <code>sed -i</code>, <code>&gt;</code> redirections, …) without running them. Any file a command changes anyway is flagged with a warning.</p></div>
     <div class="card"><h3>Rewind holds the agent</h3><p>While you're paused or behind live, nothing new happens: no command starts, no file is written, and no result goes back to the agent. That includes its own file reads.</p></div>
-    <div class="card"><h3>Read-only built-ins</h3><p>Besides its own tools, the agent can only <code>view</code>, <code>glob</code> and <code>grep</code>. Paths are confined to the workspace folder.</p></div>
+    <div class="card"><h3>Read-only built-ins</h3><p>Besides its own tools, the agent can only <code>view</code>, <code>glob</code> and <code>grep</code> (Claude: <code>Read</code>, <code>Glob</code>, <code>Grep</code>), on every backend. Paths are confined to the workspace folder.</p></div>
     <div class="card"><h3>Not a sandbox</h3><p>Commands run on your machine with a 120 s timeout. You hear each one before it runs and can interrupt. Use a disposable folder for experiments.</p></div>
   </div>
 </div></section>
 
 <footer><div class="wrap">
-  <span>PairPilot · MIT licensed · built on the <a href="https://www.npmjs.com/package/@github/copilot-sdk">GitHub Copilot SDK</a></span>
+  <span>PairPilot · MIT licensed · drives with the <a href="https://www.npmjs.com/package/@github/copilot-sdk">GitHub Copilot SDK</a>, the <a href="https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk">Claude Agent SDK</a> or the <a href="https://www.npmjs.com/package/@openai/agents">OpenAI Agents SDK</a></span>
   <span><a href="https://github.com/alejandroechev/pairpilot">Source</a> · <a href="https://github.com/alejandroechev/pairpilot/issues">Issues</a> · <a href="https://github.com/alejandroechev/pairpilot#readme">Docs</a></span>
 </div></footer>
 

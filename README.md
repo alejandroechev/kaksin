@@ -4,7 +4,7 @@
 
 🌐 **Website:** https://alejandroechev.github.io/pairpilot/
 
-PairPilot's driver is a GitHub Copilot agent (via the [Copilot SDK](https://www.npmjs.com/package/@github/copilot-sdk)). It types code into a shared editor **at human pace** — character by character — while **explaining out loud** what it's doing and why. Its words appear as **subtitles over the code**. You watch, listen, and steer from one **ask box**: the first keystroke (or word you dictate) pauses the driver, Enter interrupts it with your question and resumes. A **video-player bar** lets you pause, step back through what you missed, scrub the timeline and replay it — and while you look back, **the driver waits**. Select code to attach it to your next message.
+PairPilot's driver is an AI coding agent — **GitHub Copilot** (via the [Copilot SDK](https://www.npmjs.com/package/@github/copilot-sdk)), **Claude** (via the [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk), on the Anthropic API, Amazon Bedrock or Google Vertex AI) or **any OpenAI model** (via the [OpenAI Agents SDK](https://www.npmjs.com/package/@openai/agents), on OpenAI, Azure OpenAI or an OpenAI-compatible server such as Ollama, LM Studio or OpenRouter). You pick it on the start screen; see [Choose your agent](#choose-your-agent). It types code into a shared editor **at human pace** — character by character — while **explaining out loud** what it's doing and why. Its words appear as **subtitles over the code**. You watch, listen, and steer from one **ask box**: the first keystroke (or word you dictate) pauses the driver, Enter interrupts it with your question and resumes. A **video-player bar** lets you pause, step back through what you missed, scrub the timeline and replay it — and while you look back, **the driver waits**. Select code to attach it to your next message.
 
 ![Typing with subtitles](docs/screenshots/02-typing-with-subtitles.png)
 
@@ -19,7 +19,12 @@ PairPilot's driver is a GitHub Copilot agent (via the [Copilot SDK](https://www.
 ## Requirements
 
 - **Node 22+**
-- **GitHub Copilot CLI**, installed and **logged in** on this machine (run `copilot` and `/login`), with an active **GitHub Copilot subscription**. PairPilot uses the SDK's bundled runtime with your existing login.
+- **One way to reach a model** (or none, for the scripted demo) — any of:
+  - **GitHub Copilot:** the Copilot CLI logged in on this machine, with a Copilot subscription.
+  - **Claude Agent SDK:** an Anthropic API key, or Claude on Amazon Bedrock or Google Vertex AI.
+  - **OpenAI Agents SDK:** an OpenAI API key, an Azure OpenAI deployment, or an OpenAI-compatible server (Ollama, LM Studio, OpenRouter, Groq, vLLM…).
+
+  See [Choose your agent](#choose-your-agent) for the setup of each.
 - **Google Chrome** for voice (Web Speech API for speech recognition and synthesis). Other browsers work without voice: you'll see a banner, and you type instead.
 
 ## Quick start
@@ -29,10 +34,126 @@ npm install
 npm start          # builds the UI, serves http://localhost:4317 and opens it in your browser
 ```
 
-1. Type (or hold **Hold to dictate**) **what to build**. Optionally pick a workspace folder (default: a new `~/PairPilotWorkspace/<timestamp>`) and a model. The default is `claude-opus-5.5` if your account has it, otherwise your account's first model.
-2. Press **Start pairing**. The driver greets you, then works in small steps: it types, explains, runs commands, and asks you at decision points.
+1. **The first time, pick your agent.** The start screen opens the **Agent** step with whatever is already set up on this machine pre-selected (see [Choose your agent](#choose-your-agent)). If nothing is, the **scripted demo** is selected, so you can try PairPilot right away.
+2. Type (or hold **Hold to dictate**) **what to build**. Optionally pick a workspace folder (default: a new `~/PairPilotWorkspace/<timestamp>`) and a model.
+3. Press **Start pairing**. The driver greets you, then works in small steps: it types, explains, runs commands, and asks you at decision points.
 
-Environment variables: `PAIRPILOT_PORT` (default 4317), `PAIRPILOT_AGENT=fake` (a scripted driver, no Copilot needed), `PAIRPILOT_NO_OPEN=1` (don't open a browser), `PAIRPILOT_WORKSPACE_ROOT` (the parent folder for new workspaces).
+Environment variables: `PAIRPILOT_PORT` (default 4317), `PAIRPILOT_NO_OPEN=1` (don't open a browser), `PAIRPILOT_WORKSPACE_ROOT` (the parent folder for new workspaces), and the [agent variables](#environment-variables) (`PAIRPILOT_AGENT`, `PAIRPILOT_PROVIDER`, `PAIRPILOT_MODEL`, `PAIRPILOT_BASE_URL`, …).
+
+## Choose your agent
+
+![The Agent step on first run](docs/screenshots/09-agent-step.png)
+
+PairPilot drives with one of three agent SDKs. Each gets the **same** system prompt, the same five PairPilot tools (`say`, `type_code`, `replace_code`, `run_command`, `ask_navigator`), the same read-only file tools, and the same [safety rules](#safety) — no write or shell built-ins, reads gated at live, nothing happening while you're rewound.
+
+| SDK | Providers | Good for |
+| --- | --- | --- |
+| [GitHub Copilot](#github-copilot) | your Copilot subscription | Zero setup if the Copilot CLI is logged in; many models (Claude, GPT, Gemini) through one login |
+| [Claude Agent SDK](#claude-agent-sdk) | Anthropic API · Amazon Bedrock · Google Vertex AI (· any Anthropic-compatible base URL) | Claude models, billed to your Anthropic / AWS / Google Cloud account |
+| [OpenAI Agents SDK](#openai-agents-sdk) | OpenAI · Azure OpenAI · OpenAI-compatible base URL (Ollama, LM Studio, OpenRouter, Groq, vLLM…) | GPT models, Azure deployments, and local or third-party models |
+| Scripted demo | built in | Trying the UI with no model and no account (it always builds the same FizzBuzz) |
+
+### The first run
+
+The first time you open PairPilot (no saved choice and no `PAIRPILOT_AGENT`), the start screen opens the **Agent** step:
+
+1. **SDK** — GitHub Copilot, Claude Agent SDK, OpenAI Agents SDK, or the scripted demo. Each shows a **Ready** / **Not ready** badge.
+2. **Provider** — each with what was detected, and, when it isn't ready, a one-line fix ("Set `OPENAI_API_KEY`, or paste a key from platform.openai.com → API keys").
+3. **Credentials / endpoint** — only the fields that provider needs (API key, base URL, Azure endpoint and API version, AWS region, Google Cloud project and region). Values from the environment are filled in; a key from the environment shows only masked (`••••3f9a (from ANTHROPIC_API_KEY)`).
+4. **Model** — **Test connection** lists the provider's models (pick one, or type any id); a failure shows the provider's own error text (`401 Incorrect API key provided`, `Connection error`…).
+
+PairPilot **detects what's ready and pre-selects it**: a logged-in Copilot CLI, `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `AZURE_OPENAI_*` in the environment, AWS or Google Cloud credentials, or a local **Ollama** (`:11434`) or **LM Studio** (`:1234`). If nothing is ready, the scripted demo is selected so **Start pairing** works anyway, and the step stays open on later runs until you choose a real SDK. **Detect again** re-checks after you set something up; **Setup guide** links to the matching section below.
+
+**Use this agent** (or **Start pairing** on the first run) saves the choice in `~/.pairpilot/config.json`. It applies to the **next session**; change it any time from the start screen (**Change**) or the **Settings** pane (**Driver**).
+
+### GitHub Copilot
+
+- **Prerequisites:** a GitHub Copilot subscription and the [Copilot CLI](https://docs.github.com/copilot/how-tos/set-up/install-copilot-cli) installed.
+- **Setup:** run `copilot`, then `/login`, once. PairPilot uses the SDK's bundled runtime with that login: no key to paste.
+- **Model:** any model your plan offers; the default is `claude-opus-5.5` if available, otherwise the first one listed.
+- **Headless:** `PAIRPILOT_AGENT=copilot PAIRPILOT_MODEL=gpt-5.5 npm start`.
+- If the badge says *Not ready*, the detail shows the runtime's error (not logged in, no subscription…). `COPILOT_CLI_PATH` is ignored (see [the SDK notes](#notes-on-the-copilot-sdk-pinned-to-1034)).
+
+### Claude Agent SDK
+
+PairPilot runs the [Claude Agent SDK](https://docs.claude.com/en/docs/agent-sdk/overview), which ships its own **Claude Code runtime** (a platform-specific binary installed by `npm install`, run as a child process). Your own Claude Code settings, `CLAUDE.md` files, MCP servers and skills are **not** loaded.
+
+- **Anthropic API**
+  1. Create a key at [console.anthropic.com](https://console.anthropic.com/) → **API keys** (needs a funded account).
+  2. Paste it in the Agent step, or `export ANTHROPIC_API_KEY=sk-ant-…` before `npm start`.
+  3. **Test connection** lists your models (e.g. `claude-sonnet-5-5`).
+  - **Custom base URL:** the optional **Base URL** field (or `ANTHROPIC_BASE_URL`) points the Anthropic provider at an LLM gateway or proxy that speaks the Anthropic Messages API.
+  - Headless: `PAIRPILOT_AGENT=claude PAIRPILOT_PROVIDER=anthropic ANTHROPIC_API_KEY=sk-ant-… npm start`
+- **Amazon Bedrock**
+  1. Enable the Claude models in the Bedrock console for your account and region.
+  2. Configure AWS credentials as you would for the AWS CLI: `aws configure`, `aws sso login --profile …` with `AWS_PROFILE`, `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`, or a Bedrock API key in `AWS_BEARER_TOKEN_BEDROCK`.
+  3. Set the region in the Agent step or `AWS_REGION=us-east-1`.
+  - Models: the aliases `sonnet`, `opus`, `haiku`, or a Bedrock model / inference-profile id. Bedrock models aren't listed by Test connection; credentials are checked when the session starts.
+  - Headless: `PAIRPILOT_AGENT=claude PAIRPILOT_PROVIDER=bedrock AWS_REGION=us-east-1 AWS_PROFILE=dev npm start` (`CLAUDE_CODE_USE_BEDROCK=1` also selects Bedrock).
+- **Google Vertex AI**
+  1. Enable the Claude models in Vertex AI Model Garden for your project.
+  2. `gcloud auth application-default login` (or set `GOOGLE_APPLICATION_CREDENTIALS` to a service-account file).
+  3. Set the project and region in the Agent step, or `ANTHROPIC_VERTEX_PROJECT_ID=my-project CLOUD_ML_REGION=us-east5` (or `global`).
+  - Models: `sonnet`, `opus`, `haiku` or a Vertex model id; not listed by Test connection.
+  - Headless: `PAIRPILOT_AGENT=claude PAIRPILOT_PROVIDER=vertex ANTHROPIC_VERTEX_PROJECT_ID=my-project CLOUD_ML_REGION=us-east5 npm start` (`CLAUDE_CODE_USE_VERTEX=1` also selects Vertex).
+
+### OpenAI Agents SDK
+
+PairPilot runs the [OpenAI Agents SDK](https://openai.github.io/openai-agents-js/) in-process. It has no file tools of its own, so PairPilot gives it read-only `view`, `glob` and `grep` confined to the workspace (gated like the other backends' reads). Tracing is turned off, so conversations aren't uploaded to OpenAI's trace viewer.
+
+- **OpenAI**
+  1. Create a key at [platform.openai.com](https://platform.openai.com/) → **API keys**.
+  2. Paste it, or `export OPENAI_API_KEY=sk-…`. Uses the **Responses API**; the optional **Base URL** (`OPENAI_BASE_URL`) points it at a proxy.
+  3. Test connection lists the chat models; without a choice PairPilot prefers `gpt-5.5`, then `gpt-5`, when listed.
+  - Headless: `PAIRPILOT_AGENT=openai PAIRPILOT_PROVIDER=openai PAIRPILOT_MODEL=gpt-5.5 OPENAI_API_KEY=sk-… npm start`
+- **Azure OpenAI**
+  1. In the Azure portal, deploy a model in your Azure OpenAI (or AI Foundry) resource.
+  2. From **Keys and Endpoint**, enter the **endpoint** (`https://my-resource.openai.azure.com`) and **key** — or set `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_API_KEY`.
+  3. **Model = your deployment name.** The **API version** defaults to `2024-10-21` (`OPENAI_API_VERSION` overrides it). Test connection checks the endpoint and key; Azure doesn't list deployments. Uses Chat Completions.
+  - Headless: `PAIRPILOT_AGENT=openai PAIRPILOT_PROVIDER=azure PAIRPILOT_MODEL=my-gpt-deployment AZURE_OPENAI_ENDPOINT=https://my-resource.openai.azure.com AZURE_OPENAI_API_KEY=… npm start`
+- **OpenAI-compatible base URL** (Chat Completions with tool calling)
+  - **Ollama:** `ollama pull qwen2.5-coder:14b` (or another model with tool support), keep `ollama serve` running; base URL `http://localhost:11434/v1`, no key. Detected automatically.
+  - **LM Studio:** load a model with tool support and start the local server; base URL `http://localhost:1234/v1`, no key. Detected automatically.
+  - **OpenRouter:** base URL `https://openrouter.ai/api/v1`, key from openrouter.ai → Keys, model like `anthropic/claude-sonnet-5.5` or `openai/gpt-5.5`.
+  - **Groq, Together, vLLM, LiteLLM…:** their OpenAI-compatible base URL, key and model id.
+  - Headless: `PAIRPILOT_AGENT=openai PAIRPILOT_PROVIDER=compatible PAIRPILOT_BASE_URL=http://localhost:11434/v1 PAIRPILOT_MODEL=qwen2.5-coder:14b npm start` (a key goes in `PAIRPILOT_API_KEY`).
+
+### Environment variables
+
+| Variable | Meaning |
+| --- | --- |
+| `PAIRPILOT_AGENT` | `copilot`, `claude`, `openai` or `fake` (the scripted demo). Overrides the saved choice for this run and skips the first-run step. |
+| `PAIRPILOT_PROVIDER` | `github`, `anthropic`, `bedrock`, `vertex`, `openai`, `azure` or `compatible` (must belong to the agent). |
+| `PAIRPILOT_MODEL` | The model (Azure: the deployment name). |
+| `PAIRPILOT_BASE_URL` | Base URL for the `anthropic`, `openai` or `compatible` provider, for this run (not saved). |
+| `PAIRPILOT_API_KEY` | Key for the `compatible` provider. |
+| `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` | Anthropic API. |
+| `AWS_REGION` / `AWS_PROFILE` / `AWS_*`, `CLAUDE_CODE_USE_BEDROCK=1` | Amazon Bedrock. |
+| `ANTHROPIC_VERTEX_PROJECT_ID`, `CLOUD_ML_REGION`, `CLAUDE_CODE_USE_VERTEX=1` | Google Vertex AI. |
+| `OPENAI_API_KEY`, `OPENAI_BASE_URL` | OpenAI. |
+| `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `OPENAI_API_VERSION` | Azure OpenAI. |
+| `PAIRPILOT_CONFIG_DIR` | Where the config lives (default `~/.pairpilot`). |
+| `PAIRPILOT_DETECT_LOCAL=0`, `PAIRPILOT_SKIP_COPILOT_DETECT=1` | Don't probe for Ollama / LM Studio, or for a Copilot login. |
+
+Precedence: `PAIRPILOT_*` at startup, then what you chose in the UI (saved), then the provider's own environment variables. A key typed in this run wins over a remembered one, which wins over the environment.
+
+### Where your choice and keys are stored
+
+- `~/.pairpilot/config.json` holds the SDK, provider, model and each provider's non-secret settings (base URL, endpoint, region…). The directory is created with mode `0700` and the file `0600` (readable only by you); a too-open existing file is tightened.
+- **API keys are saved only if you tick "Remember key".** Otherwise a typed key stays in the server's memory until PairPilot stops. Keys from environment variables are never copied to the file.
+- **Keys never go to the browser:** the page only ever receives a masked form (`••••` + the last 4 characters) and where it comes from; WebSocket messages, HTTP responses and the page HTML never contain one (an E2E test checks it). Keys aren't logged.
+- The server listens on `127.0.0.1` only, and the endpoints that change the agent accept only same-origin JSON requests.
+- To forget everything, delete `~/.pairpilot/config.json`.
+
+### Backend differences and caveats
+
+- **Tool calls can wait a long time.** A PairPilot tool call blocks while you're paused, rewound or answering a question. the Copilot SDK waits for PairPilot's tool handlers; the Claude backend sets the MCP tool and hook timeouts to 24 hours; OpenAI Agents SDK function tools have none (each model request still has the `openai` client's 10-minute timeout).
+- **Interrupting** aborts the turn on every backend (Copilot `session.abort()`, Claude Code `interrupt()`, an `AbortController` on the OpenAI run). The conversation **continues** into your next message: Claude keeps one Claude Code session per PairPilot session; the OpenAI backend carries the history, answering any tool call the abort cut off with `ABORTED`.
+- **Built-in reads** (`view` / `glob` / `grep`, or Claude's `Read` / `Glob` / `Grep`) are approved only at live and confined to the workspace; their results are handed back only at live. Claude's `Bash`, `Write`, `Edit`, web, task and todo tools are disallowed; the OpenAI backend has only the tools PairPilot gives it.
+- **Small and local models** may ignore the pacing rules: dump a whole file in one `type_code`, skip the spoken explanations, call tools in parallel (PairPilot serializes them) or fail to call tools at all. Larger coding models with solid tool calling work best.
+- **Costs:** the Claude and OpenAI backends bill tokens to your account; every step re-sends the conversation, so long sessions add up. Copilot uses your plan's requests.
+- **Bedrock, Vertex and Azure** can't list their models in Test connection: type the alias, model id or deployment name.
+- **Validation:** the Copilot backend is checked against the real service (`npm run smoke:real`). The Claude and OpenAI backends are tested with their **real SDKs** against local fake Anthropic and OpenAI servers (Messages, Responses, Chat Completions and Azure-style routes), not against the live APIs.
 
 ## How to use it
 
@@ -123,7 +244,7 @@ SELECTION>>>
 - **⋯ menu:** lists the workspace's files to open, plus **New session**.
 - **Chat pane:** the full transcript, including warnings.
 - **Tools pane:** the terminal output, and every tool call with its result.
-- **Settings pane:** voice (novelty voices filtered out), speech rate (0.7–1.6), mute, base typing speed, model (applies to the next session), hands-free dictation and the workspace path.
+- **Settings pane:** voice (novelty voices filtered out), speech rate (0.7–1.6), mute, base typing speed, the **driver** (the same Agent step as the start screen), model (both apply to the next session), hands-free dictation and the workspace path.
 - **Pane layout:** one pane opens at a time and pushes the editor narrower; it overlays the editor in windows narrower than 760 px. The open pane is remembered across reloads.
 
 ## Safety
@@ -132,7 +253,7 @@ SELECTION>>>
   - The system prompt and the `run_command` description forbid writing files with commands, "not even if the navigator asks".
   - A **command guard** refuses file-writing commands **without running them**: `touch`, `rm`, `mv`, `cp`, `mkdir`, `sed -i`, `>`/`>>` redirections, `tee`, `git checkout/restore/apply/…`, `find -delete`, and inline scripts that write files. Redirecting to `/dev/null` and `2>&1` are allowed. The driver receives `REFUSED: … was NOT run`, and a warning shows in Chat.
   - The guard is a guard for an honest agent, not a sandbox. Every command is followed by a **before/after snapshot of the workspace**. Any file a command changed anyway raises a **warning chip** under the subtitles and adds a `WARNING` naming the files to the tool result.
-- **Built-in tools are limited** to the read-only `view`, `glob` and `grep`, plus PairPilot's five tools. Everything else is unavailable.
+- **Built-in tools are limited** to the read-only `view`, `glob` and `grep` (Claude: `Read`, `Glob`, `Grep`; OpenAI: PairPilot's own workspace-confined versions), plus PairPilot's five tools. Everything else is unavailable, on every backend.
 - **Rewinding holds the driver.**
   - While you're paused or behind live, nothing happens: no tool result returns to the driver, no new step starts, no command launches, nothing changes on disk, and built-in reads don't start (or hand back their results) either.
   - When you're back at live, the step finishes and the driver continues.
@@ -156,11 +277,16 @@ flowchart LR
     GATE["PauseGate<br/>effect tokens (step/write/command/read)"]
     SES["PairSession + InterruptRouter"]
     TH["ToolHost<br/>say · type_code · replace_code<br/>run_command (guard + snapshot) · ask_navigator"]
+    SVC["AgentService<br/>Agent step API · detection<br/>~/.pairpilot/config.json"]
     AG{{"DriverAgent"}}
     CA["CopilotAgent<br/>@github/copilot-sdk"]
+    CL["ClaudeAgent<br/>@anthropic-ai/claude-agent-sdk<br/>(in-process MCP tools + hooks)"]
+    OA["OpenAIAgent<br/>@openai/agents<br/>(function tools + gated reads)"]
     FA["FakeAgent (scripted)"]
   end
   CP[("Copilot runtime")]
+  CC[("Claude Code runtime<br/>→ Anthropic / Bedrock / Vertex")]
+  OAI[("OpenAI / Azure /<br/>compatible server")]
   FS[("Workspace folder")]
 
   ASK -- "utterance (+ context block)" --> HUB
@@ -169,14 +295,25 @@ flowchart LR
   PL --> ED & SUB & TTS
   HUB --> GATE
   HUB --> SES --> AG
+  SVC -- "chosen backend" --> HUB
   AG --> CA --> CP
+  AG --> CL --> CC
+  AG --> OA --> OAI
   AG --> FA
   CP -- "tool calls" --> CA --> TH
+  CC -- "tool calls" --> CL --> TH
+  OAI -- "tool calls" --> OA --> TH
   FA --> TH
   TH -- "every effect at live" --> GATE
   TH -- "writes, commands" --> FS
   CP -- "view / glob / grep<br/>(start and result wait for live)" --> FS
+  CC -- "Read / Glob / Grep<br/>(gated by hooks)" --> FS
+  OA -- "view / glob / grep<br/>(gatedRead)" --> FS
 ```
+
+- **One driver interface, three SDKs.** `DriverAgent` (send / abort / dispose) is implemented by `CopilotAgent`, `ClaudeAgent` and `OpenAIAgent` (plus the scripted `FakeAgent`). All share the system prompt (`systemPrompt.ts`), PairPilot's tool definitions (`toolSpecs.ts`), the read gating (`gating.ts`) and turn tracking (`turns.ts`). `AgentService` builds the chosen backend from `AgentSettings` (env + `~/.pairpilot/config.json`), serves the Agent step (`GET/POST /api/agent`, `/api/agent/test`, `/api/agent/detect`) and swaps the backend for the next session.
+- **Claude:** one streaming-input `query()` per session; PairPilot's tools run in an in-process MCP server; `Read` / `Glob` / `Grep` are gated by `PreToolUse` / `PostToolUse` hooks and `canUseTool`, with the other built-ins disallowed.
+- **OpenAI:** a `run()` per navigator turn with the history carried over; function tools for PairPilot's tools; `view` / `glob` / `grep` implemented by PairPilot (`readTools.ts`) and wrapped in `gatedRead`.
 
 - **Pacing is the tool handler.** The SDK waits for a custom tool's handler, so `type_code` returns only once the code was typed and the explanation spoken. Speech goes sentence by sentence (`sentence_start` / `sentence_end` frames drive the subtitles and the timeline's beats).
 - **One synchronous decision point for "live".** The server's `PauseGate` grants **effect tokens**. Every effect (a frame shown, a sentence starting, a file write, a command launch, a result handed back, a built-in read) takes a token with `tryEnter()` **in the same synchronous step as it acts**, with no `await` between the check and the act. While the gate is held, the effect waits and tries again.
@@ -199,10 +336,10 @@ flowchart LR
 Source map:
 - `src/server/core`: pacing, the gate, edits, paths, the router.
 - `src/server/tools`: ToolHost, the command guard, snapshots, speech and the shell.
-- `src/server/agent`: the Copilot and fake drivers, the prompt, gating and the model choice.
+- `src/server/agent`: the Copilot, Claude, OpenAI and fake drivers, the shared prompt, tool specs, read tools, gating and turns, and the agent choice (`agentSettings`, `detect`, `service`).
 - `src/server/{hub,session,app,main}.ts`.
-- `src/shared`: the protocol, the timeline and playback, the navigator context, CRLF offsets, sentences and the echo filter.
-- `src/client`: the player, the editor, voice, view helpers, icons and `main.ts`.
+- `src/shared`: the protocol, the agent / provider catalogue (`agents.ts`), the timeline and playback, the navigator context, CRLF offsets, sentences and the echo filter.
+- `src/client`: the player, the editor, voice, view helpers, icons, the Agent step (`agentSetup.ts`, `agentView.ts`) and `main.ts`.
 
 ## Development
 
@@ -211,7 +348,7 @@ Source map:
 | `npm run dev` | Server with reload (`tsx watch`, :4317), plus a Vite dev server with HMR (:5173, proxies `/ws`) |
 | `npm run typecheck` | `tsc --noEmit` over the server, the client, the scripts and the tests |
 | `npm test` | Vitest unit tests |
-| `npm run e2e` | Playwright E2E in Chromium, against the fake driver with mocked speech APIs (run `npx playwright install chromium` once); also regenerates `docs/screenshots/` |
+| `npm run e2e` | Playwright E2E in Chromium with mocked speech APIs (run `npx playwright install chromium` once): the scripted driver, and the first-run Agent step against fake OpenAI / Anthropic servers (`e2e/agentServer.ts`); also regenerates `docs/screenshots/` |
 | `npm run smoke:real` | An end-to-end run against the **real** Copilot SDK (see below) |
 
 - **Unit tests (Vitest):**
@@ -222,6 +359,8 @@ Source map:
   - the timeline and playback, the player: handshake, replay, speeds, live clamp, ask-box pause, context on send
   - the navigator context, CRLF offsets, the view helpers and voices
   - full FakeAgent sessions
+  - the agent choice: the config store (0600/0700, keys only when remembered), env precedence, readiness detection, the Agent API (same-origin JSON only, masked keys), backend switching
+  - the Claude and OpenAI adapters with stub SDKs (tool gating, aborts, history), and **integration tests with the real Claude Agent SDK and OpenAI Agents SDK** against local fake Anthropic and OpenAI servers (`tests/fakes/`): Messages, Responses, Chat Completions and Azure routes, held reads while rewound, interrupts and conversation continuity
 - **E2E (Playwright):**
   - the focus layout and panes (persisted, overlaying when narrow), subtitles (sentence, my message, sticky question)
   - the command chip opening the Tools pane
@@ -231,6 +370,7 @@ Source map:
   - `run_command` refusal and the changed-files warning
   - the ask box pausing, interrupting and resuming; tabs, the ⋯ menu and Follow
   - push-to-talk and hands-free dictation into the ask box, the echo filter, an unsupported browser
+  - the first-run Agent step (`e2e/agent.spec.ts`, isolated `HOME`): readiness badges and fix hints, pre-selection, Test connection listing models and showing real errors (bad key, bad URL), the remembered choice after a reload, the Settings-pane selector, a full session driven by the OpenAI Agents SDK against the fake server, and no API key in any WebSocket message, HTTP response or the page HTML
 - **Real smoke (`npm run smoke:real`):**
   - Starts the server with the real Copilot driver, and drives it over the WebSocket like the browser does (simulated TTS, 120 chars/s).
   - Interrupts the first edit, and answers any question.
@@ -256,6 +396,9 @@ Source map:
 - **A forgotten rewind holds the driver indefinitely.** The behind chip and the status label make it visible.
 - **The timeline lives in memory** and grows with the session; a reload starts it empty. It records only frames this browser saw.
 - **A read whose result never reaches the post-tool-use hooks** (the runtime reports some denials and timeouts without them) holds rewinds for at most 20 s, or until the turn ends.
+- **Claude and OpenAI weren't run against the live APIs** during development (no keys were available); they're tested with the real SDKs against local fakes. Please report what differs.
+- **Small or local models may not follow the driver rules** (whole files at once, no narration, no tool calls). See [the caveats](#backend-differences-and-caveats).
+- **Switching the agent applies to the next session**, not the running one.
 - **Single session, single user.** Several tabs mirror the same session, and any of them holding the driver holds it for all.
 - **The editor is read-only for you.** You steer with words, selections and the player.
 - **`run_command` isn't sandboxed**, beyond the guard, the snapshot warning, the workspace folder and the 120 s timeout.
