@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentSummary, initialChoice, keyPlaceholder, nothingReady } from "../src/client/agentView";
+import { agentSummary, initialChoice, keyPlaceholder, modeChoice, modeReady, modelPlaceholder, nothingReady } from "../src/client/agentView";
 import type { AgentSetupState, ProviderStatus } from "../src/shared/agents";
 
 const prov = (id: ProviderStatus["id"], ready: boolean, extra: Partial<ProviderStatus> = {}): ProviderStatus => ({
@@ -19,9 +19,11 @@ const state = (current: AgentSetupState["current"], firstRun = false): AgentSetu
   firstRun,
   configPath: "~/.pairpilot/config.json",
   options: [
+    { kind: "api", label: "LLM API", ready: true, providers: [prov("anthropic", false), prov("openai", false), prov("ollama", true)] },
     { kind: "copilot", label: "GitHub Copilot", ready: false, providers: [prov("github", false)] },
     { kind: "claude", label: "Claude Agent SDK", ready: true, providers: [prov("anthropic", false), prov("bedrock", true, { keySource: null })] },
     { kind: "openai", label: "OpenAI Agents SDK", ready: true, providers: [prov("openai", true, { keySource: "saved", maskedKey: "••••abcd" }), prov("azure", false), prov("compatible", true)] },
+    { kind: "fake", label: "Scripted demo", ready: true, providers: [prov("fake", true)] },
   ],
 });
 
@@ -41,11 +43,39 @@ describe("the Agent step's draft", () => {
   });
 });
 
+describe("the first choice: LLM API or Agent SDK", () => {
+  it("switching mode picks that mode's ready option (else its first), with no model", () => {
+    const st = state({ agent: "openai", provider: "openai", model: "gpt-x" });
+    expect(modeChoice(st, "api")).toMatchObject({ agent: "api", provider: "ollama", model: "" });
+    expect(modeChoice(st, "sdk")).toMatchObject({ agent: "openai", provider: "openai", model: "gpt-x" });
+    const cur = state({ agent: "api", provider: "ollama", model: "q" });
+    expect(modeChoice(cur, "api")).toMatchObject({ agent: "api", provider: "ollama", model: "q" });
+    expect(modeChoice(cur, "sdk")).toMatchObject({ agent: "claude", provider: "bedrock", model: "" });
+    expect(modeChoice(cur, "demo")).toMatchObject({ agent: "fake", provider: "fake" });
+  });
+
+  it("a mode is ready when any of its options is", () => {
+    const st = state({ agent: "api", provider: "ollama", model: "" });
+    expect(modeReady(st, "api")).toBe(true);
+    expect(modeReady(st, "sdk")).toBe(true);
+    st.options = st.options.filter((o) => o.kind === "api" || o.kind === "copilot");
+    expect(modeReady(st, "sdk")).toBe(false);
+  });
+
+  it("the model field says what the default is", () => {
+    expect(modelPlaceholder("api", "openai")).toBe("default: gpt-5.5");
+    expect(modelPlaceholder("api", "lmstudio")).toBe("the first model the server lists");
+    expect(modelPlaceholder("api", "azure")).toBe("your deployment name");
+    expect(modelPlaceholder("claude", "anthropic")).toBe("default (or type a model id)");
+  });
+});
+
 describe("Agent step text", () => {
   it("summarises SDK, provider and model", () => {
     expect(agentSummary(state({ agent: "claude", provider: "anthropic", model: "claude-sonnet-5-5" }))).toBe("Claude Agent SDK · Anthropic API · claude-sonnet-5-5");
     expect(agentSummary(state({ agent: "copilot", provider: "github", model: "" }))).toBe("GitHub Copilot · default model");
     expect(agentSummary(state({ agent: "openai", provider: "compatible", model: "llama3.2" }))).toBe("OpenAI Agents SDK · OpenAI-compatible · llama3.2");
+    expect(agentSummary(state({ agent: "api", provider: "ollama", model: "qwen" }))).toBe("LLM API · Ollama · qwen");
   });
 
   it("the scripted demo needs no model", () => {

@@ -4,12 +4,12 @@ import path from "node:path";
 import {
   AGENT_LABELS,
   AGENT_PROVIDERS,
-  PROVIDER_DOCS,
   PROVIDER_FIELDS,
   PROVIDER_LABELS,
   isAgentKind,
   isProviderFor,
   maskKey,
+  providerDocs,
   type AgentChoice,
   type AgentKind,
   type AgentSelection,
@@ -104,15 +104,27 @@ export function envValue(provider: ProviderId, key: ProviderFieldKey, env: Env):
       return pick("PAIRPILOT_BASE_URL");
     case "compatible.apiKey":
       return pick("PAIRPILOT_API_KEY");
+    case "gemini.apiKey":
+      return pick("GEMINI_API_KEY", "GOOGLE_API_KEY");
+    case "openrouter.apiKey":
+      return pick("OPENROUTER_API_KEY");
+    case "groq.apiKey":
+      return pick("GROQ_API_KEY");
     default:
       return undefined;
   }
 }
 
+/** LLM API providers that only need a key, in pre-selection order. */
+const API_KEY_PROVIDERS: ProviderId[] = ["anthropic", "openai", "gemini", "openrouter", "groq", "azure"];
+/** Providers PAIRPILOT_BASE_URL applies to. */
+const BASE_URL_PROVIDERS = new Set<ProviderId>(["anthropic", "openai", "compatible", "gemini", "ollama", "lmstudio", "openrouter", "groq"]);
+
 /** The provider the environment points at for `agent`. */
 function envProvider(agent: AgentKind, env: Env): ProviderId {
   if (agent === "claude") return env.CLAUDE_CODE_USE_BEDROCK === "1" ? "bedrock" : env.CLAUDE_CODE_USE_VERTEX === "1" ? "vertex" : "anthropic";
   if (agent === "openai") return env.OPENAI_API_KEY ? "openai" : env.AZURE_OPENAI_ENDPOINT ? "azure" : env.PAIRPILOT_BASE_URL ? "compatible" : "openai";
+  if (agent === "api") return API_KEY_PROVIDERS.find((p) => envValue(p, "apiKey", env)) ?? (env.AZURE_OPENAI_ENDPOINT ? "azure" : env.PAIRPILOT_BASE_URL ? "compatible" : "ollama");
   return AGENT_PROVIDERS[agent][0]!;
 }
 
@@ -150,7 +162,7 @@ export class AgentSettings {
     // The scripted demo is a stand-in: while it's the saved choice, the start screen keeps offering the Agent step.
     const s = new AgentSettings(store, env, stored, { agent, provider, model }, !envAgent && (!hasFile || stored.agent === "fake"));
     const base = env.PAIRPILOT_BASE_URL?.trim();
-    if (base && (provider === "anthropic" || provider === "openai" || provider === "compatible")) s.overrides.set(provider, { baseUrl: base });
+    if (base && BASE_URL_PROVIDERS.has(provider)) s.overrides.set(provider, { baseUrl: base });
     return s;
   }
 
@@ -258,7 +270,7 @@ export class AgentSettings {
   /** What the start screen shows: options, readiness, masked keys. Never a key. */
   publicState(det: Detection): AgentSetupState {
     // The scripted demo is always offered last: it works with nothing set up.
-    const kinds: AgentKind[] = ["copilot", "claude", "openai", "fake"];
+    const kinds: AgentKind[] = ["api", "copilot", "claude", "openai", "fake"];
     const options = kinds.map((kind) => {
       const providers: ProviderStatus[] = AGENT_PROVIDERS[kind].map((id) => {
         const s = this.settingsFor(id);
@@ -266,11 +278,12 @@ export class AgentSettings {
         const { apiKey, ...values } = s;
         return {
           id,
-          label: PROVIDER_LABELS[id],
+          // The LLM API mode has presets for Ollama, LM Studio, OpenRouter and Groq: "compatible" is for the rest.
+          label: kind === "api" && id === "compatible" ? "Other OpenAI-compatible server" : PROVIDER_LABELS[id],
           ready: r.ready,
           detail: r.detail,
           ...(r.fix ? { fix: r.fix } : {}),
-          docs: PROVIDER_DOCS[id],
+          docs: providerDocs(kind, id),
           fields: PROVIDER_FIELDS[id],
           values,
           ...(apiKey ? { maskedKey: maskKey(apiKey) } : {}),
@@ -281,19 +294,29 @@ export class AgentSettings {
       return { kind, label: AGENT_LABELS[kind], ready: providers.some((p) => p.ready), providers };
     });
     let current = this.selection();
-    if (this._firstRun) {
-      // Nothing chosen yet: pre-select the first option that is ready, else the scripted demo.
-      current = { agent: "fake", provider: "fake", model: "" };
-      for (const o of options) {
-        const p = o.providers.find((x) => x.ready);
-        if (o.kind !== "fake" && p) {
-          current = { agent: o.kind, provider: p.id, model: "" };
-          break;
-        }
-      }
-    }
+    // Nothing chosen yet: pre-select the best option that is ready, else the scripted demo.
+    if (this._firstRun) current = preselect(options);
     return { current, firstRun: this._firstRun, options, configPath: tildify(this.store.file) };
   }
+}
+
+/**
+ * The first-run pick: a Copilot login that already works, then an API key in the
+ * environment (LLM API mode), then a running Ollama / LM Studio (or a configured
+ * compatible server), then any other ready option (e.g. Claude on Bedrock), else the demo.
+ */
+export function preselect(options: AgentSetupState["options"]): AgentSelection {
+  const ready = (agent: AgentKind, provider: ProviderId) => options.find((o) => o.kind === agent)?.providers.find((p) => p.id === provider)?.ready;
+  const env = (agent: AgentKind, provider: ProviderId) => options.find((o) => o.kind === agent)?.providers.find((p) => p.id === provider)?.keySource === "env";
+  const pick = (agent: AgentKind, provider: ProviderId): AgentSelection => ({ agent, provider, model: "" });
+  if (ready("copilot", "github")) return pick("copilot", "github");
+  for (const p of API_KEY_PROVIDERS) if (ready("api", p) && env("api", p)) return pick("api", p);
+  for (const p of ["ollama", "lmstudio", "compatible"] as ProviderId[]) if (ready("api", p)) return pick("api", p);
+  for (const o of options) {
+    const p = o.kind === "fake" ? undefined : o.providers.find((x) => x.ready);
+    if (p) return pick(o.kind, p.id);
+  }
+  return pick("fake", "fake");
 }
 
 function tildify(p: string): string {

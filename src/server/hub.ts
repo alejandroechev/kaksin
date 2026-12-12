@@ -76,7 +76,7 @@ export class Hub implements UiPort {
   private agentInfo(): { agentKind: AgentFactory["kind"]; agentLabel: string } {
     const sel = this.opts.agents?.settings.selection();
     const kind = this.factory.kind;
-    const provider = sel && sel.agent === kind ? PROVIDER_LABELS[sel.provider as ProviderId] : undefined;
+    const provider = sel && sel.agent === kind ? PROVIDER_LABELS[sel.provider as ProviderId].replace(/ \(.*\)$/, "") : undefined;
     return { agentKind: kind, agentLabel: provider && kind !== "copilot" && kind !== "fake" ? `${AGENT_LABELS[kind]} · ${provider}` : AGENT_LABELS[kind] };
   }
 
@@ -195,7 +195,7 @@ export class Hub implements UiPort {
     const ws = workspace?.trim() ? path.resolve(expandHome(workspace.trim())) : path.join(this.workspaceRoot, timestampName());
     await fs.mkdir(ws, { recursive: true });
     this.transcriptLog = [];
-    const info = { workspace: ws, workspaceLabel: tildify(ws), model: model?.trim() || this.defaultModel, task: task.trim(), agentKind: factory.kind };
+    const info = { workspace: ws, workspaceLabel: tildify(ws), model: model?.trim() || (await this.listedDefault(factory)), task: task.trim(), agentKind: factory.kind };
     const session = new PairSession({
       info,
       factory,
@@ -274,6 +274,27 @@ export class Hub implements UiPort {
   async shutdown(): Promise<void> {
     await this.session?.dispose();
     for (const c of this.clients) c.close();
+  }
+
+  /** No model given: the backend's pick among the models it lists (waits briefly for the listing), else its default. */
+  private async listedDefault(factory: AgentFactory): Promise<string> {
+    if (!factory.pickDefault) return this.defaultModel || factory.defaultModel;
+    if (this.models?.factory !== factory) {
+      const listing = factory.listModels();
+      listing.catch(() => {
+        if (this.models?.models === listing) this.models = undefined;
+      });
+      this.models = { factory, models: listing };
+    }
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const models = await Promise.race([this.models.models, new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error("timeout")), 15_000)))]);
+      return factory.pickDefault(models) || factory.defaultModel;
+    } catch {
+      return factory.defaultModel;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private async sendModels(ws: WebSocket): Promise<void> {

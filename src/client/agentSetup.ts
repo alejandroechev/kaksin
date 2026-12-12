@@ -1,6 +1,6 @@
 import { icon } from "./icons";
-import { agentSummary, initialChoice, keyPlaceholder, nothingReady, type Draft } from "./agentView";
-import { AGENT_LABELS, type AgentChoice, type AgentKind, type AgentSetupState, type AgentTestResult, type ProviderId, type ProviderStatus } from "../shared/agents";
+import { agentSummary, initialChoice, keyPlaceholder, modeChoice, modeReady, modelPlaceholder, nothingReady, type Draft } from "./agentView";
+import { AGENT_LABELS, modeOf, type AgentChoice, type AgentMode, type AgentKind, type AgentSetupState, type AgentTestResult, type ProviderId, type ProviderStatus } from "../shared/agents";
 
 /**
  * The Agent step: pick the SDK (GitHub Copilot / Claude Agent SDK / OpenAI Agents SDK),
@@ -139,14 +139,45 @@ export class AgentSetup {
       return;
     }
     if (s.firstRun && nothingReady(s)) {
-      const h = hint("Nothing is set up yet, so the scripted demo is selected: press Start below to try PairPilot without a model. To use a real model, pick an SDK and follow its setup guide.");
+      const h = hint("Nothing is set up yet, so the scripted demo is selected: press Start below to try PairPilot without a model. For a real model, the simplest is LLM API: paste an API key, or start Ollama or LM Studio and press Detect again.");
       h.dataset.testid = "agent-nothing-ready";
       el.append(h);
-    } else if (s.firstRun) el.append(hint("Pick the SDK that drives, and how it reaches a model. Ready options are marked; you can change this later in Settings."));
+    } else if (s.firstRun) {
+      const h = hint("We picked what's already working on this machine: press Start below, or choose another option. You can change this later in Settings.");
+      h.dataset.testid = "agent-preselected";
+      el.append(h);
+    }
 
-    // 1. SDK
+    // 1. The plain-language first choice: an LLM API, an agent SDK, or the demo.
+    const mode = modeOf(d.agent);
+    const modes = group("How should PairPilot reach a model?", "mode");
+    const MODES: { id: AgentMode; title: string; sub: string }[] = [
+      { id: "api", title: "LLM API", sub: "Just an API key or a local model" },
+      { id: "sdk", title: "Agent SDK", sub: "GitHub Copilot, Claude Agent SDK, OpenAI Agents SDK" },
+      { id: "demo", title: "Scripted demo", sub: "No model, no account" },
+    ];
+    for (const m of MODES) {
+      const b = button("", "mode-opt", () => {
+        if (!this.draft || modeOf(this.draft.agent) === m.id) return;
+        this.draft = modeChoice(s, m.id);
+        this.test = undefined;
+        this.render();
+      });
+      b.dataset.mode = m.id;
+      b.setAttribute("aria-pressed", String(m.id === mode));
+      const top = document.createElement("span");
+      top.className = "provider-top";
+      top.append(strong(m.title), badge(modeReady(s, m.id)));
+      b.append(top, small(m.sub, "provider-detail"));
+      modes.body.append(b);
+    }
+    el.append(modes.el);
+
+    // 2. The SDK (Agent SDK mode)
     const sdks = group("SDK");
+    if (mode === "sdk") el.append(sdks.el);
     for (const o of s.options) {
+      if (modeOf(o.kind) !== "sdk") continue;
       const b = button("", "agent-opt", () => {
         if (!this.draft || this.draft.agent === o.kind) return;
         this.draft = initialChoice(s, { ...this.draft, agent: o.kind, provider: (o.providers.find((p) => p.ready) ?? o.providers[0]!).id, model: "", fields: {} });
@@ -158,12 +189,12 @@ export class AgentSetup {
       b.append(strong(o.label), badge(o.ready));
       sdks.body.append(b);
     }
-    el.append(sdks.el);
 
-    // 2. Provider
+    // 3. The provider
     const option = s.options.find((o) => o.kind === d.agent)!;
     if (option.providers.length > 1 || option.kind === "copilot") {
       const provs = group("Provider");
+      if (mode === "api") provs.el.classList.add("provider-grid");
       for (const p of option.providers) {
         const b = button("", "provider-opt", () => {
           if (!this.draft || this.draft.provider === p.id) return;
@@ -177,7 +208,8 @@ export class AgentSetup {
         top.className = "provider-top";
         top.append(strong(p.label), badge(p.ready));
         b.append(top, small(p.detail, "provider-detail"));
-        if (!p.ready && p.fix) b.append(small(p.fix, "provider-fix"));
+        // The fix shows on the selected card (the others' badges say enough).
+        if (!p.ready && p.fix && p.id === d.provider) b.append(small(p.fix, "provider-fix"));
         provs.body.append(b);
       }
       el.append(provs.el);
@@ -191,7 +223,7 @@ export class AgentSetup {
     docs.innerHTML = icon("book-open", 13);
     docs.append(d.agent === "fake" ? "Setup guides" : `Setup guide: ${AGENT_LABELS[d.agent as AgentKind]}`);
 
-    // 3. Credentials / endpoint
+    // 4. Credentials / endpoint
     if (p.fields.length) {
       const creds = group("Credentials");
       for (const f of p.fields) {
@@ -232,7 +264,7 @@ export class AgentSetup {
       el.append(creds.el);
     }
 
-    // 4. Model (the scripted demo has none)
+    // 5. Model (the scripted demo has none)
     const model = group("Model");
     if (d.agent === "fake") model.el.hidden = true;
     const row = document.createElement("div");
@@ -240,7 +272,7 @@ export class AgentSetup {
     const input = document.createElement("input");
     input.dataset.model = "";
     input.className = "agent-model";
-    input.placeholder = d.provider === "azure" ? "your deployment name" : "default (or type a model id)";
+    input.placeholder = modelPlaceholder(d.agent, d.provider);
     input.value = d.model;
     const listId = `${this.opts.id}-models`;
     input.setAttribute("list", listId);
@@ -299,10 +331,10 @@ function badge(ready: boolean): HTMLElement {
   return b;
 }
 
-function group(title: string): { el: HTMLElement; body: HTMLElement } {
+function group(title: string, id = title.toLowerCase()): { el: HTMLElement; body: HTMLElement } {
   const el = document.createElement("div");
   el.className = "agent-group";
-  el.dataset.group = title.toLowerCase();
+  el.dataset.group = id;
   const h = document.createElement("div");
   h.className = "agent-group-title";
   h.textContent = title;

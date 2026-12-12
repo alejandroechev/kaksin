@@ -54,9 +54,9 @@ describe("the agent API: choose and test the driver from the start screen", () =
     await serve();
     const state = (await (await fetch(`${app!.url}/api/agent`)).json()) as AgentSetupState;
     expect(state.firstRun).toBe(true);
-    expect(state.options.map((o) => o.kind)).toEqual(["copilot", "claude", "openai", "fake"]);
-    expect(state.options[1]!.providers.map((p) => p.id)).toEqual(["anthropic", "bedrock", "vertex"]);
-    expect(state.options[2]!.providers.map((p) => p.id)).toEqual(["openai", "azure", "compatible"]);
+    expect(state.options.map((o) => o.kind)).toEqual(["api", "copilot", "claude", "openai", "fake"]);
+    expect(state.options[2]!.providers.map((p) => p.id)).toEqual(["anthropic", "bedrock", "vertex"]);
+    expect(state.options[3]!.providers.map((p) => p.id)).toEqual(["openai", "azure", "compatible"]);
     expect(state.configPath).toContain("config.json");
   });
 
@@ -111,6 +111,32 @@ describe("the agent API: choose and test the driver from the start screen", () =
     ws.close();
   });
 
+  it("the LLM API mode is labelled by its provider preset (\"LLM API · Ollama\")", async () => {
+    const settings = await AgentSettings.open(new ConfigStore(path.join(dir, "cfg")), {});
+    const agents = new AgentService(settings, { detect: async () => det, build: (r) => fakeFactory(r.agent, ["qwen"]) });
+    app = await startApp({ port: 0, agents, workspaceRoot: path.join(dir, "ws"), staticDir: path.join(dir, "none") });
+    const ws = new WebSocket(`${app.url.replace("http", "ws")}/ws`);
+    const frames: string[] = [];
+    ws.on("message", (d) => frames.push(String(d)));
+    await new Promise((r) => ws.once("open", r));
+    await agents.choose({ agent: "api", provider: "ollama" });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(frames.map((f) => JSON.parse(f)).find((m) => m.type === "agent")).toMatchObject({ agentKind: "api", agentLabel: "LLM API · Ollama" });
+    ws.close();
+  });
+
+  it("a session started without a model, right after switching, uses the new backend's listed default (not a guess)", async () => {
+    const settings = await AgentSettings.open(new ConfigStore(path.join(dir, "cfg")), {});
+    const agents = new AgentService(settings, {
+      detect: async () => det,
+      build: (r) => ({ ...fakeFactory(r.agent, []), defaultModel: "recommended-but-absent", listModels: async () => (await new Promise((res) => setTimeout(res, 100)), [{ id: "listed-1", name: "listed-1" }]), pickDefault: (ms) => ms[0]!.id }),
+    });
+    app = await startApp({ port: 0, agents, workspaceRoot: path.join(dir, "ws"), staticDir: path.join(dir, "none") });
+    await agents.choose({ agent: "api", provider: "ollama" });
+    await app.hub.startSession("an adder", path.join(dir, "ws", "s1"), undefined).catch(() => undefined);
+    expect(app.hub.currentSession?.info.model).toBe("listed-1");
+  });
+
   it("refuses cross-site or non-JSON POSTs", async () => {
     await serve();
     expect((await post(`${app!.url}/api/agent`, { agent: "fake", provider: "fake" }, { origin: "https://evil.example" })).status).toBe(403);
@@ -121,6 +147,14 @@ describe("the agent API: choose and test the driver from the start screen", () =
 });
 
 describe("AgentService", () => {
+  it("builds the LLM API backend (no SDK) for agent \"api\"", async () => {
+    const { buildFactory } = await import("../src/server/agent/service");
+    const f = buildFactory({ agent: "api", provider: "gemini", model: "", settings: { apiKey: "k" } });
+    expect(f.kind).toBe("api");
+    expect(f.defaultModel).toBe("gemini-3-pro-preview");
+  });
+
+
   it("builds the backend from the saved choice and swaps it on choose()", async () => {
     const settings = await AgentSettings.open(new ConfigStore(path.join(dir, "cfg")), {});
     const built: string[] = [];

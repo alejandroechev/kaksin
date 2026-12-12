@@ -56,7 +56,7 @@ describe("agent settings: env seeds, the navigator chooses", () => {
     const store = new ConfigStore(dir);
     const s = await AgentSettings.open(store, {});
     const state = s.publicState(det);
-    expect(state.options.map((o) => o.kind)).toEqual(["copilot", "claude", "openai", "fake"]);
+    expect(state.options.map((o) => o.kind)).toEqual(["api", "copilot", "claude", "openai", "fake"]);
     expect(state.current).toEqual({ agent: "fake", provider: "fake", model: "" });
     await s.choose({ agent: "fake", provider: "fake" });
     expect((await AgentSettings.open(store, {})).firstRun).toBe(true);
@@ -146,6 +146,44 @@ describe("agent settings: env seeds, the navigator chooses", () => {
   });
 });
 
+describe("the LLM API mode: env, presets and pre-selection", () => {
+  const det = (over: Partial<import("../src/server/agent/detect").Detection> = {}) => ({ copilot: { ok: false, error: "no" }, local: [], awsCredentials: false, gcpCredentials: false, ...over });
+
+  it("PAIRPILOT_AGENT=api picks the provider whose key is set, and takes Gemini, OpenRouter and Groq keys from their env vars", async () => {
+    const open = (env: Record<string, string>) => AgentSettings.open(new ConfigStore(dir), { PAIRPILOT_AGENT: "api", ...env });
+    expect((await open({ GEMINI_API_KEY: "g" })).selection()).toEqual({ agent: "api", provider: "gemini", model: "" });
+    expect((await open({ GOOGLE_API_KEY: "g2" })).resolved().settings.apiKey).toBe("g2");
+    expect((await open({ OPENROUTER_API_KEY: "o" })).selection().provider).toBe("openrouter");
+    expect((await open({ GROQ_API_KEY: "q" })).resolved().settings.apiKey).toBe("q");
+    expect((await open({})).selection().provider).toBe("ollama");
+    const s = await open({ PAIRPILOT_PROVIDER: "lmstudio", PAIRPILOT_MODEL: "qwen", PAIRPILOT_BASE_URL: "http://box:1234/v1" });
+    expect(s.selection()).toEqual({ agent: "api", provider: "lmstudio", model: "qwen" });
+    expect(s.resolved().settings.baseUrl).toBe("http://box:1234/v1");
+  });
+
+  it("the two modes come first: LLM API, then the agent SDKs, then the demo; LLM API docs link to their own section", async () => {
+    const s = await AgentSettings.open(new ConfigStore(dir), {});
+    const state = s.publicState(det());
+    expect(state.options.map((o) => o.kind)).toEqual(["api", "copilot", "claude", "openai", "fake"]);
+    expect(state.options[0]!.providers.map((p) => p.id)).toEqual(["anthropic", "openai", "gemini", "ollama", "lmstudio", "openrouter", "groq", "azure", "compatible"]);
+    expect(state.options[0]!.providers[0]!.docs).toMatch(/#llm-api$/);
+    expect(state.options[0]!.providers.at(-1)!.label).toBe("Other OpenAI-compatible server");
+    expect(state.options[2]!.providers[0]!.docs).toMatch(/#claude-agent-sdk$/);
+  });
+
+  it("first run pre-selects the best ready option: a working Copilot login, then an env key (LLM API), then a local server, else the demo", async () => {
+    const first = async (env: Record<string, string>, d = det()) => (await AgentSettings.open(new ConfigStore(dir), env)).publicState(d).current;
+    expect(await first({ OPENAI_API_KEY: "k" }, det({ copilot: { ok: true, models: 3 } }))).toEqual({ agent: "copilot", provider: "github", model: "" });
+    expect(await first({ OPENAI_API_KEY: "k" })).toEqual({ agent: "api", provider: "openai", model: "" });
+    expect(await first({ ANTHROPIC_API_KEY: "k", GEMINI_API_KEY: "g" })).toEqual({ agent: "api", provider: "anthropic", model: "" });
+    expect(await first({ GROQ_API_KEY: "k" }, det({ local: [{ name: "Ollama", baseUrl: "http://localhost:11434/v1" }] }))).toEqual({ agent: "api", provider: "groq", model: "" });
+    expect(await first({}, det({ local: [{ name: "Ollama", baseUrl: "http://localhost:11434/v1" }] }))).toEqual({ agent: "api", provider: "ollama", model: "" });
+    expect(await first({}, det({ local: [{ name: "LM Studio", baseUrl: "http://localhost:1234/v1" }] }))).toEqual({ agent: "api", provider: "lmstudio", model: "" });
+    expect(await first({ AWS_REGION: "us-east-1" }, det({ awsCredentials: true }))).toEqual({ agent: "claude", provider: "bedrock", model: "" });
+    expect(await first({})).toEqual({ agent: "fake", provider: "fake", model: "" });
+  });
+});
+
 describe("readiness detection", () => {
   const none = { env: {}, probe: async () => false, copilot: async () => ({ ok: false, error: "copilot: not logged in" }), exists: async () => false };
 
@@ -174,6 +212,20 @@ describe("readiness detection", () => {
     expect(providerReadiness("openai", {}, {}, det).fix).toMatch(/OPENAI_API_KEY/);
     expect(providerReadiness("azure", { apiKey: "k" }, {}, det).ready).toBe(false);
     expect(providerReadiness("azure", { apiKey: "k", endpoint: "https://x" }, {}, det).ready).toBe(true);
+  });
+
+  it("LLM API presets: key providers need a key; Ollama and LM Studio must be running (or have a base URL)", () => {
+    const none = { copilot: { ok: false }, local: [], awsCredentials: false, gcpCredentials: false };
+    for (const p of ["gemini", "openrouter", "groq"] as const) {
+      expect(providerReadiness(p, {}, {}, none).ready).toBe(false);
+      expect(providerReadiness(p, { apiKey: "k" }, {}, none).ready).toBe(true);
+    }
+    expect(providerReadiness("gemini", {}, {}, none).fix).toMatch(/GEMINI_API_KEY.*aistudio/);
+    expect(providerReadiness("ollama", {}, {}, none)).toMatchObject({ ready: false, fix: expect.stringMatching(/ollama pull/) });
+    const withOllama = { ...none, local: [{ name: "Ollama", baseUrl: "http://localhost:11434/v1" }] };
+    expect(providerReadiness("ollama", {}, {}, withOllama)).toMatchObject({ ready: true, detail: expect.stringContaining("running") });
+    expect(providerReadiness("lmstudio", {}, {}, withOllama).ready).toBe(false);
+    expect(providerReadiness("lmstudio", { baseUrl: "http://box:1234/v1" }, {}, none).ready).toBe(true);
   });
 
   it("Bedrock needs AWS credentials and a region; Vertex ADC, a project and a region", async () => {

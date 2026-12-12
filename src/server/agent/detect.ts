@@ -92,6 +92,24 @@ export function providerReadiness(provider: ProviderId, s: Values, _env: Record<
       if (found) return { ready: true, detail: `Found ${found.name} at ${found.baseUrl.replace(/\/v1$/, "")}.`, suggestedBaseUrl: found.baseUrl };
       return { ready: false, detail: "No base URL, and no local Ollama (:11434) or LM Studio (:1234) answered.", fix: "Start Ollama or LM Studio, or enter the base URL of an OpenAI-compatible server." };
     }
+    case "gemini":
+      return s.apiKey
+        ? { ready: true, detail: `Gemini API ${keyLabel} set${s.baseUrl ? ` · base URL ${s.baseUrl}` : ""}.` }
+        : { ready: false, detail: "No Gemini API key.", fix: "Set GEMINI_API_KEY (or GOOGLE_API_KEY), or paste a free key from aistudio.google.com → Get API key." };
+    case "openrouter":
+      return s.apiKey ? { ready: true, detail: `OpenRouter ${keyLabel} set.` } : { ready: false, detail: "No OpenRouter API key.", fix: "Set OPENROUTER_API_KEY, or paste a key from openrouter.ai → Keys." };
+    case "groq":
+      return s.apiKey ? { ready: true, detail: `Groq ${keyLabel} set.` } : { ready: false, detail: "No Groq API key.", fix: "Set GROQ_API_KEY, or paste a key from console.groq.com → API Keys." };
+    case "ollama":
+    case "lmstudio": {
+      const name = provider === "ollama" ? "Ollama" : "LM Studio";
+      if (s.baseUrl) return { ready: true, detail: `${name} at ${s.baseUrl}.` };
+      const found = det.local.find((l) => l.name === name);
+      if (found) return { ready: true, detail: `${name} is running at ${found.baseUrl.replace(/\/v1$/, "")}.` };
+      return provider === "ollama"
+        ? { ready: false, detail: "Ollama isn't running on localhost:11434.", fix: "Install Ollama (ollama.com), run `ollama pull qwen2.5-coder:14b` (or another model with tool calling) and keep it running." }
+        : { ready: false, detail: "LM Studio's server isn't running on localhost:1234.", fix: "In LM Studio, load a model with tool calling and start the local server (Developer → Start server)." };
+    }
     case "fake":
       return { ready: true, detail: "Scripted driver for demos and tests (no model)." };
   }
