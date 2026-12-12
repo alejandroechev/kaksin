@@ -1,8 +1,9 @@
 import { CopilotClient, defineTool, type CopilotSession } from "@github/copilot-sdk";
 import { z } from "zod";
 import type { AgentCreateOptions, AgentFactory, DriverAgent } from "./types";
-import { DRIVER_SYSTEM_PROMPT, TOOL_DESCRIPTIONS } from "./systemPrompt";
-import { CUSTOM_TOOLS, READ_ONLY_BUILTINS, permissionDecision, postToolUseGate, preToolUseDecision } from "./gating";
+import { DRIVER_SYSTEM_PROMPT } from "./systemPrompt";
+import { CUSTOM_TOOLS, READ_ONLY_BUILTINS, permissionDecision, postToolUseGate, preToolUseDecision, readIdCorrelator } from "./gating";
+import { CUSTOM_TOOL_SPECS } from "./toolSpecs";
 import { PREFERRED_MODEL } from "./models";
 import type { ModelInfo } from "../../shared/protocol";
 
@@ -33,51 +34,14 @@ function getClient(): Promise<CopilotClient> {
 
 export function buildTools(opts: AgentCreateOptions) {
   const host = opts.hooks.tools;
-  return [
-    defineTool("say", {
-      description: TOOL_DESCRIPTIONS.say,
-      parameters: z.object({ text: z.string().describe("What to say, 1–3 short sentences.") }),
+  return CUSTOM_TOOL_SPECS.map((spec) =>
+    defineTool(spec.name, {
+      description: spec.description,
+      parameters: z.object(spec.shape),
       skipPermission: true,
-      handler: (args) => host.say(args),
+      handler: (args: unknown) => spec.invoke(host, args),
     }),
-    defineTool("type_code", {
-      description: TOOL_DESCRIPTIONS.type_code,
-      parameters: z.object({
-        path: z.string().describe("File path relative to the workspace root."),
-        code: z.string().describe("The exact code to type."),
-        explanation: z.string().describe("One or two spoken sentences: what you're typing and why."),
-        mode: z.enum(["overwrite", "append"]).optional().describe("Default 'overwrite'."),
-      }),
-      skipPermission: true,
-      handler: (args) => host.typeCode(args),
-    }),
-    defineTool("replace_code", {
-      description: TOOL_DESCRIPTIONS.replace_code,
-      parameters: z.object({
-        path: z.string().describe("File path relative to the workspace root."),
-        find: z.string().describe("Exact existing text to replace (must match exactly once)."),
-        replace: z.string().describe("Replacement text."),
-        explanation: z.string().describe("One or two spoken sentences: what you're changing and why."),
-      }),
-      skipPermission: true,
-      handler: (args) => host.replaceCode(args),
-    }),
-    defineTool("run_command", {
-      description: TOOL_DESCRIPTIONS.run_command,
-      parameters: z.object({
-        command: z.string().describe("Shell command to run from the workspace root."),
-        explanation: z.string().describe("One spoken sentence on why you're running it."),
-      }),
-      skipPermission: true,
-      handler: (args) => host.runCommand(args),
-    }),
-    defineTool("ask_navigator", {
-      description: TOOL_DESCRIPTIONS.ask_navigator,
-      parameters: z.object({ question: z.string().describe("A short spoken question.") }),
-      skipPermission: true,
-      handler: (args) => host.askNavigator(args),
-    }),
-  ];
+  );
 }
 
 class CopilotAgent implements DriverAgent {
@@ -141,15 +105,7 @@ export const copilotAgentFactory: AgentFactory = {
     const client = await getClient();
     const tools = opts.hooks.tools;
     // Built-in reads are correlated pre → post by tool call id (in order, on runtimes without one).
-    const unnamed: string[] = [];
-    let seq = 0;
-    const readId = (toolCallId: string | undefined, starting: boolean) => {
-      if (toolCallId) return toolCallId;
-      if (!starting) return unnamed.shift() ?? "";
-      const id = `read-${++seq}`;
-      unnamed.push(id);
-      return id;
-    };
+    const readId = readIdCorrelator();
     const session = await client.createSession({
       model: opts.model || PREFERRED_MODEL,
       streaming: true,

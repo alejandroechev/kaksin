@@ -1,0 +1,277 @@
+import path from "node:path";
+import type { ModelInfo } from "../../shared/protocol";
+import type { AgentCreateOptions, AgentFactory, AgentHooks, DriverAgent } from "./types";
+import type { ProviderSettings } from "./agentSettings";
+import { driverSystemPrompt } from "./systemPrompt";
+import { CUSTOM_TOOL_SPECS } from "./toolSpecs";
+import { CLAUDE_MCP_SERVER, CLAUDE_READ_TOOLS, CLAUDE_TOOL_NAMES, NOT_READ, permissionDecision, postToolUseGate, preToolUseDecision } from "./gating";
+import { InputQueue, TurnTracker } from "./turns";
+
+type Sdk = typeof import("@anthropic-ai/claude-agent-sdk");
+/** The parts of the Claude Agent SDK the adapter uses (injectable for tests). */
+export type ClaudeSdk = Pick<Sdk, "query" | "createSdkMcpServer" | "tool">;
+
+export interface ClaudeConfig {
+  provider: "anthropic" | "bedrock" | "vertex";
+  model: string;
+  settings: ProviderSettings;
+  /** Extra env for the Claude Code process (tests isolate CLAUDE_CONFIG_DIR). */
+  extraEnv?: Record<string, string>;
+}
+
+/**
+ * How long one of PairPilot's tool calls may take before the CLI gives up on it. A call
+ * blocks while the navigator is paused, rewound or answering ask_navigator, so the bound
+ * is long: 24 hours (the MCP tool timeout, and the hook timeout for gated reads).
+ * Past it, the CLI fails the call; a read whose hook times out is not executed.
+ */
+export const CLAUDE_TOOL_TIMEOUT_MS = 24 * 60 * 60 * 1000;
+
+/** Built-ins the driver must never get, on top of the explicit `tools` allow-list. */
+export const CLAUDE_DISALLOWED_TOOLS = [
+  "Bash",
+  "BashOutput",
+  "KillShell",
+  "Write",
+  "Edit",
+  "MultiEdit",
+  "NotebookEdit",
+  "WebFetch",
+  "WebSearch",
+  "Task",
+  "Agent",
+  "TodoWrite",
+  "Skill",
+  "SlashCommand",
+  "ExitPlanMode",
+  "AskUserQuestion",
+];
+
+/** Current Claude models on the Anthropic API (used if listing fails). */
+export const CLAUDE_API_MODELS: ModelInfo[] = [
+  { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
+  { id: "claude-opus-5-5", name: "Claude Opus 5.5" },
+  { id: "claude-haiku-5-5", name: "Claude Haiku 5.5" },
+];
+/** Bedrock and Vertex: Claude Code's aliases, which it maps to each provider's model ids. */
+export const CLAUDE_ALIASES: ModelInfo[] = [
+  { id: "sonnet", name: "Sonnet (latest)" },
+  { id: "opus", name: "Opus (latest)" },
+  { id: "haiku", name: "Haiku (latest)" },
+];
+
+const PROVIDER_FLAGS = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"];
+
+/** The Claude Code process's environment for a provider (it replaces, not extends, the inherited one). */
+export function claudeEnv(cfg: ClaudeConfig, base: Record<string, string | undefined> = process.env): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...base };
+  for (const k of PROVIDER_FLAGS) delete env[k];
+  const s = cfg.settings;
+  if (cfg.provider === "anthropic") {
+    if (s.apiKey) {
+      env.ANTHROPIC_API_KEY = s.apiKey;
+      delete env.ANTHROPIC_AUTH_TOKEN;
+    }
+    if (s.baseUrl) env.ANTHROPIC_BASE_URL = s.baseUrl;
+    else delete env.ANTHROPIC_BASE_URL;
+  } else {
+    delete env.ANTHROPIC_API_KEY;
+    delete env.ANTHROPIC_BASE_URL;
+    if (cfg.provider === "bedrock") {
+      env.CLAUDE_CODE_USE_BEDROCK = "1";
+      if (s.region) env.AWS_REGION = s.region;
+    } else {
+      env.CLAUDE_CODE_USE_VERTEX = "1";
+      if (s.project) env.ANTHROPIC_VERTEX_PROJECT_ID = s.project;
+      if (s.region) env.CLOUD_ML_REGION = s.region;
+    }
+  }
+  env.MCP_TOOL_TIMEOUT = String(CLAUDE_TOOL_TIMEOUT_MS);
+  env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
+  env.DISABLE_AUTOUPDATER = "1";
+  env.CLAUDE_AGENT_SDK_CLIENT_APP = "pairpilot/1.0.0";
+  return { ...env, ...(cfg.extraEnv ?? {}) };
+}
+
+/** A path argument (absolute or relative to the workspace) that stays inside the workspace. */
+function insideWorkspace(workspace: string, p: unknown): boolean {
+  if (p === undefined || p === null || p === "") return true;
+  if (typeof p !== "string") return false;
+  const rel = path.relative(path.resolve(workspace), path.resolve(workspace, p));
+  return !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+function readTarget(input: unknown): unknown {
+  const a = (input ?? {}) as Record<string, unknown>;
+  return a.file_path ?? a.path;
+}
+
+const isRead = (name: string) => (CLAUDE_READ_TOOLS as readonly string[]).includes(name);
+
+/** A read's chip text: the tool and its target, relative to the workspace. */
+export function readNote(workspace: string, toolName: string, input: unknown): string {
+  const a = (input ?? {}) as Record<string, unknown>;
+  let target = String(a.file_path ?? a.pattern ?? a.path ?? "");
+  if (path.isAbsolute(target)) target = path.relative(workspace, target) || ".";
+  return `🔍 ${toolName} ${target}`.trim();
+}
+
+class ClaudeAgent implements DriverAgent {
+  readonly kind = "claude" as const;
+  private readonly input = new InputQueue<any>();
+  private readonly turns: TurnTracker;
+  private readonly q: ReturnType<ClaudeSdk["query"]>;
+  private disposed = false;
+
+  constructor(sdk: ClaudeSdk, options: Record<string, unknown>, private readonly hooks: AgentHooks) {
+    this.turns = new TurnTracker(() => {
+      if (!this.disposed) hooks.onTurnEnd();
+    });
+    this.q = sdk.query({ prompt: this.input, options: options as never });
+    void this.pump();
+  }
+
+  private async pump(): Promise<void> {
+    try {
+      for await (const m of this.q as AsyncIterable<any>) this.handle(m);
+      if (!this.disposed) this.hooks.onError("The Claude Code session ended.");
+    } catch (e) {
+      if (!this.disposed) this.hooks.onError(`Claude Code: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    if (this.turns.isRunning) {
+      this.hooks.tools.endReads();
+      this.turns.ended();
+    }
+  }
+
+  private handle(m: any): void {
+    if (m.type === "assistant" && m.parent_tool_use_id === null) {
+      for (const block of m.message?.content ?? []) {
+        if (block.type === "text" && block.text?.trim()) this.hooks.onText(block.text.trim());
+      }
+    } else if (m.type === "system" && m.subtype === "init") {
+      const ours = (m.mcp_servers ?? []).find((s: any) => s.name === CLAUDE_MCP_SERVER);
+      if (ours && ours.status !== "connected" && ours.status !== "pending") this.hooks.onError(`PairPilot's tool server (${CLAUDE_MCP_SERVER}) is ${ours.status}.`);
+    } else if (m.type === "result") {
+      // A read whose result never came back (denied, timed out) stops holding rewinds.
+      this.hooks.tools.endReads();
+      const interrupted = !this.turns.isRunning || m.subtype === "error_during_execution";
+      if (m.is_error && !(interrupted && !(m.errors ?? []).length)) {
+        const text = (m.errors ?? []).join("; ") || (typeof m.result === "string" ? m.result : "") || m.subtype;
+        this.hooks.onError(text);
+      }
+      this.turns.ended();
+    }
+  }
+
+  async send(prompt: string): Promise<void> {
+    if (this.disposed) throw new Error("The session was closed.");
+    await this.turns.beforeSend();
+    this.input.push({ type: "user", message: { role: "user", content: prompt }, parent_tool_use_id: null });
+  }
+
+  async abort(): Promise<void> {
+    await this.turns.abort(() => this.q.interrupt());
+  }
+
+  async dispose(): Promise<void> {
+    this.disposed = true;
+    this.input.close();
+    try {
+      this.q.close();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+export function createClaudeAgentFactory(cfg: ClaudeConfig, deps: { sdk?: ClaudeSdk; fetch?: typeof fetch } = {}): AgentFactory {
+  const loadSdk = async (): Promise<ClaudeSdk> => deps.sdk ?? (await import("@anthropic-ai/claude-agent-sdk"));
+  const doFetch = deps.fetch ?? fetch;
+  const defaultModel = cfg.model || (cfg.provider === "anthropic" ? CLAUDE_API_MODELS[0]!.id : CLAUDE_ALIASES[0]!.id);
+  return {
+    kind: "claude",
+    defaultModel,
+    async listModels(): Promise<ModelInfo[]> {
+      if (cfg.provider !== "anthropic") return CLAUDE_ALIASES;
+      if (!cfg.settings.apiKey) throw new Error("No Anthropic API key.");
+      const base = (cfg.settings.baseUrl || "https://api.anthropic.com").replace(/\/+$/, "");
+      const res = await doFetch(`${base}/v1/models?limit=100`, {
+        headers: { "x-api-key": cfg.settings.apiKey, "anthropic-version": "2023-06-01" },
+        signal: AbortSignal.timeout(15_000),
+      });
+      const text = await res.text();
+      let body: any;
+      try {
+        body = JSON.parse(text);
+      } catch {
+        body = undefined;
+      }
+      if (!res.ok) throw new Error(`Anthropic API ${res.status}: ${body?.error?.message ?? text.slice(0, 200)}`);
+      return ((body?.data ?? []) as { id: string; display_name?: string }[]).map((m) => ({ id: m.id, name: m.display_name ?? m.id }));
+    },
+    async create(opts: AgentCreateOptions): Promise<DriverAgent> {
+      const sdk = await loadSdk();
+      const host = opts.hooks.tools;
+      const server = sdk.createSdkMcpServer({
+        name: CLAUDE_MCP_SERVER,
+        version: "1.0.0",
+        timeout: CLAUDE_TOOL_TIMEOUT_MS,
+        alwaysLoad: true,
+        tools: CUSTOM_TOOL_SPECS.map((spec) =>
+          sdk.tool(spec.name, spec.description, spec.shape, async (args: unknown) => ({ content: [{ type: "text" as const, text: await spec.invoke(host, args) }] })),
+        ),
+      });
+      const workspace = opts.workspace;
+      const deny = (reason: string) => ({ hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: reason } });
+      const timeout = CLAUDE_TOOL_TIMEOUT_MS / 1000;
+      const options = {
+        cwd: workspace,
+        model: opts.model || defaultModel,
+        systemPrompt: driverSystemPrompt("Read, Glob and Grep"),
+        mcpServers: { [CLAUDE_MCP_SERVER]: server },
+        strictMcpConfig: true,
+        tools: [...CLAUDE_READ_TOOLS],
+        allowedTools: [...CLAUDE_TOOL_NAMES.custom],
+        disallowedTools: CLAUDE_DISALLOWED_TOOLS,
+        permissionMode: "default",
+        settingSources: [],
+        persistSession: false,
+        maxTurns: 1000,
+        // Anything not pre-approved asks here: reads wait for live; nothing else is allowed.
+        canUseTool: async (toolName: string, input: Record<string, unknown>) => {
+          if (CLAUDE_TOOL_NAMES.custom.includes(toolName)) return { behavior: "allow", updatedInput: input };
+          if (isRead(toolName) && insideWorkspace(workspace, readTarget(input))) {
+            const d = await permissionDecision("read", () => host.readPermission());
+            return d.kind === "approve-once" ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: NOT_READ };
+          }
+          return { behavior: "deny", message: `${toolName} is not available in a PairPilot session.` };
+        },
+        hooks: {
+          // A read starts only at live and holds rewinds until its result is handed back, at live.
+          PreToolUse: [
+            {
+              timeout,
+              hooks: [
+                async (input: any) => {
+                  if (isRead(input.tool_name) && !insideWorkspace(workspace, readTarget(input.tool_input))) return deny("Only files inside the workspace can be read.");
+                  const d = await preToolUseDecision(input.tool_name, () => host.readStart(input.tool_use_id), CLAUDE_TOOL_NAMES);
+                  if (!d.permissionDecision) return {};
+                  // The chip shows once the read was approved, at live.
+                  if (d.permissionDecision === "allow") opts.hooks.onToolNote(readNote(workspace, input.tool_name, input.tool_input));
+                  return { hookSpecificOutput: { hookEventName: "PreToolUse", ...d } };
+                },
+              ],
+            },
+          ],
+          PostToolUse: [{ timeout, hooks: [async (input: any) => postToolUseGate(input.tool_name, () => host.readEnd(input.tool_use_id), CLAUDE_TOOL_NAMES)] }],
+          PostToolUseFailure: [{ timeout, hooks: [async (input: any) => postToolUseGate(input.tool_name, () => host.readEnd(input.tool_use_id), CLAUDE_TOOL_NAMES)] }],
+        },
+        env: claudeEnv(cfg),
+        ...(process.env.PAIRPILOT_DEBUG_CLAUDE ? { stderr: (d: string) => process.stderr.write(`[claude] ${d}`) } : {}),
+      };
+      return new ClaudeAgent(sdk, options, opts.hooks);
+    },
+    async shutdown(): Promise<void> {},
+  };
+}

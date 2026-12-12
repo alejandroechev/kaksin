@@ -1,17 +1,32 @@
 /**
- * What the Copilot session may run, and when. The driver gets only the read-only
- * built-ins plus PairPilot's own tools (which pace and gate themselves). A built-in
- * read runs inside the SDK, so it is gated here: it waits until the navigator is at
- * live (see ToolHost.readGate), and is denied if they interrupted meanwhile.
+ * What a driver session may run, and when — shared by every backend. The driver gets
+ * only read-only file tools plus PairPilot's own tools (which pace and gate themselves).
+ * A read runs inside the SDK (or in PairPilot, see {@link gatedRead}), so it is gated
+ * here: it starts only at live (see ToolHost.readStart), is denied if the navigator
+ * interrupted meanwhile, and its result is handed back only at live.
  * Kept free of SDK imports so it can be unit tested.
  */
 
 export const READ_ONLY_BUILTINS = ["view", "glob", "grep"] as const;
 export const CUSTOM_TOOLS = ["say", "type_code", "replace_code", "run_command", "ask_navigator"] as const;
 
+/** The names a backend uses for the read-only tools and for PairPilot's tools. */
+export interface ToolNames {
+  reads: readonly string[];
+  custom: readonly string[];
+}
+
+/** The Copilot SDK: built-in view / glob / grep, custom tools by their own names. */
+export const COPILOT_TOOL_NAMES: ToolNames = { reads: READ_ONLY_BUILTINS, custom: CUSTOM_TOOLS };
+
+/** The Claude Agent SDK: built-in Read / Glob / Grep; custom tools served by the in-process MCP server "pairpilot". */
+export const CLAUDE_MCP_SERVER = "pairpilot";
+export const CLAUDE_READ_TOOLS = ["Read", "Glob", "Grep"] as const;
+export const CLAUDE_TOOL_NAMES: ToolNames = { reads: CLAUDE_READ_TOOLS, custom: CUSTOM_TOOLS.map((t) => `mcp__${CLAUDE_MCP_SERVER}__${t}`) };
+
 export type ReadGate = () => Promise<"approved" | "denied">;
 
-const NOT_READ = "Not read: the navigator interrupted or stopped. Wait for their next message.";
+export const NOT_READ = "Not read: the navigator interrupted or stopped. Wait for their next message.";
 
 /** The session's permission handler: reads wait for the gate; nothing but reads and our tools is allowed. */
 export async function permissionDecision(kind: string | undefined, gate: ReadGate): Promise<{ kind: "approve-once" } | { kind: "reject"; feedback?: string }> {
@@ -24,16 +39,60 @@ export async function permissionDecision(kind: string | undefined, gate: ReadGat
  * The pre-tool-use hook: every built-in read waits for the gate, even one the runtime
  * would not ask permission for. `gate` should hold the read until {@link postToolUseGate}.
  */
-export async function preToolUseDecision(toolName: string, gate: ReadGate): Promise<{ permissionDecision?: "allow" | "deny"; permissionDecisionReason?: string }> {
-  if ((CUSTOM_TOOLS as readonly string[]).includes(toolName)) return {};
-  if ((READ_ONLY_BUILTINS as readonly string[]).includes(toolName)) {
+export async function preToolUseDecision(
+  toolName: string,
+  gate: ReadGate,
+  names: ToolNames = COPILOT_TOOL_NAMES,
+): Promise<{ permissionDecision?: "allow" | "deny"; permissionDecisionReason?: string }> {
+  if (names.custom.includes(toolName)) return {};
+  if (names.reads.includes(toolName)) {
     return (await gate()) === "approved" ? { permissionDecision: "allow" } : { permissionDecision: "deny", permissionDecisionReason: NOT_READ };
   }
   return { permissionDecision: "deny", permissionDecisionReason: `${toolName} is not available in a PairPilot session.` };
 }
 
 /** The post-tool-use hooks: a built-in read's result is handed back to the model only at live. */
-export async function postToolUseGate(toolName: string, end: () => Promise<void>): Promise<Record<string, never>> {
-  if ((READ_ONLY_BUILTINS as readonly string[]).includes(toolName)) await end();
+export async function postToolUseGate(toolName: string, end: () => Promise<void>, names: ToolNames = COPILOT_TOOL_NAMES): Promise<Record<string, never>> {
+  if (names.reads.includes(toolName)) await end();
   return {};
+}
+
+/**
+ * A read PairPilot runs itself (the OpenAI Agents SDK backend): it starts only once the
+ * gate approves it at live, holds a "read" token while it runs (a rewind waits), and its
+ * result is handed back only at live. A denied read never runs.
+ */
+export async function gatedRead(
+  host: { readStart(id: string): Promise<"approved" | "denied">; readEnd(id: string): Promise<void> },
+  id: string,
+  read: () => Promise<string>,
+  /** Runs once approved (at live): e.g. the read's chip. */
+  onApproved?: () => void,
+): Promise<string> {
+  if ((await host.readStart(id)) !== "approved") return NOT_READ;
+  onApproved?.();
+  let out: string;
+  try {
+    out = await read();
+  } catch (e) {
+    out = `ERROR: ${e instanceof Error ? e.message : String(e)}`;
+  }
+  await host.readEnd(id);
+  return out;
+}
+
+/**
+ * Correlates a built-in read's pre- and post-tool-use hooks: by tool call id, or in
+ * order on runtimes that don't send one.
+ */
+export function readIdCorrelator(): (toolCallId: string | undefined, starting: boolean) => string {
+  const unnamed: string[] = [];
+  let seq = 0;
+  return (toolCallId, starting) => {
+    if (toolCallId) return toolCallId;
+    if (!starting) return unnamed.shift() ?? "";
+    const id = `read-${++seq}`;
+    unnamed.push(id);
+    return id;
+  };
 }
