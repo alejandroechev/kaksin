@@ -54,7 +54,7 @@ async function waitForHealth(): Promise<void> {
 }
 
 async function main(): Promise<number> {
-  const env: NodeJS.ProcessEnv = { ...process.env, PAIRPILOT_PORT: String(PORT), PAIRPILOT_NO_OPEN: "1", PAIRPILOT_AGENT: "copilot", PAIRPILOT_DEBUG_GATE: "1" };
+  const env: NodeJS.ProcessEnv = { ...process.env, PAIRPILOT_PORT: String(PORT), PAIRPILOT_NO_OPEN: "1", PAIRPILOT_AGENT: "copilot", PAIRPILOT_DEBUG_GATE: "1", PAIRPILOT_CONFIG_DIR: path.join(ROOT, ".smoke-workspace", "config") };
   delete env.COPILOT_CLI_PATH;
   const server = spawn(process.execPath, ["--import", "tsx", "src/server/main.ts"], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
   let gateLines = 0;
