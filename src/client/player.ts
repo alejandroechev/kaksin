@@ -1,0 +1,443 @@
+/**
+ * The player: a DVR on the driver's live stream. It records every frame the
+ * server sends into a {@link Timeline}, keeps the playhead ({@link Playback}),
+ * and decides when the driver must hold — while I'm paused or behind live — by
+ * telling the server (`hold`). Going behind live is a handshake: the server
+ * holds its gate at once and answers `rewind_ready` only when no save or command
+ * is in flight, so disk never changes while I look at the past. DOM-free.
+ */
+import { Playback, Timeline, type CommandState, type Direction, type FileVersion, type PlaySpeed, type Subtitle, type TimelineDoc, type TimelineMarker } from "../shared/timeline";
+import { chipLabel, lineCount, withContext, type SelectionChip, type ViewingContext } from "../shared/context";
+import type { AgentStatus, ServerMessage } from "../shared/protocol";
+
+export const PLAYBACK_TICK_MS = 50;
+
+export interface PlayerClock {
+  now(): number;
+  sleep(ms: number, signal?: AbortSignal): Promise<void>;
+}
+
+export interface PlayerDeps {
+  clock: PlayerClock;
+  /** Hold the driver (paused, behind, or a rewind pending) or let it run; `rewind` asks to go behind. */
+  hold(hold: boolean, rewind?: number): void;
+  /** Send my words; `message` is what the driver receives, `label` what the transcript shows. */
+  utter(text: string, message: string, label: string): void;
+  /** The live voice parks while the driver is held (its sentence replays on release). */
+  liveVoice: { park(): void; unpark(): void };
+  /** Past sentences, spoken while replaying at 1× forward. */
+  replay: { speak(text: string): void; cancel(): void };
+  onChange(): void;
+}
+
+export interface LiveDoc {
+  path: string;
+  content: string;
+  caret: number | null;
+  highlight: { from: number; to: number } | null;
+}
+
+export interface PlayerView {
+  behind: boolean;
+  behindMs: number;
+  position: number;
+  live: number;
+  speed: PlaySpeed;
+  direction: Direction;
+  paused: boolean;
+  /** A rewind waits for a save or a command in flight. */
+  pending: "write" | "command" | null;
+  markers: TimelineMarker[];
+  doc: TimelineDoc | LiveDoc | null;
+  subtitle: Subtitle | null;
+  command: CommandState | null;
+}
+
+export interface SubmitContext {
+  selections: readonly SelectionChip[];
+  /** What the editor shows (sent only while behind): its file, visible lines and content. */
+  viewing?: { path: string; content: string; startLine: number; endLine: number; current?: boolean };
+}
+
+interface PendingNav {
+  id: number;
+  kind: "write" | "command" | null;
+  actions: Array<() => void>;
+}
+
+export class Player {
+  private timeline: Timeline;
+  private readonly playback = new Playback();
+  private status: AgentStatus = "idle";
+  private userPaused = false;
+  /** The ask box's first keystroke paused it. */
+  private askHeld = false;
+  private pendingNav: PendingNav | null = null;
+  private navSeq = 0;
+  private held = false;
+  private ticker: AbortController | null = null;
+  private replayInclusive = true;
+  private replaying = false;
+  private liveDoc: LiveDoc | null = null;
+  private chipSeq = 0;
+  private markersCache: { length: number; markers: TimelineMarker[] } = { length: -1, markers: [] };
+
+  constructor(private readonly deps: PlayerDeps) {
+    this.timeline = new Timeline(deps.clock);
+    this.timeline.freeze();
+  }
+
+  /** A new session: an empty timeline, at live. */
+  reset(): void {
+    this.ticker?.abort();
+    this.ticker = null;
+    this.cancelReplay();
+    this.pendingNav = null;
+    this.timeline = new Timeline(this.deps.clock);
+    this.playback.live();
+    this.userPaused = false;
+    this.askHeld = false;
+    this.liveDoc = null;
+    this.markersCache = { length: -1, markers: [] };
+    this.applyGate();
+    this.deps.onChange();
+  }
+
+  /** The live document after a reload (the timeline starts empty). */
+  restoreLiveDoc(doc: { path: string; content: string } | null): void {
+    this.liveDoc = doc ? { path: doc.path, content: doc.content, caret: doc.content.length, highlight: null } : null;
+    this.deps.onChange();
+  }
+
+  /** Every frame from the server goes through here. */
+  receive(msg: ServerMessage): void {
+    const tl = this.timeline;
+    switch (msg.type) {
+      case "status":
+        this.status = msg.status;
+        this.applyGate();
+        break;
+      case "editor_open":
+        tl.record(msg.original === undefined ? { kind: "open", path: msg.path, content: msg.content } : { kind: "open", path: msg.path, content: msg.content, original: msg.original });
+        this.liveDoc = { path: msg.path, content: msg.content, caret: msg.content.length, highlight: null };
+        break;
+      case "editor_insert":
+        tl.record({ kind: "insert", path: msg.path, at: msg.at, text: msg.text });
+        if (this.liveDoc?.path === msg.path) {
+          const c = this.liveDoc.content;
+          this.liveDoc = { ...this.liveDoc, content: c.slice(0, msg.at) + msg.text + c.slice(msg.at), caret: msg.at + msg.text.length, highlight: null };
+        }
+        break;
+      case "editor_delete":
+        tl.record({ kind: "delete", path: msg.path, from: msg.from, to: msg.to });
+        if (this.liveDoc?.path === msg.path) {
+          const c = this.liveDoc.content;
+          this.liveDoc = { ...this.liveDoc, content: c.slice(0, msg.from) + c.slice(msg.to), caret: msg.from };
+        }
+        break;
+      case "editor_highlight":
+        tl.record({ kind: "highlight", path: msg.path, from: msg.from, to: msg.to });
+        if (this.liveDoc?.path === msg.path) this.liveDoc = { ...this.liveDoc, highlight: { from: msg.from, to: msg.to } };
+        break;
+      case "editor_saved":
+      case "editor_rollback":
+        tl.record({ kind: msg.type === "editor_saved" ? "saved" : "rollback", path: msg.path, content: msg.content });
+        this.liveDoc = { path: msg.path, content: msg.content, caret: null, highlight: null };
+        break;
+      case "sentence_start":
+        tl.record({ kind: "sentence", text: msg.text });
+        break;
+      case "sentence_end":
+        tl.record({ kind: "sentence_end" });
+        break;
+      case "term_start":
+        tl.record({ kind: "command", id: msg.id, command: msg.command });
+        break;
+      case "term_data":
+        tl.record({ kind: "output", id: msg.id, data: msg.data });
+        break;
+      case "term_exit":
+        tl.record({ kind: "exit", id: msg.id, code: msg.code, timedOut: msg.timedOut, killed: msg.killed, changed: msg.changed ?? [] });
+        break;
+      case "waiting_for_navigator":
+        tl.record({ kind: "question", text: msg.question });
+        break;
+      case "rewind_pending":
+        if (this.pendingNav?.id === msg.id) this.pendingNav.kind = msg.kind;
+        break;
+      case "rewind_ready":
+        if (this.pendingNav?.id === msg.id) this.flushNav();
+        break;
+      default:
+        return;
+    }
+    this.deps.onChange();
+  }
+
+  get agentStatus(): AgentStatus {
+    return this.status;
+  }
+
+  /** Every file the driver showed this lifetime. */
+  paths(): string[] {
+    return this.timeline.paths();
+  }
+
+  view(): PlayerView {
+    const live = this.timeline.now();
+    const at = this.playback.position(live);
+    const events = this.timeline.events.length;
+    if (this.markersCache.length !== events) this.markersCache = { length: events, markers: this.timeline.markers() };
+    return {
+      behind: this.playback.behind,
+      behindMs: this.playback.behindMs(live),
+      position: at,
+      live,
+      speed: this.playback.speed,
+      direction: this.playback.direction,
+      paused: this.userPaused,
+      pending: this.pendingNav ? (this.pendingNav.kind ?? null) : null,
+      markers: this.markersCache.markers,
+      doc: this.playback.behind ? this.timeline.docAt(at) : this.liveDoc,
+      subtitle: this.timeline.subtitleAt(at),
+      command: this.timeline.commandAt(at),
+    };
+  }
+
+  /**
+   * A file as the playhead shows it. While rewound: its version then, that it did not
+   * exist yet, or "unknown" (no history: disk is only today's version, never the past).
+   * At live: the driver's live document, else "unknown" (read the disk, which is now).
+   */
+  versionAtPlayhead(path: string): FileVersion {
+    if (!this.playback.behind) return this.liveDoc?.path === path ? { state: "known", content: this.liveDoc.content } : { state: "unknown" };
+    return this.timeline.versionAt(path, this.playback.position(this.timeline.now()));
+  }
+
+  /** A selection chip, taken as the selection is made: its text then, and how far behind live. */
+  chip(path: string, startLine: number, endLine: number, text: string, current: boolean): SelectionChip {
+    const behindMs = this.playback.behindMs(this.timeline.now());
+    return { id: ++this.chipSeq, path, startLine, endLine, text, agoMs: behindMs, ...(current && this.playback.behind ? { current: true } : {}) };
+  }
+
+  // ---- the player's controls ----
+
+  /** ⏯ and Option+Space. */
+  playPause(): void {
+    if (this.userPaused) this.resume();
+    else this.pause();
+  }
+
+  pause(): void {
+    if (this.userPaused) return;
+    this.userPaused = true;
+    this.cancelReplay();
+    this.applyGate();
+    this.deps.onChange();
+  }
+
+  /** Plays at 1× forward (from the playhead, when rewound). */
+  resume(): void {
+    this.askHeld = false;
+    if (!this.userPaused && this.playback.speed === 1 && this.playback.direction === 1) return;
+    this.userPaused = false;
+    this.playback.normal();
+    this.replayInclusive = true;
+    this.applyGate();
+    this.deps.onChange();
+  }
+
+  /** `n` beats back (negative) or forward; the player pauses there, like a frame step. */
+  step(n: number): void {
+    this.navigate(n < 0, () => {
+      this.playback.step(this.timeline, n, this.timeline.now());
+      this.afterSeek();
+    });
+  }
+
+  /** Jumps to a timeline time (a marker, a click on the timeline); the player pauses there. */
+  seek(t: number): void {
+    this.navigate(t < this.timeline.now(), () => {
+      this.playback.seek(t, this.timeline.now());
+      this.afterSeek();
+    });
+  }
+
+  /** ⏪ / ⏩ and Option+Shift+←/→: 2×, 4×, 8× in that direction. */
+  cycleSpeed(dir: Direction): void {
+    this.navigate(dir < 0, () => {
+      this.playback.cycle(dir, this.timeline.now());
+      this.play();
+    });
+  }
+
+  /** Back to live: the behind chip and Option+L. Plays, unless the ask box holds the pause. */
+  goLive(): void {
+    this.pendingNav = null;
+    this.playback.live();
+    this.cancelReplay();
+    if (!this.askHeld) this.userPaused = false;
+    this.applyGate();
+    this.deps.onChange();
+  }
+
+  /** The ask box's value changed: the first keystroke pauses a working driver (or a replay), clearing it resumes. */
+  askInput(value: string): void {
+    const working = this.status !== "idle" && this.status !== "waiting";
+    if (value.length > 0 && !this.askHeld && (working || this.playback.behind) && !this.userPaused) {
+      this.askHeld = true;
+      this.pause();
+    } else if (value.length === 0 && this.askHeld) {
+      this.askHeld = false;
+      this.resume();
+    }
+  }
+
+  /**
+   * Enter: sends my words (answering, interrupting, queuing or starting a turn on the
+   * server) and always resumes. Sent while rewound, it carries what I was viewing and
+   * jumps to live; selections go with it.
+   */
+  submit(text: string, ctx: SubmitContext): void {
+    const words = text.trim();
+    if (!words) return;
+    const viewing = this.playback.behind ? this.viewingContext(ctx.viewing) : undefined;
+    this.pendingNav = null;
+    this.playback.live();
+    this.cancelReplay();
+    this.timeline.record({ kind: "navigator", text: words });
+    const label = ctx.selections.length > 0 ? `${words} — with ${ctx.selections.map(chipLabel).join(", ")}` : words;
+    // The words go first, so the server interrupts the running step before the driver is released.
+    this.deps.utter(words, withContext(words, { viewing, selections: ctx.selections }), label);
+    this.askHeld = false;
+    this.userPaused = false;
+    this.playback.normal();
+    this.applyGate();
+    this.deps.onChange();
+  }
+
+  // ---- internals ----
+
+  private viewingContext(shown: SubmitContext["viewing"]): ViewingContext {
+    const live = this.timeline.now();
+    const at = this.playback.position(live);
+    const agoMs = this.playback.behindMs(live);
+    const past = this.timeline.docAt(at);
+    const doc = shown ?? (past ? { path: past.path, content: past.content, startLine: 1, endLine: lineCount(past.content) } : null);
+    if (!doc) return { path: null, startLine: 0, endLine: 0, agoMs, content: "", changed: false };
+    const now = this.liveDoc?.path === doc.path ? this.liveDoc.content : this.timeline.fileAt(doc.path, live);
+    return { ...doc, agoMs, changed: !doc.current && now !== null && now !== doc.content };
+  }
+
+  /**
+   * Runs a player move. A move that goes behind live from live first asks the server
+   * (the driver is held at once) and runs when it is ready; meanwhile it is pending and
+   * more moves queue behind it. Once behind, moves run at once: the hold never lapsed.
+   */
+  private navigate(back: boolean, action: () => void): void {
+    if (this.pendingNav) {
+      this.pendingNav.actions.push(action);
+      return;
+    }
+    if (this.playback.behind || !back) {
+      action();
+      return;
+    }
+    const nav: PendingNav = { id: ++this.navSeq, kind: null, actions: [action] };
+    this.pendingNav = nav;
+    this.held = true;
+    this.deps.liveVoice.park();
+    this.deps.hold(true, nav.id);
+    this.applyGate();
+    this.deps.onChange();
+  }
+
+  private flushNav(): void {
+    const nav = this.pendingNav;
+    if (!nav) return;
+    this.pendingNav = null;
+    for (const action of nav.actions) action();
+    this.applyGate();
+  }
+
+  private play(): void {
+    this.cancelReplay();
+    this.askHeld = false;
+    this.userPaused = false;
+    this.replayInclusive = true;
+    this.applyGate();
+    this.deps.onChange();
+  }
+
+  private afterSeek(): void {
+    this.cancelReplay();
+    this.replayInclusive = true;
+    if (this.playback.behind) this.userPaused = true;
+    this.applyGate();
+    this.deps.onChange();
+  }
+
+  /**
+   * The driver runs only while playing at the live edge; otherwise it is held (its
+   * typing and speech wait where they are, no tool result returns) and the timeline's
+   * clock stands still. A rewound, playing player ticks.
+   */
+  private applyGate(): void {
+    const hold = this.userPaused || this.playback.behind || this.pendingNav !== null;
+    if (hold !== this.held) {
+      this.held = hold;
+      if (hold) this.deps.liveVoice.park();
+      else this.deps.liveVoice.unpark();
+      this.deps.hold(hold);
+    }
+    if (hold || this.status === "idle") this.timeline.freeze();
+    else this.timeline.unfreeze();
+    const ticking = this.playback.behind && !this.userPaused;
+    if (ticking && !this.ticker) void this.runTicker();
+    else if (!ticking && this.ticker) {
+      this.ticker.abort();
+      this.ticker = null;
+    }
+  }
+
+  private async runTicker(): Promise<void> {
+    const ac = new AbortController();
+    this.ticker = ac;
+    const clock = this.deps.clock;
+    let last = clock.now();
+    while (!ac.signal.aborted) {
+      await clock.sleep(PLAYBACK_TICK_MS, ac.signal);
+      if (ac.signal.aborted) break;
+      const now = clock.now();
+      const live = this.timeline.now();
+      const { from, to, reachedLive, reachedStart } = this.playback.tick(now - last, live);
+      last = now;
+      if (this.playback.speed === 1 && this.playback.direction === 1 && to > from) this.replaySentences(from, to);
+      this.replayInclusive = false;
+      if (reachedStart) {
+        this.playback.normal();
+        this.userPaused = true;
+      }
+      if (reachedLive || reachedStart) {
+        if (this.ticker === ac) this.ticker = null;
+        ac.abort();
+        if (reachedLive) this.cancelReplay();
+        this.applyGate();
+      }
+      this.deps.onChange();
+    }
+  }
+
+  private replaySentences(from: number, to: number): void {
+    for (const e of this.timeline.sentencesIn(this.replayInclusive ? from - 0.5 : from, to)) {
+      this.replaying = true;
+      this.deps.replay.speak(e.text);
+    }
+  }
+
+  private cancelReplay(): void {
+    if (!this.replaying) return;
+    this.replaying = false;
+    this.deps.replay.cancel();
+  }
+}

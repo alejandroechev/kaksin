@@ -22,7 +22,8 @@ export type TimelineInput =
   | { kind: "sentence_end" }
   | { kind: "command"; id: string; command: string }
   | { kind: "output"; id: string; data: string }
-  | { kind: "exit"; id: string; code: number | null; timedOut: boolean; killed: boolean }
+  /** `changed`: files the command changed anyway. */
+  | { kind: "exit"; id: string; code: number | null; timedOut: boolean; killed: boolean; changed?: string[] }
   | { kind: "navigator"; text: string }
   | { kind: "question"; text: string };
 
@@ -55,6 +56,7 @@ export interface CommandState {
   done: boolean;
   timedOut: boolean;
   killed: boolean;
+  changed: string[];
 }
 
 export type MarkerKind = "edit" | "command" | "question";
@@ -236,11 +238,11 @@ export class Timeline {
     }
     if (start < 0) return null;
     const first = this.all[start] as Extract<TimelineEvent, { kind: "command" }>;
-    const cmd: CommandState = { id: first.id, command: first.command, output: "", code: null, done: false, timedOut: false, killed: false };
+    const cmd: CommandState = { id: first.id, command: first.command, output: "", code: null, done: false, timedOut: false, killed: false, changed: [] };
     for (let i = start + 1; i < end; i++) {
       const e = this.all[i]!;
       if (e.kind === "output" && e.id === cmd.id) cmd.output += e.data;
-      else if (e.kind === "exit" && e.id === cmd.id) Object.assign(cmd, { code: e.code, done: true, timedOut: e.timedOut, killed: e.killed });
+      else if (e.kind === "exit" && e.id === cmd.id) Object.assign(cmd, { code: e.code, done: true, timedOut: e.timedOut, killed: e.killed, changed: e.changed ?? [] });
     }
     return cmd;
   }

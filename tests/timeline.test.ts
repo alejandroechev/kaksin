@@ -152,11 +152,19 @@ describe("Timeline subtitles and chips", () => {
   it("shows the latest command as a chip, until the agent edits again", async () => {
     const { tl, at } = await scripted();
     expect(tl.commandAt(2999)).toBeNull();
-    expect(tl.commandAt(3050)).toEqual({ id: "t1", command: "node a.js", output: "", code: null, done: false, timedOut: false, killed: false });
-    expect(tl.commandAt(3900)).toEqual({ id: "t1", command: "node a.js", output: "ok\n", code: 0, done: true, timedOut: false, killed: false });
+    expect(tl.commandAt(3050)).toEqual({ id: "t1", command: "node a.js", output: "", code: null, done: false, timedOut: false, killed: false, changed: [] });
+    expect(tl.commandAt(3900)).toEqual({ id: "t1", command: "node a.js", output: "ok\n", code: 0, done: true, timedOut: false, killed: false, changed: [] });
     tl.record({ kind: "open", path: "a.js", content: "x" });
     await at(4100);
     expect(tl.commandAt(4100)).toBeNull();
+  });
+
+  it("a command's chip names the files it changed anyway", async () => {
+    const { tl, at } = await scripted();
+    await at(4000);
+    tl.record({ kind: "command", id: "t2", command: "node gen.js" });
+    tl.record({ kind: "exit", id: "t2", code: 0, timedOut: false, killed: false, changed: ["out.txt"] });
+    expect(tl.commandAt(4000)?.changed).toEqual(["out.txt"]);
   });
 
   it("lists the sentences that start in a span, for replaying speech", async () => {
