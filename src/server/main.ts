@@ -3,6 +3,8 @@
 delete process.env.COPILOT_CLI_PATH;
 
 import fs from "node:fs/promises";
+import path from "node:path";
+import { SessionStore } from "./sessionStore";
 import { startApp } from "./app";
 import { copilotAgentFactory } from "./agent/copilotAgent";
 import { AgentSettings, ConfigStore, defaultConfigDir } from "./agent/agentSettings";
@@ -41,9 +43,15 @@ const agents = new AgentService(settings, {
     }),
 });
 
+// Stored sessions: ~/.pairpilot/sessions/<id>.json (dir 0700, files 0600).
+const store = new SessionStore(path.join(defaultConfigDir(), "sessions"));
+const maxRunning = Number(process.env.PAIRPILOT_MAX_RUNNING);
+
 const app = await startApp({
   port,
   agents,
+  store,
+  ...(Number.isFinite(maxRunning) && maxRunning > 0 ? { maxRunning } : {}),
   workspaceRoot: process.env.PAIRPILOT_WORKSPACE_ROOT || undefined,
 });
 const sel = settings.selection();

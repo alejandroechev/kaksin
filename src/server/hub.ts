@@ -2,26 +2,15 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { WebSocket } from "ws";
-import { PauseGate } from "./core/clock";
-import { PairSession } from "./session";
-import { listFiles } from "./files";
-import { resolveInWorkspace } from "./core/paths";
+import type { PairSession } from "./session";
+import { Room, type RoomDeps } from "./room";
+import { newSessionId, type SessionStore } from "./sessionStore";
 import type { AgentFactory } from "./agent/types";
 import type { AgentService } from "./agent/service";
-import { AGENT_LABELS, PROVIDER_LABELS, type ProviderId } from "../shared/agents";
+import { AGENT_LABELS, AGENT_PROVIDERS, PROVIDER_LABELS, type AgentKind, type ProviderId } from "../shared/agents";
+import { titleFromTask, type SessionSummary } from "../shared/sessions";
 import { pickDefaultModel } from "./agent/models";
-import type { UiPort } from "./tools/toolHost";
-import {
-  DEFAULT_SPEED,
-  type AgentStatus,
-  type ClientMessage,
-  type ModelInfo,
-  type ServerMessage,
-  type Settings,
-  type TranscriptEntry,
-  type TranscriptRole,
-  type WorkFiles,
-} from "../shared/protocol";
+import { DEFAULT_SPEED, type ClientMessage, type ModelInfo, type ServerMessage, type Settings } from "../shared/protocol";
 
 export interface HubOptions {
   /** A fixed backend (tests), or… */
@@ -31,40 +20,65 @@ export interface HubOptions {
   /** Parent folder for auto-created workspaces (default ~/PairPilotWorkspace). */
   workspaceRoot?: string;
   commandTimeoutMs?: number;
+  /** Where sessions are stored (none: in memory only). */
+  store?: SessionStore;
+  /** How many sessions may have a live backend at once (default 4). */
+  maxRunning?: number;
 }
+
+export const DEFAULT_MAX_RUNNING = 4;
 
 export function timestampName(d = new Date()): string {
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
-/** Owns the connected browsers, shared settings and the current pairing session. */
-export class Hub implements UiPort {
-  private clients = new Set<WebSocket>();
-  private settings: Settings = { speed: DEFAULT_SPEED, muted: false };
-  /** Held while any connected navigator is paused or behind live: the driver waits. */
-  readonly gate = new PauseGate();
-  private holds = new Map<WebSocket, boolean>();
+/**
+ * Owns the pairing sessions (rooms, keyed by id) and the connected browsers. A browser
+ * is attached to one session (/s/<id>) or to none (the sessions home and the start
+ * screen); everything a session does — frames, holds, interruptions, speech — stays
+ * within its room.
+ */
+export class Hub {
+  private rooms = new Map<string, Room>();
+  /** Browsers on the sessions home / start screen. */
+  private lobby = new Set<WebSocket>();
+  private roomOf = new Map<WebSocket, Room>();
+  /** The speed and mute new sessions start with (the last ones set). */
+  private defaults: Settings = { speed: DEFAULT_SPEED, muted: false };
   private defaultModel: string;
-  private session: PairSession | undefined;
-  private status: AgentStatus = "idle";
-  private transcriptLog: TranscriptEntry[] = [];
-  private seq = 0;
-  private files: string[] = [];
-  private work: WorkFiles = { editing: null, unfinished: [] };
-  /** Live content of the file the driver is typing, so a reloaded page can show it. */
-  private liveDoc: { path: string; content: string } | null = null;
   private models: { factory: AgentFactory; models: Promise<ModelInfo[]> } | undefined;
-  /** The backend the current session was created with (shut down once a session on another one starts). */
-  private sessionFactory: AgentFactory | undefined;
-  private filesTimer: NodeJS.Timeout | undefined;
+  private listTimer: NodeJS.Timeout | undefined;
+  private lastStarted: Room | undefined;
   readonly workspaceRoot: string;
+  readonly maxRunning: number;
 
   constructor(private readonly opts: HubOptions) {
     this.workspaceRoot = path.resolve(opts.workspaceRoot ?? path.join(os.homedir(), "PairPilotWorkspace"));
     if (!opts.factory && !opts.agents) throw new Error("Hub needs a factory or an agent service.");
+    this.maxRunning = Math.max(1, opts.maxRunning ?? DEFAULT_MAX_RUNNING);
     this.defaultModel = this.factory.defaultModel;
     opts.agents?.onChange(() => this.agentChanged());
+  }
+
+  /** Loads the stored sessions (their backends are re-created when they're next used). */
+  async init(): Promise<void> {
+    if (!this.opts.store) return;
+    for (const rec of await this.opts.store.list()) {
+      if (this.rooms.has(rec.id)) continue;
+      this.rooms.set(
+        rec.id,
+        this.makeRoom({
+          id: rec.id,
+          title: rec.title,
+          createdAt: rec.createdAt,
+          info: { workspace: rec.workspace, workspaceLabel: tildify(rec.workspace), model: rec.agent.model, task: rec.task, agentKind: rec.agent.kind },
+          agent: { kind: rec.agent.kind, provider: rec.agent.provider, label: rec.agent.label },
+          settings: rec.settings ?? this.defaults,
+          stored: rec,
+        }),
+      );
+    }
   }
 
   /** The backend new sessions use. */
@@ -72,42 +86,63 @@ export class Hub implements UiPort {
     return this.opts.agents?.factory() ?? this.opts.factory!;
   }
 
+  /** The backend for a stored session's own SDK, provider and model. */
+  private factoryFor(agent: { kind: AgentKind; provider: ProviderId }, model: string): AgentFactory {
+    if (this.opts.agents) return this.opts.agents.buildFor({ agent: agent.kind, provider: agent.provider, model });
+    return this.opts.factory!;
+  }
+
   /** Which SDK and provider, for display. */
-  private agentInfo(): { agentKind: AgentFactory["kind"]; agentLabel: string } {
+  private agentInfo(): { agentKind: AgentFactory["kind"]; agentLabel: string; provider: ProviderId } {
     const sel = this.opts.agents?.settings.selection();
     const kind = this.factory.kind;
-    const provider = sel && sel.agent === kind ? PROVIDER_LABELS[sel.provider as ProviderId].replace(/ \(.*\)$/, "") : undefined;
-    return { agentKind: kind, agentLabel: provider && kind !== "copilot" && kind !== "fake" ? `${AGENT_LABELS[kind]} · ${provider}` : AGENT_LABELS[kind] };
+    const providerId = (sel && sel.agent === kind ? sel.provider : AGENT_PROVIDERS[kind][0]!) as ProviderId;
+    const provider = sel && sel.agent === kind ? PROVIDER_LABELS[providerId].replace(/ \(.*\)$/, "") : undefined;
+    return { agentKind: kind, provider: providerId, agentLabel: provider && kind !== "copilot" && kind !== "fake" ? `${AGENT_LABELS[kind]} · ${provider}` : AGENT_LABELS[kind] };
   }
 
   /** The navigator switched SDK or provider: models are re-listed, and the next session uses it. */
   private agentChanged(): void {
     this.models = undefined;
     this.defaultModel = this.factory.defaultModel;
-    this.broadcast({ type: "agent", ...this.agentInfo() });
-    for (const c of this.clients) void this.sendModels(c);
+    const { agentKind, agentLabel } = this.agentInfo();
+    for (const c of this.allClients()) {
+      // A session's own driver doesn't change; its Settings pane shows the choice for new sessions.
+      this.send(c, { type: "agent", agentKind, agentLabel });
+      void this.sendModels(c);
+    }
   }
 
+  private *allClients(): Iterable<WebSocket> {
+    yield* this.lobby;
+    for (const r of this.rooms.values()) yield* r.clients;
+  }
+
+  /** The most recently started session (tests, diagnostics). */
   get currentSession(): PairSession | undefined {
-    return this.session;
+    return this.lastStarted?.session;
   }
 
-  attach(ws: WebSocket): void {
-    this.clients.add(ws);
-    this.send(ws, {
-      type: "hello",
-      status: this.status,
-      settings: this.settings,
-      session: this.session?.info ?? null,
-      transcript: this.transcriptLog.slice(-300),
-      files: this.files,
-      work: this.work,
-      liveDoc: this.work.editing ? this.liveDoc : null,
-      defaultWorkspace: tildify(path.join(this.workspaceRoot, "<timestamp>")),
-      defaultModel: this.defaultModel,
-      ...this.agentInfo(),
-      paused: this.gate.paused,
-    });
+  room(id: string): Room | undefined {
+    return this.rooms.get(id);
+  }
+
+  /** The sessions, newest activity first. */
+  sessions(): SessionSummary[] {
+    return [...this.rooms.values()].map((r) => r.summary()).sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  /** A browser connects to session `sessionId` (/s/<id>), or to the sessions home. */
+  attach(ws: WebSocket, sessionId?: string): void {
+    const room = sessionId ? this.rooms.get(sessionId) : undefined;
+    // The list first: the page knows whether to show the sessions home when hello arrives.
+    this.send(ws, { type: "sessions", sessions: this.sessions() });
+    if (room) this.join(ws, room);
+    else {
+      this.lobby.add(ws);
+      this.send(ws, this.lobbyHello());
+      if (sessionId) this.send(ws, { type: "error", message: "That session doesn't exist any more." });
+    }
     void this.sendModels(ws);
     ws.on("message", (raw) => {
       let msg: ClientMessage;
@@ -116,164 +151,165 @@ export class Hub implements UiPort {
       } catch {
         return;
       }
-      this.handle(msg, ws).catch((e: Error) => this.broadcast({ type: "error", message: e.message }));
+      this.handle(msg, ws).catch((e: Error) => this.send(ws, { type: "error", message: e.message }));
     });
     ws.on("close", () => {
-      this.clients.delete(ws);
-      // A navigator who left can't hold the driver any more.
-      this.holds.delete(ws);
-      this.applyHolds();
-      // Nobody is left to report speech completion: don't leave the agent hanging.
-      if (this.clients.size === 0) this.session?.speech.releaseAll();
+      this.lobby.delete(ws);
+      this.roomOf.get(ws)?.detach(ws);
+      this.roomOf.delete(ws);
     });
   }
 
-  /** The gate is held while any connected client holds; every client hears about changes. */
-  private applyHolds(): void {
-    const held = [...this.holds.values()].some(Boolean);
-    if (held === this.gate.paused) return;
-    if (held) this.gate.pause();
-    else this.gate.resume();
-    this.broadcast({ type: "paused", paused: held });
+  private join(ws: WebSocket, room: Room): void {
+    this.lobby.delete(ws);
+    this.roomOf.get(ws)?.detach(ws);
+    this.roomOf.set(ws, room);
+    room.attach(ws);
   }
 
-  async handle(msg: ClientMessage, from?: WebSocket): Promise<void> {
-    switch (msg.type) {
-      case "start":
-        await this.startSession(msg.task, msg.workspace, msg.model);
-        break;
-      case "utterance":
-        this.session?.utterance(msg.text, msg.message, msg.label);
-        break;
-      case "speech_started":
-        break;
-      case "speech_done":
-        this.session?.speech.done(msg.id);
-        break;
-      case "settings":
-        if (typeof msg.speed === "number" && Number.isFinite(msg.speed)) this.settings.speed = Math.max(0, Math.min(1000, msg.speed));
-        if (typeof msg.muted === "boolean") this.settings.muted = msg.muted;
-        this.broadcast({ type: "settings", settings: this.settings });
-        break;
-      case "hold": {
-        if (!from) break;
-        this.holds.set(from, msg.hold === true);
-        this.applyHolds();
-        const id = msg.rewind;
-        if (msg.hold && typeof id === "number") {
-          // The gate is held from now on, so nothing new starts; the rewind may begin once
-          // no save or command is in flight (disk never changes while the navigator is behind).
-          const long = this.gate.inFlight().find((k): k is "write" | "command" => k === "write" || k === "command");
-          if (long) this.send(from, { type: "rewind_pending", id, kind: long });
-          void this.gate.drained().then(() => this.send(from, { type: "rewind_ready", id }));
-        }
-        break;
-      }
-      case "open_file": {
-        let content: string | null = null;
-        if (this.session) {
-          try {
-            content = await fs.readFile(resolveInWorkspace(this.session.info.workspace, msg.path), "utf8");
-          } catch {
-            content = null;
-          }
-        }
-        this.broadcast({ type: "file_content", path: msg.path, content });
-        break;
-      }
+  private lobbyHello(): ServerMessage {
+    const { agentKind, agentLabel } = this.agentInfo();
+    return {
+      type: "hello",
+      status: "idle",
+      settings: this.defaults,
+      session: null,
+      transcript: [],
+      files: [],
+      work: { editing: null, unfinished: [] },
+      liveDoc: null,
+      defaultWorkspace: tildify(path.join(this.workspaceRoot, "<timestamp>")),
+      defaultModel: this.defaultModel,
+      agentKind,
+      agentLabel,
+      paused: false,
+      resumed: false,
+    };
+  }
+
+  async handle(msg: ClientMessage, from: WebSocket): Promise<void> {
+    if (msg.type === "start") {
+      await this.startSession(msg.task, msg.workspace, msg.model, from);
+      return;
     }
+    if (msg.type === "settings") {
+      if (typeof msg.speed === "number" && Number.isFinite(msg.speed)) this.defaults.speed = Math.max(0, Math.min(1000, msg.speed));
+      if (typeof msg.muted === "boolean") this.defaults.muted = msg.muted;
+    }
+    await this.roomOf.get(from)?.handle(msg, from);
   }
 
-  async startSession(task: string, workspace: string | undefined, model: string | undefined): Promise<void> {
+  /** A new session on the current backend; `from` (its browser) moves into it. */
+  async startSession(task: string, workspace: string | undefined, model: string | undefined, from?: WebSocket): Promise<Room> {
     if (!task?.trim()) throw new Error("Tell me what to build first.");
-    if (this.session) await this.session.dispose();
-    this.session = undefined;
     const factory = this.factory;
-    // The previous session ran on another backend: it's done with it.
-    if (this.sessionFactory && this.sessionFactory !== factory) await this.sessionFactory.shutdown().catch(() => undefined);
-    this.sessionFactory = factory;
     const ws = workspace?.trim() ? path.resolve(expandHome(workspace.trim())) : path.join(this.workspaceRoot, timestampName());
     await fs.mkdir(ws, { recursive: true });
-    this.transcriptLog = [];
-    const info = { workspace: ws, workspaceLabel: tildify(ws), model: model?.trim() || (await this.listedDefault(factory)), task: task.trim(), agentKind: factory.kind };
-    const session = new PairSession({
-      info,
-      factory,
-      ui: this,
-      gate: this.gate,
-      settings: () => this.settings,
-      hasListeners: () => this.clients.size > 0,
+    const chosenModel = model?.trim() || (await this.listedDefault(factory));
+    const { agentKind, agentLabel, provider } = this.agentInfo();
+    const room = this.makeRoom({
+      id: newSessionId(),
+      title: titleFromTask(task),
+      createdAt: Date.now(),
+      info: { workspace: ws, workspaceLabel: tildify(ws), model: chosenModel, task: task.trim(), agentKind },
+      agent: { kind: agentKind, provider, label: agentLabel },
+      settings: this.defaults,
+      factory: () => factory,
+    });
+    // Within the limit first: a session that can't start isn't listed.
+    await this.makeRoomForLive(room);
+    this.rooms.set(room.id, room);
+    this.lastStarted = room;
+    if (from) {
+      this.join(from, room);
+      this.send(from, { type: "session_started", session: room.info });
+    }
+    await room.start();
+    this.listChanged();
+    return room;
+  }
+
+  private makeRoom(o: {
+    id: string;
+    title: string;
+    createdAt: number;
+    info: RoomDeps["info"];
+    agent: RoomDeps["agent"];
+    settings: Settings;
+    stored?: RoomDeps["stored"];
+    factory?: () => AgentFactory;
+  }): Room {
+    return new Room({
+      ...o,
+      factory: o.factory ?? (() => this.factoryFor(o.agent, o.info.model)),
+      store: this.opts.store,
+      onChange: () => this.listChanged(),
+      beforeLive: (room) => this.makeRoomForLive(room),
+      defaultWorkspace: tildify(path.join(this.workspaceRoot, "<timestamp>")),
+      defaultModel: () => this.defaultModel,
       commandTimeoutMs: this.opts.commandTimeoutMs,
     });
-    this.session = session;
-    this.broadcast({ type: "session_started", session: info });
-    this.transcript("system", `Session started in ${info.workspaceLabel} with ${info.model} (${this.agentInfo().agentLabel}).`);
-    this.transcript("navigator", info.task);
-    this.files = await listFiles(ws);
-    this.broadcast({ type: "files", files: this.files });
-    this.setStatus("thinking");
-    try {
-      await session.start();
-    } catch (e) {
-      this.setStatus("idle");
-      this.transcript("system", `Could not start the driver: ${(e as Error).message}`);
-      throw e;
+  }
+
+  /**
+   * At most `maxRunning` sessions have a live backend: to make room, the idle one with
+   * the oldest activity (preferably with no browser attached) is ended — it resumes
+   * when next used. When every live session is busy, the new one can't start.
+   */
+  private async makeRoomForLive(room: Room): Promise<void> {
+    const live = [...this.rooms.values()].filter((r) => r !== room && r.live);
+    if (live.length < this.maxRunning) return;
+    const idle = live.filter((r) => !r.busy).sort((a, b) => Number(a.clients.size > 0) - Number(b.clients.size > 0) || a.updatedAt - b.updatedAt);
+    const victim = idle[0];
+    if (!victim) {
+      throw new Error(`${this.maxRunning} sessions are already running, the limit (PAIRPILOT_MAX_RUNNING). End one on the sessions home (it can be resumed later), or wait for one to finish.`);
     }
+    await victim.end();
   }
 
-  // ---- UiPort ----
-  broadcast(msg: ServerMessage): void {
-    this.track(msg);
-    const data = JSON.stringify(msg);
-    for (const c of this.clients) if (c.readyState === WebSocket.OPEN) c.send(data);
+  /** Renames a session; false if there is no such session. */
+  rename(id: string, title: string): boolean {
+    const room = this.rooms.get(id);
+    if (!room) return false;
+    room.rename(title);
+    return true;
   }
 
-  setStatus(status: AgentStatus): void {
-    if (status === this.status) return;
-    this.status = status;
-    this.broadcast({ type: "status", status });
+  /** Ends a session's backend (it stays listed and resumes when next used); false if there is no such session. */
+  async end(id: string): Promise<boolean> {
+    const room = this.rooms.get(id);
+    if (!room) return false;
+    await room.end();
+    return true;
   }
 
-  transcript(role: TranscriptRole, text: string): void {
-    const entry: TranscriptEntry = { id: ++this.seq, role, text, ts: Date.now() };
-    this.transcriptLog.push(entry);
-    if (this.transcriptLog.length > 1000) this.transcriptLog.splice(0, this.transcriptLog.length - 1000);
-    this.broadcast({ type: "transcript", entry });
+  /** Deletes a session: its backend is closed and its file removed (the workspace stays). */
+  async delete(id: string): Promise<boolean> {
+    const room = this.rooms.get(id);
+    if (!room) return false;
+    this.rooms.delete(id);
+    await room.delete();
+    await this.opts.store?.delete(id);
+    this.listChanged();
+    return true;
   }
 
-  private track(msg: ServerMessage): void {
-    const d = this.liveDoc;
-    switch (msg.type) {
-      case "work_files":
-        this.work = { editing: msg.editing, unfinished: msg.unfinished };
-        break;
-      case "editor_open":
-      case "editor_rollback":
-      case "editor_saved":
-        this.liveDoc = { path: msg.path, content: msg.content };
-        break;
-      case "editor_insert":
-        if (d?.path === msg.path) d.content = d.content.slice(0, msg.at) + msg.text + d.content.slice(msg.at);
-        break;
-      case "editor_delete":
-        if (d?.path === msg.path) d.content = d.content.slice(0, msg.from) + d.content.slice(msg.to);
-        break;
-    }
-  }
-
-  filesChanged(): void {
-    if (this.filesTimer) return;
-    this.filesTimer = setTimeout(async () => {
-      this.filesTimer = undefined;
-      if (!this.session) return;
-      this.files = await listFiles(this.session.info.workspace);
-      this.broadcast({ type: "files", files: this.files });
+  /** Every browser hears the session list (debounced). */
+  private listChanged(): void {
+    if (this.listTimer) return;
+    this.listTimer = setTimeout(() => {
+      this.listTimer = undefined;
+      const msg: ServerMessage = { type: "sessions", sessions: this.sessions() };
+      for (const c of this.allClients()) this.send(c, msg);
     }, 150);
+    this.listTimer.unref?.();
   }
 
   async shutdown(): Promise<void> {
-    await this.session?.dispose();
-    for (const c of this.clients) c.close();
+    clearTimeout(this.listTimer);
+    await Promise.all([...this.rooms.values()].map((r) => r.shutdown().catch(() => undefined)));
+    await this.opts.store?.flush();
+    for (const c of this.lobby) c.close();
   }
 
   /** No model given: the backend's pick among the models it lists (waits briefly for the listing), else its default. */

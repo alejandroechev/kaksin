@@ -1,9 +1,13 @@
 import { EventEmitter } from "node:events";
-import { describe, expect, it } from "vitest";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import { Hub } from "../src/server/hub";
 import { pickDefaultModel } from "../src/server/agent/models";
-import type { AgentFactory } from "../src/server/agent/types";
+import type { AgentFactory, AgentHooks } from "../src/server/agent/types";
+import type { Room } from "../src/server/room";
+import { SessionStore } from "../src/server/sessionStore";
 import type { ClientMessage, ServerMessage } from "../src/shared/protocol";
 
 /** A stand-in for a connected browser socket. */
@@ -25,56 +29,108 @@ class FakeSocket extends EventEmitter {
   }
 }
 
-const factory = (models = [{ id: "a", name: "A" }]): AgentFactory => ({
-  kind: "fake",
-  defaultModel: "claude-opus-5.5",
-  listModels: async () => models,
-  create: async () => {
-    throw new Error("not used");
-  },
-  shutdown: async () => {},
+interface StubAgent {
+  prompts: string[];
+  hooks: AgentHooks;
+  resume: unknown;
+  disposed: boolean;
+}
+
+/** A backend whose agents record their prompts; `busy` keeps a turn open (status stays non-idle). */
+const factory = (models = [{ id: "a", name: "A" }], opts: { busy?: boolean } = {}) => {
+  const agents: StubAgent[] = [];
+  const f: AgentFactory = {
+    kind: "fake",
+    defaultModel: "claude-opus-5.5",
+    listModels: async () => models,
+    create: async (o) => {
+      const a: StubAgent = { prompts: [], hooks: o.hooks, resume: o.resume, disposed: false };
+      agents.push(a);
+      return {
+        kind: "fake",
+        send: async (p: string) => {
+          a.prompts.push(p);
+          if (!opts.busy) setTimeout(() => o.hooks.onTurnEnd(), 1);
+        },
+        abort: async () => {},
+        dispose: async () => void (a.disposed = true),
+        resumeHandle: () => ({ prompts: a.prompts.length }),
+      };
+    },
+    shutdown: async () => {},
+  };
+  return Object.assign(f, { agents });
+};
+
+const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms));
+const WS_ROOT = path.resolve(".test-workspaces", `hub-${process.pid}`);
+afterAll(async () => {
+  await fs.rm(WS_ROOT, { recursive: true, force: true });
 });
 
-const tick = () => new Promise((r) => setTimeout(r, 5));
-
-function connect(hub: Hub): FakeSocket {
+function connect(hub: Hub, sessionId?: string): FakeSocket {
   const ws = new FakeSocket();
-  hub.attach(ws as unknown as WebSocket);
+  hub.attach(ws as unknown as WebSocket, sessionId);
   return ws;
 }
 
-describe("Hub: navigators hold the driver", () => {
-  it("holds the gate while any client holds, and tells every client", async () => {
-    const hub = new Hub({ factory: factory() });
-    const a = connect(hub);
-    const b = connect(hub);
+let n = 0;
+/** Starts a session from a browser on the start screen; returns the room and that browser. */
+async function started(hub: Hub, task = "an adder"): Promise<{ room: Room; ws: FakeSocket }> {
+  const ws = connect(hub);
+  ws.msg({ type: "start", task, workspace: path.join(WS_ROOT, `w${++n}`) });
+  await waitFor(() => ws.of("session_started").length > 0);
+  const id = ws.of("session_started")[0]!.session.id;
+  await waitFor(() => !!hub.room(id)?.live);
+  return { room: hub.room(id)!, ws };
+}
+
+async function waitFor(cond: () => boolean, ms = 3000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > end) throw new Error("timeout");
+    await tick();
+  }
+}
+
+describe("Hub: navigators hold the driver of their own session", () => {
+  it("holds the session's gate while any of its browsers holds, and tells them", async () => {
+    const hub = new Hub({ factory: factory(), workspaceRoot: WS_ROOT });
+    const { room, ws: a } = await started(hub);
+    const b = connect(hub, room.id);
     a.msg({ type: "hold", hold: true });
     await tick();
-    expect(hub.gate.paused).toBe(true);
+    expect(room.gate.paused).toBe(true);
     expect(b.of("paused").at(-1)).toEqual({ type: "paused", paused: true });
     b.msg({ type: "hold", hold: true });
     a.msg({ type: "hold", hold: false });
     await tick();
-    expect(hub.gate.paused).toBe(true);
+    expect(room.gate.paused).toBe(true);
     b.msg({ type: "hold", hold: false });
     await tick();
-    expect(hub.gate.paused).toBe(false);
+    expect(room.gate.paused).toBe(false);
     expect(a.of("paused").at(-1)).toEqual({ type: "paused", paused: false });
   });
 
-  it("a client that disconnects never leaves the driver held", async () => {
-    const hub = new Hub({ factory: factory() });
-    const a = connect(hub);
+  it("a browser that disconnects (or moves to another session) never leaves the driver held", async () => {
+    const hub = new Hub({ factory: factory(), workspaceRoot: WS_ROOT });
+    const { room, ws: a } = await started(hub);
     a.msg({ type: "hold", hold: true });
     await tick();
-    expect(hub.gate.paused).toBe(true);
+    expect(room.gate.paused).toBe(true);
     a.close();
-    expect(hub.gate.paused).toBe(false);
+    expect(room.gate.paused).toBe(false);
+    const b = connect(hub, room.id);
+    b.msg({ type: "hold", hold: true });
+    await tick();
+    b.msg({ type: "start", task: "another", workspace: path.join(WS_ROOT, "other") });
+    await waitFor(() => b.of("session_started").length > 0);
+    expect(room.gate.paused).toBe(false);
   });
 
   it("a rewind is ready at once when nothing is in flight", async () => {
-    const hub = new Hub({ factory: factory() });
-    const a = connect(hub);
+    const hub = new Hub({ factory: factory(), workspaceRoot: WS_ROOT });
+    const { ws: a } = await started(hub);
     a.msg({ type: "hold", hold: true, rewind: 7 });
     await tick();
     expect(a.of("rewind_pending")).toEqual([]);
@@ -82,18 +138,168 @@ describe("Hub: navigators hold the driver", () => {
   });
 
   it("a rewind waits for a save or a command in flight, with the gate held meanwhile", async () => {
-    const hub = new Hub({ factory: factory() });
-    const a = connect(hub);
-    const release = hub.gate.tryEnter("command")!;
+    const hub = new Hub({ factory: factory(), workspaceRoot: WS_ROOT });
+    const { room, ws: a } = await started(hub);
+    const release = room.gate.tryEnter("command")!;
     a.msg({ type: "hold", hold: true, rewind: 3 });
     await tick();
-    expect(hub.gate.paused).toBe(true);
-    expect(hub.gate.tryEnter("step")).toBeNull();
+    expect(room.gate.paused).toBe(true);
+    expect(room.gate.tryEnter("step")).toBeNull();
     expect(a.of("rewind_pending")).toEqual([{ type: "rewind_pending", id: 3, kind: "command" }]);
     expect(a.of("rewind_ready")).toEqual([]);
     release();
     await tick();
     expect(a.of("rewind_ready")).toEqual([{ type: "rewind_ready", id: 3 }]);
+  });
+});
+
+describe("Hub: sessions are isolated from each other", () => {
+  it("holds, frames, interruptions and transcripts stay in their session", async () => {
+    const f = factory();
+    const hub = new Hub({ factory: f, workspaceRoot: WS_ROOT });
+    const one = await started(hub, "first task");
+    const two = await started(hub, "second task");
+    expect(one.room.id).not.toBe(two.room.id);
+    one.ws.msg({ type: "hold", hold: true });
+    await tick();
+    expect(one.room.gate.paused).toBe(true);
+    expect(two.room.gate.paused).toBe(false);
+    expect(two.ws.of("paused")).toEqual([]);
+    // My words reach my session's driver only.
+    two.ws.msg({ type: "utterance", text: "hello two", via: "text" });
+    await waitFor(() => f.agents[1]!.prompts.length === 2);
+    expect(f.agents[0]!.prompts.join()).not.toContain("hello two");
+    expect(one.ws.of("transcript").map((m) => m.entry.text)).not.toContain("hello two");
+    // A frame in one session isn't seen in the other.
+    one.room.broadcast({ type: "editor_open", path: "a.js", content: "" });
+    expect(two.ws.of("editor_open")).toEqual([]);
+    expect(one.ws.of("editor_open").length).toBe(1);
+  });
+
+  it("a session with no browser attached keeps running, never held; reattaching gets hello with its transcript", async () => {
+    const f = factory();
+    const hub = new Hub({ factory: f, workspaceRoot: WS_ROOT });
+    const { room, ws } = await started(hub);
+    ws.msg({ type: "hold", hold: true });
+    await tick();
+    ws.close();
+    expect(room.gate.paused).toBe(false);
+    room.transcript("agent", "still going");
+    const again = connect(hub, room.id);
+    const hello = again.of("hello")[0]!;
+    expect(hello.session?.id).toBe(room.id);
+    expect(hello.transcript.map((e) => e.text)).toContain("still going");
+    expect(hello.resumed).toBe(false);
+  });
+
+  it("speech goes only to a tab that may speak; with none, the session is text-only", async () => {
+    const hub = new Hub({ factory: factory(), workspaceRoot: WS_ROOT });
+    const { room, ws: a } = await started(hub);
+    const b = connect(hub, room.id);
+    b.msg({ type: "audible", audible: false });
+    await tick();
+    const spoken = room.session.speech.speak("Hello there.", new AbortController().signal);
+    await tick();
+    expect(a.of("speak").length).toBe(1);
+    expect(b.of("speak")).toEqual([]);
+    a.msg({ type: "speech_done", id: a.of("speak")[0]!.id });
+    await spoken;
+    a.msg({ type: "audible", audible: false });
+    await tick();
+    const t0 = Date.now();
+    await room.session.speech.speak("Hi.", new AbortController().signal);
+    expect(a.of("speak").length).toBe(1);
+    expect(Date.now() - t0).toBeLessThan(3000);
+  });
+
+  it("an unknown session id lands on the sessions home with an error", async () => {
+    const hub = new Hub({ factory: factory(), workspaceRoot: WS_ROOT });
+    const ws = connect(hub, "20260101-000000-deadbeef");
+    expect(ws.of("hello")[0]!.session).toBeNull();
+    expect(ws.of("error")[0]!.message).toMatch(/doesn't exist/);
+  });
+});
+
+describe("Hub: the session list", () => {
+  it("lists sessions with title, workspace, backend and status; rename and delete; browsers are told", async () => {
+    const hub = new Hub({ factory: factory([], { busy: true }), workspaceRoot: WS_ROOT });
+    const one = await started(hub, "Build FizzBuzz\nwith tests");
+    const home = connect(hub);
+    expect(home.of("sessions")[0]!.sessions).toEqual([
+      expect.objectContaining({ id: one.room.id, title: "Build FizzBuzz", status: "running", workspaceLabel: expect.stringContaining("w"), agentLabel: "Scripted demo" }),
+    ]);
+    expect(hub.rename(one.room.id, "FizzBuzz kata")).toBe(true);
+    await waitFor(() => home.of("sessions").at(-1)!.sessions[0]!.title === "FizzBuzz kata");
+    expect(await hub.delete(one.room.id)).toBe(true);
+    expect(one.ws.of("session_gone")).toEqual([{ type: "session_gone", id: one.room.id }]);
+    await waitFor(() => home.of("sessions").at(-1)!.sessions.length === 0);
+    expect(hub.room(one.room.id)).toBeUndefined();
+  });
+
+  it("at most maxRunning live backends: an idle one is ended to make room (it resumes later); all busy → a clear error", async () => {
+    const f = factory();
+    const hub = new Hub({ factory: f, workspaceRoot: WS_ROOT, maxRunning: 2 });
+    const one = await started(hub, "one");
+    await waitFor(() => one.room.status === "idle");
+    one.ws.close();
+    const two = await started(hub, "two");
+    await waitFor(() => two.room.status === "idle");
+    await started(hub, "three");
+    expect(one.room.live).toBe(false);
+    expect(f.agents[0]!.disposed).toBe(true);
+    expect(one.room.summary().status).toBe("ended");
+    // Ended sessions resume with their handle when spoken to.
+    const back = connect(hub, one.room.id);
+    back.msg({ type: "utterance", text: "again", via: "text" });
+    await waitFor(() => one.room.live);
+    expect(f.agents.at(-1)!.resume).toEqual({ prompts: 1 });
+
+    const busy = factory([], { busy: true });
+    const hub2 = new Hub({ factory: busy, workspaceRoot: WS_ROOT, maxRunning: 1 });
+    await started(hub2, "busy one");
+    const ws = connect(hub2);
+    ws.msg({ type: "start", task: "too many", workspace: path.join(WS_ROOT, "x") });
+    await waitFor(() => ws.of("error").length > 0);
+    expect(ws.of("error")[0]!.message).toMatch(/1 sessions are already running.*PAIRPILOT_MAX_RUNNING.*End one on the sessions home/);
+    // Ending the busy one (from the home) frees its slot.
+    expect(await hub2.end(hub2.sessions()[0]!.id)).toBe(true);
+    ws.msg({ type: "start", task: "now it fits", workspace: path.join(WS_ROOT, "y") });
+    await waitFor(() => ws.of("session_started").length > 0);
+    expect(hub2.sessions().length).toBe(2);
+  });
+});
+
+describe("Hub: stored sessions", () => {
+  const dir = path.join(WS_ROOT, "store");
+
+  it("sessions are saved; after a restart they're listed (Ended) and resume with their backend's handle", async () => {
+    const f = factory();
+    const store = new SessionStore(dir, { debounceMs: 5 });
+    const hub = new Hub({ factory: f, workspaceRoot: WS_ROOT, store });
+    const { room, ws } = await started(hub, "Persist me");
+    ws.msg({ type: "utterance", text: "and a test", via: "text" });
+    await waitFor(() => f.agents[0]!.prompts.length === 2);
+    await waitFor(() => room.status === "idle");
+    await hub.shutdown();
+
+    const stored = (await store.list())[0]!;
+    expect(stored).toMatchObject({ id: room.id, title: "Persist me", task: "Persist me", status: "ended", resume: { kind: "fake", handle: { prompts: 2 } } });
+    expect(JSON.stringify(stored)).not.toMatch(/apiKey/);
+
+    const f2 = factory();
+    const hub2 = new Hub({ factory: f2, workspaceRoot: WS_ROOT, store: new SessionStore(dir, { debounceMs: 5 }) });
+    await hub2.init();
+    expect(hub2.sessions()).toEqual([expect.objectContaining({ id: room.id, title: "Persist me", status: "ended" })]);
+    const back = connect(hub2, room.id);
+    const hello = back.of("hello")[0]!;
+    expect(hello.resumed).toBe(true);
+    expect(hello.transcript.map((e) => e.text)).toContain("and a test");
+    expect(f2.agents).toEqual([]);
+    back.msg({ type: "utterance", text: "what was the task?", via: "text" });
+    await waitFor(() => f2.agents[0]?.prompts.length === 1);
+    expect(f2.agents[0]!.resume).toEqual({ prompts: 2 });
+    expect(f2.agents[0]!.prompts[0]).toContain("what was the task?");
+    await hub2.shutdown();
   });
 });
 

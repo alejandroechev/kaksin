@@ -6,6 +6,7 @@ import { WebSocketServer } from "ws";
 import { Hub, type HubOptions } from "./hub";
 import type { AgentService } from "./agent/service";
 import { isAgentKind, isProviderFor, type AgentChoice } from "../shared/agents";
+import { cleanTitle, isSessionId } from "../shared/sessions";
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -35,6 +36,7 @@ export interface RunningApp {
 export async function startApp(opts: AppOptions): Promise<RunningApp> {
   const staticDir = opts.staticDir ?? DEFAULT_STATIC_DIR;
   const hub = new Hub(opts);
+  await hub.init();
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     if (url.pathname === "/api/health") {
@@ -45,6 +47,10 @@ export async function startApp(opts: AppOptions): Promise<RunningApp> {
     if (url.pathname === "/api/fake/log" && hub.factory.debugLog) {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(hub.factory.debugLog()));
+      return;
+    }
+    if (url.pathname === "/api/sessions" || url.pathname.startsWith("/api/sessions/")) {
+      await sessionsApi(hub, url.pathname, req, res);
       return;
     }
     if (url.pathname.startsWith("/api/agent") && opts.agents) {
@@ -70,7 +76,11 @@ export async function startApp(opts: AppOptions): Promise<RunningApp> {
     }
   });
   const wss = new WebSocketServer({ server, path: "/ws" });
-  wss.on("connection", (ws) => hub.attach(ws));
+  // /ws?session=<id>: a session's page; /ws: the sessions home and the start screen.
+  wss.on("connection", (ws, req) => {
+    const id = new URL(req.url ?? "/ws", "http://localhost").searchParams.get("session") ?? undefined;
+    hub.attach(ws, isSessionId(id) ? id : id ? "unknown" : undefined);
+  });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(opts.port, opts.host ?? "127.0.0.1", () => resolve());
@@ -138,6 +148,35 @@ async function agentApi(agents: AgentService, pathname: string, req: http.Incomi
     if (pathname === "/api/agent/test") return json(200, await agents.test(choice));
     if (pathname === "/api/agent") return json(200, await agents.choose(choice));
     return json(404, { error: "Not found." });
+  } catch (e) {
+    return json(500, { error: (e as Error).message });
+  }
+}
+
+/**
+ * The sessions home: GET /api/sessions → the list; POST /api/sessions/<id>/rename {title};
+ * POST /api/sessions/<id>/end (closes its backend; it resumes later); POST
+ * /api/sessions/<id>/delete (removes the stored session, never its workspace).
+ */
+async function sessionsApi(hub: Hub, pathname: string, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  const json = (status: number, body: unknown) => {
+    res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+    res.end(JSON.stringify(body));
+  };
+  try {
+    if (pathname === "/api/sessions") return req.method === "GET" ? json(200, hub.sessions()) : json(405, { error: "Method not allowed." });
+    const m = /^\/api\/sessions\/([^/]+)\/(rename|end|delete)$/.exec(pathname);
+    if (!m || !isSessionId(m[1])) return json(404, { error: "Not found." });
+    if (req.method !== "POST") return json(405, { error: "Method not allowed." });
+    if (!sameOriginJson(req)) return json(403, { error: "Forbidden." });
+    const id = m[1]!;
+    if (m[2] === "rename") {
+      const title = cleanTitle(((await readJson(req)) as { title?: unknown })?.title);
+      if (!title) return json(400, { error: "Give the session a name." });
+      return hub.rename(id, title) ? json(200, { ok: true }) : json(404, { error: "No such session." });
+    }
+    if (m[2] === "end") return (await hub.end(id)) ? json(200, { ok: true }) : json(404, { error: "No such session." });
+    return (await hub.delete(id)) ? json(200, { ok: true }) : json(404, { error: "No such session." });
   } catch (e) {
     return json(500, { error: (e as Error).message });
   }
