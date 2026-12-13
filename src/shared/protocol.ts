@@ -1,6 +1,7 @@
 /** Wire protocol between the PairPilot server and the browser UI (JSON over WebSocket). */
 
 import type { AgentKind } from "./agents";
+import type { SessionSummary } from "./sessions";
 
 export type AgentStatus = "idle" | "thinking" | "speaking" | "typing" | "running" | "waiting";
 
@@ -27,6 +28,9 @@ export interface ModelInfo {
 }
 
 export interface SessionInfo {
+  /** The stored session's id (its page is /s/<id>). */
+  id: string;
+  title: string;
   workspace: string;
   /** The workspace for display: under the home folder as ~/… */
   workspaceLabel: string;
@@ -53,7 +57,12 @@ export type ClientMessage =
    * save or command is in flight (`rewind_pending` first, if one is).
    */
   | { type: "hold"; hold: boolean; rewind?: number }
-  | { type: "open_file"; path: string };
+  | { type: "open_file"; path: string }
+  /**
+   * Whether this tab may speak: only a focused, visible tab does; the others show
+   * subtitles only (so two sessions never talk over each other).
+   */
+  | { type: "audible"; audible: boolean };
 
 export interface WorkFiles {
   editing: string | null;
@@ -77,7 +86,13 @@ export type ServerMessage =
       /** e.g. "Claude Agent SDK · Anthropic API". */
       agentLabel: string;
       paused: boolean;
+      /** A stored session opened again: its backend isn't live yet (it resumes when the navigator speaks). */
+      resumed: boolean;
     }
+  /** The stored sessions, newest activity first (the sessions home and the switcher). */
+  | { type: "sessions"; sessions: SessionSummary[] }
+  /** This tab's session was deleted (from another tab). */
+  | { type: "session_gone"; id: string }
   /** The navigator switched the driver's SDK or provider (used from the next session on). */
   | { type: "agent"; agentKind: AgentKind; agentLabel: string }
   | { type: "models"; models: ModelInfo[]; defaultModel: string }

@@ -31,7 +31,7 @@ afterEach(async () => {
 });
 
 async function factoryFor(f: FakeAnthropic) {
-  home = await makeWorkspace("claude-home");
+  home ??= await makeWorkspace("claude-home");
   return createClaudeAgentFactory({
     provider: "anthropic",
     model: "claude-fake-1",
@@ -113,5 +113,27 @@ describe("Claude Agent SDK against a fake Anthropic API", () => {
     expect(messages).toContain("Tabs or spaces?");
     expect(messages).toContain("spaces please");
     await h.session.dispose();
+  }, 120_000);
+
+  it("resume: a new PairSession continues the stored Claude Code session (after the first one ended)", async () => {
+    ws = await makeWorkspace("claude-resume");
+    fake = await startFakeAnthropic({ script: [{ tool: { name: "mcp__pairpilot__say", input: { text: "Hi! The task is an adder." } } }, { text: "Done." }] });
+    const first = sessionHarness(ws, await factoryFor(fake), "claude-fake-1");
+    await first.session.start();
+    await waitFor(() => first.statuses.at(-1) === "idle" && fake!.toolResults.length >= 1, 60_000, "first turn");
+    const handle = first.session.resumeHandle();
+    expect(handle).toMatchObject({ sessionId: expect.any(String) });
+    await first.session.dispose();
+
+    const second = sessionHarness(ws, await factoryFor(fake), "claude-fake-1");
+    expect(await second.session.resume(handle, "unused summary")).toBe("resumed");
+    const before = fake.mainRequests().length;
+    second.session.utterance("what was the task?");
+    await waitFor(() => fake!.mainRequests().length > before && second.statuses.at(-1) === "idle", 60_000, "resumed turn");
+    const messages = JSON.stringify(fake.mainRequests().at(-1)!.body.messages);
+    expect(messages).toContain("Hi! The task is an adder.");
+    expect(messages).toContain("what was the task?");
+    expect(messages).not.toContain("unused summary");
+    await second.session.dispose();
   }, 120_000);
 });

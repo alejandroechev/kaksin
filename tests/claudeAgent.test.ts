@@ -1,7 +1,7 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { CLAUDE_DISALLOWED_TOOLS, CLAUDE_TOOL_TIMEOUT_MS, claudeEnv, createClaudeAgentFactory, type ClaudeSdk } from "../src/server/agent/claudeAgent";
-import type { AgentHooks } from "../src/server/agent/types";
+import { ResumeUnavailable, type AgentHooks } from "../src/server/agent/types";
 
 const WS = path.resolve(".test-workspaces/claude-unit");
 
@@ -93,6 +93,37 @@ async function start(cfg: Partial<Parameters<typeof createClaudeAgentFactory>[0]
   const agent = await factory.create({ workspace: WS, model: "claude-sonnet-5-5", hooks: h });
   return { f, h, log, agent, options: f.calls[0]!.options, factory };
 }
+
+describe("Claude Agent SDK backend: resume", () => {
+  it("sessions persist; the handle is Claude Code's session id; resuming passes it as `resume`", async () => {
+    const { f, agent, options, h } = await start();
+    expect(options.persistSession).toBe(true);
+    expect(options.resume).toBeUndefined();
+    expect(agent.resumeHandle!()).toBeUndefined();
+    f.emit({ type: "system", subtype: "init", session_id: "sess-123", mcp_servers: [] });
+    await tick();
+    expect(agent.resumeHandle!()).toEqual({ sessionId: "sess-123" });
+    const seen: string[] = [];
+    const g = fakeSdk();
+    const factory = createClaudeAgentFactory(
+      { provider: "anthropic", model: "m", settings: { apiKey: "k" }, extraEnv: { CLAUDE_CONFIG_DIR: "/cfg" } },
+      { sdk: g.sdk, sessionExists: async (dir, id) => (seen.push(`${dir}:${id}`), true) },
+    );
+    const resumed = await factory.create({ workspace: WS, model: "m", hooks: h, resume: { sessionId: "sess-123" } });
+    expect(g.calls[0]!.options.resume).toBe("sess-123");
+    expect(seen).toEqual(["/cfg:sess-123"]);
+    expect(resumed.resumeHandle!()).toEqual({ sessionId: "sess-123" });
+  });
+
+  it("a session Claude Code no longer has (or a bad handle) can't be resumed", async () => {
+    const { h } = hooks();
+    const g = fakeSdk();
+    const factory = createClaudeAgentFactory({ provider: "anthropic", model: "m", settings: { apiKey: "k" } }, { sdk: g.sdk, sessionExists: async () => false });
+    await expect(factory.create({ workspace: WS, model: "m", hooks: h, resume: { sessionId: "gone" } })).rejects.toThrow(ResumeUnavailable);
+    await expect(factory.create({ workspace: WS, model: "m", hooks: h, resume: 42 })).rejects.toThrow(ResumeUnavailable);
+    expect(g.calls.length).toBe(0);
+  });
+});
 
 describe("Claude Agent SDK backend: what the session may use", () => {
   it("only Read/Glob/Grep built in, PairPilot's tools from the in-process MCP server, everything else disallowed", async () => {

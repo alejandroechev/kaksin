@@ -5,9 +5,9 @@ import { PauseGate, realClock, type Clock } from "../src/server/core/clock";
 
 /** Real time, but 20x faster, so reading-time delays don't slow the tests down. */
 const fastClock: Clock = { now: () => Date.now(), sleep: (ms, signal) => realClock.sleep(ms / 20, signal) };
-import { PairSession, navigatorPrompt } from "../src/server/session";
+import { PairSession, navigatorPrompt, transcriptSummary } from "../src/server/session";
 import { FAKE_FIZZBUZZ, FakeAgent, interruptionWords } from "../src/server/agent/fakeAgent";
-import type { AgentFactory } from "../src/server/agent/types";
+import { ResumeUnavailable, type AgentFactory } from "../src/server/agent/types";
 import type { AgentStatus, ServerMessage, Settings, TranscriptRole } from "../src/shared/protocol";
 
 const ROOT = path.resolve(".test-workspaces");
@@ -37,7 +37,7 @@ function harness(settings: Settings) {
     shutdown: async () => {},
   };
   const session = new PairSession({
-    info: { workspace: ws, workspaceLabel: ws, model: "fake", task: "fizzbuzz", agentKind: "fake" },
+    info: { id: "test-session", title: "test", workspace: ws, workspaceLabel: ws, model: "fake", task: "fizzbuzz", agentKind: "fake" },
     factory,
     gate: new PauseGate(),
     settings: () => settings,
@@ -167,5 +167,99 @@ describe("helpers", () => {
   });
   it("navigatorPrompt quotes the utterance", () => {
     expect(navigatorPrompt("hi")).toBe('The navigator says: "hi"');
+  });
+});
+
+describe("resuming a stored session", () => {
+  function resumable(opts: { resumeFails?: boolean } = {}) {
+    const prompts: string[] = [];
+    const created: unknown[] = [];
+    const transcript: Array<{ role: TranscriptRole; text: string }> = [];
+    const statuses: AgentStatus[] = [];
+    const factory: AgentFactory = {
+      kind: "api",
+      defaultModel: "m",
+      listModels: async () => [],
+      create: async (o) => {
+        if (o.resume !== undefined && opts.resumeFails) throw new ResumeUnavailable("session expired");
+        created.push(o.resume);
+        return {
+          kind: "api",
+          send: async (p: string) => {
+            prompts.push(p);
+            setTimeout(() => o.hooks.onTurnEnd(), 5);
+          },
+          abort: async () => {},
+          dispose: async () => {},
+          resumeHandle: () => ({ history: prompts.length }),
+        };
+      },
+      shutdown: async () => {},
+    };
+    const session = new PairSession({
+      info: { id: "test-session", title: "test", workspace: ws, workspaceLabel: ws, model: "m", task: "an adder", agentKind: "api" },
+      factory,
+      gate: new PauseGate(),
+      settings: () => ({ speed: 0, muted: true }),
+      hasListeners: () => false,
+      clock: fastClock,
+      ui: { broadcast: () => {}, setStatus: (s) => statuses.push(s), transcript: (role, text) => transcript.push({ role, text }), filesChanged: () => {} },
+    });
+    return { session, prompts, created, transcript, statuses };
+  }
+
+  it("continues the backend's conversation: no task prompt is re-sent; the next words go straight to it", async () => {
+    const r = resumable();
+    expect(r.session.live).toBe(false);
+    expect(await r.session.resume({ history: 3 }, "SUMMARY")).toBe("resumed");
+    expect(r.session.live).toBe(true);
+    expect(r.created).toEqual([{ history: 3 }]);
+    expect(r.prompts).toEqual([]);
+    r.session.utterance("what was the task?");
+    await waitFor(() => r.prompts.length === 1);
+    expect(r.prompts[0]).toBe(navigatorPrompt("what was the task?"));
+    expect(r.session.resumeHandle()).toEqual({ history: 1 });
+  });
+
+  it("when the backend can't resume: a fresh one, told the summary with the next words, and Chat says so", async () => {
+    const r = resumable({ resumeFails: true });
+    expect(await r.session.resume({ id: "x" }, "SUMMARY OF EARLIER")).toBe("fresh");
+    expect(r.created).toEqual([undefined]);
+    expect(r.transcript.at(-1)!.text).toMatch(/couldn't continue the earlier .*session expired.*summary/i);
+    r.session.utterance("keep going");
+    r.session.utterance("and then?");
+    await waitFor(() => r.prompts.length === 2);
+    expect(r.prompts[0]).toContain("SUMMARY OF EARLIER");
+    expect(r.prompts[0]).toContain(navigatorPrompt("keep going"));
+    expect(r.prompts[1]).not.toContain("SUMMARY OF EARLIER");
+  });
+
+  it("no handle at all (e.g. the session never got going): fresh, with the summary", async () => {
+    const r = resumable();
+    expect(await r.session.resume(undefined, "S")).toBe("fresh");
+  });
+
+  it("the summary carries the task, the conversation's gist (most recent last) and is capped", () => {
+    const entries = [
+      { id: 1, role: "navigator" as const, text: "Build an adder", ts: 1 },
+      { id: 2, role: "agent" as const, text: "Hi! Let's build it.", ts: 2 },
+      { id: 3, role: "tool" as const, text: "🔍 view add.js", ts: 3 },
+      { id: 4, role: "system" as const, text: "Session started in ~/x", ts: 4 },
+      ...Array.from({ length: 400 }, (_, i) => ({ id: 10 + i, role: "agent" as const, text: `sentence ${i} ${"z".repeat(50)}`, ts: 10 + i })),
+    ];
+    const s = transcriptSummary("Build an adder", entries, ["add.js"]);
+    expect(s).toContain('The task was: "Build an adder"');
+    expect(s).toContain("Workspace files: add.js");
+    expect(s).toContain("sentence 399");
+    expect(s).not.toContain("Session started");
+    expect(s.length).toBeLessThan(10_000);
+  });
+
+  it("the fake driver resumes as a conversation that already began", async () => {
+    const { session, messages } = harness({ speed: 0, muted: true });
+    expect(await session.resume({ turns: 1 }, "S")).toBe("resumed");
+    session.utterance("hello again");
+    await waitFor(() => messages.some((m) => m.type === "tool_result" && m.result.startsWith("said")));
+    expect(session.resumeHandle()).toEqual({ turns: 2 });
   });
 });

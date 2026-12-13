@@ -116,4 +116,24 @@ describe("OpenAI Agents SDK: the rewind hold", () => {
     expect(fake.toolResults[0]!.text).toMatch(/^ABORTED/);
     await h.session.dispose();
   }, 60_000);
+
+  it("resume: a new session continues the stored history through the real SDK (a JSON round trip)", async () => {
+    fake = await startFakeOpenAI({ script: [{ tool: { name: "say", input: { text: "Hi! The task is an adder." } } }, { text: "Done." }] });
+    ws = await makeWorkspace("oai-resume");
+    const factory = () => createOpenAIAgentFactory({ provider: "compatible", model: "gpt-fake-1", settings: { baseUrl: fake!.url } });
+    const first = sessionHarness(ws, factory(), "gpt-fake-1");
+    await first.session.start();
+    await waitFor(() => first.statuses.at(-1) === "idle" && fake!.toolResults.length >= 1, 20_000, "first turn");
+    const handle = JSON.parse(JSON.stringify(first.session.resumeHandle()));
+    await first.session.dispose();
+    const second = sessionHarness(ws, factory(), "gpt-fake-1");
+    expect(await second.session.resume(handle, "unused summary")).toBe("resumed");
+    const before = fake.mainRequests().length;
+    second.session.utterance("what was the task?");
+    await waitFor(() => fake!.mainRequests().length > before && second.statuses.at(-1) === "idle", 20_000, "resumed turn");
+    const body = JSON.stringify(fake.mainRequests().at(-1)!.body);
+    expect(body).toContain("Hi! The task is an adder.");
+    expect(body).toContain("what was the task?");
+    await second.session.dispose();
+  }, 60_000);
 });

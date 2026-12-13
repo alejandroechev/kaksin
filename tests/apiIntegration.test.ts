@@ -133,6 +133,25 @@ describe.each(Object.keys(fakes))("LLM API mode against a fake server — %s", (
     expect(fake.results()[0]).toMatch(/^ABORTED/);
     await h.session.dispose();
   }, 60_000);
+  it("resume: after the session ends, a new one continues the stored conversation (a JSON round trip)", async () => {
+    fake = await fakes[name]!([{ tool: { name: "say", input: { text: "Hi! The task is an adder." } } }, { text: "Done." }]);
+    ws = await makeWorkspace(`api-resume-${fake.provider}`);
+    const first = sessionHarness(ws, factoryFor(fake), "fake-model");
+    await first.session.start();
+    await waitFor(() => first.statuses.at(-1) === "idle" && fake!.results().length >= 1, 20_000, "first turn");
+    const handle = JSON.parse(JSON.stringify(first.session.resumeHandle()));
+    await first.session.dispose();
+    const second = sessionHarness(ws, factoryFor(fake), "fake-model");
+    expect(await second.session.resume(handle, "unused summary")).toBe("resumed");
+    const before = fake.requests().length;
+    second.session.utterance("what was the task?");
+    await waitFor(() => fake!.requests().length > before && second.statuses.at(-1) === "idle", 20_000, "resumed turn");
+    const body = JSON.stringify(fake.requests().at(-1)!.body);
+    expect(body).toContain("Hi! The task is an adder.");
+    expect(body).toContain("what was the task?");
+    expect(body).not.toContain("unused summary");
+    await second.session.dispose();
+  }, 60_000);
 });
 
 describe("LLM API mode: an interruption while typing", () => {

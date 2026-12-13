@@ -1,7 +1,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createApiAgentFactory, pickApiModel, API_TOOL_NAMES } from "../src/server/agent/apiAgent";
+import { createApiAgentFactory, pickApiModel, API_TOOL_NAMES, restoreApiHistory, trimApiHistory } from "../src/server/agent/apiAgent";
+import { ResumeUnavailable } from "../src/server/agent/types";
+import type { ApiMessage } from "../src/server/agent/llmApi";
 import type { ApiReply, CompleteRequest, LlmClient } from "../src/server/agent/llmApi";
 import { NOT_READ } from "../src/server/agent/gating";
 import { ABORTED_RESULT } from "../src/server/tools/toolHost";
@@ -68,10 +70,10 @@ const waitFor = async (cond: () => boolean, ms = 3000) => {
   }
 };
 
-async function agentWith(replies: Parameters<typeof stubClient>[0], h: AgentHooks, provider: "anthropic" | "ollama" = "anthropic"): Promise<{ agent: DriverAgent; requests: CompleteRequest[] }> {
+async function agentWith(replies: Parameters<typeof stubClient>[0], h: AgentHooks, provider: "anthropic" | "ollama" = "anthropic", resume?: unknown): Promise<{ agent: DriverAgent; requests: CompleteRequest[] }> {
   const { client, requests } = stubClient(replies);
   const factory = createApiAgentFactory({ provider, model: "m1", settings: { apiKey: "k" } }, { client: () => client });
-  const agent = await factory.create({ workspace: ws, model: "m1", hooks: h });
+  const agent = await factory.create({ workspace: ws, model: "m1", hooks: h, ...(resume !== undefined ? { resume } : {}) });
   return { agent, requests };
 }
 
@@ -202,6 +204,50 @@ describe("LLM API mode: the agent loop", () => {
       { role: "user", text: "a" },
       { role: "user", text: "b" },
     ]);
+  });
+});
+
+describe("LLM API mode: resume", () => {
+  it("the resume handle is the conversation; a new agent created from it continues it", async () => {
+    const one = hooks();
+    const first = await agentWith([{ text: "", calls: [call("1", "say", { text: "hi" })] }, { text: "Done.", calls: [] }], one.h);
+    await first.agent.send("build it");
+    await waitFor(() => one.log.includes("turnEnd"));
+    const handle = JSON.parse(JSON.stringify(first.agent.resumeHandle!()));
+    expect(handle.map((m: ApiMessage) => m.role)).toEqual(["user", "assistant", "tool", "assistant"]);
+    const two = hooks();
+    const second = await agentWith([{ text: "Sure.", calls: [] }], two.h, "anthropic", handle);
+    await second.agent.send("what was the task?");
+    await waitFor(() => two.log.includes("turnEnd"));
+    expect(second.requests[0]!.messages.map((m) => m.role)).toEqual(["user", "assistant", "tool", "assistant", "user"]);
+    expect(second.requests[0]!.messages[0]).toEqual({ role: "user", text: "build it" });
+  });
+
+  it("a history cut off mid-turn gets its dangling tool calls answered ABORTED", () => {
+    const cut: ApiMessage[] = [
+      { role: "user", text: "go" },
+      { role: "assistant", text: "", calls: [call("1", "say", { text: "a" }), call("2", "type_code", {})] },
+    ];
+    expect(restoreApiHistory(cut)).toEqual([...cut, { role: "tool", results: [{ id: "1", name: "say", output: ABORTED_RESULT }, { id: "2", name: "type_code", output: ABORTED_RESULT }] }]);
+    const partial: ApiMessage[] = [...cut, { role: "tool", results: [{ id: "1", name: "say", output: "said" }] }];
+    expect((restoreApiHistory(partial).at(-1) as any).results.map((r: any) => r.output)).toEqual(["said", ABORTED_RESULT]);
+  });
+
+  it("an unusable handle can't be resumed", async () => {
+    expect(() => restoreApiHistory({ nope: 1 })).toThrow(ResumeUnavailable);
+    expect(() => restoreApiHistory([{ role: "robot" }])).toThrow(ResumeUnavailable);
+    const { h } = hooks();
+    await expect(agentWith([], h, "anthropic", "garbage")).rejects.toThrow(ResumeUnavailable);
+  });
+
+  it("a long history is trimmed from the front to whole turns that start with the navigator", () => {
+    const big: ApiMessage[] = [];
+    for (let i = 0; i < 50; i++) big.push({ role: "user", text: `turn ${i} ${"x".repeat(1000)}` }, { role: "assistant", text: "ok", calls: [] });
+    const t = trimApiHistory(big, 10_000);
+    expect(JSON.stringify(t).length).toBeLessThanOrEqual(10_000);
+    expect(t[0]).toMatchObject({ role: "user" });
+    expect((t.at(-1) as any).text).toBe("ok");
+    expect((t[0] as any).text).toMatch(/^turn 4\d/);
   });
 });
 

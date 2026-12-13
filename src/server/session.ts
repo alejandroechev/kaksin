@@ -2,8 +2,9 @@ import { InterruptRouter } from "./core/router";
 import { realClock, type Clock, type PauseGate } from "./core/clock";
 import { SpeechCoordinator } from "./tools/speech";
 import { ToolHost, type UiPort } from "./tools/toolHost";
-import type { AgentFactory, DriverAgent } from "./agent/types";
-import type { ServerMessage, SessionInfo, Settings } from "../shared/protocol";
+import { ResumeUnavailable, type AgentFactory, type AgentHooks, type DriverAgent } from "./agent/types";
+import type { ServerMessage, SessionInfo, Settings, TranscriptEntry } from "../shared/protocol";
+import { AGENT_LABELS } from "../shared/agents";
 
 export interface PairSessionDeps {
   info: SessionInfo;
@@ -22,6 +23,28 @@ export function navigatorPrompt(text: string): string {
 
 export function taskPrompt(task: string): string {
   return `New pairing session. The navigator wants to build: "${task}". The workspace is your current working directory. Greet them briefly with say, then start driving in small steps.`;
+}
+
+const SUMMARY_ROLES: Partial<Record<TranscriptEntry["role"], string>> = { navigator: "Navigator", agent: "You said", note: "You wrote", tool: "Tool", interrupt: "Navigator (interrupting)", warning: "Warning" };
+
+/**
+ * What a fresh driver is told when an earlier conversation can't be resumed: the task,
+ * the files, and the transcript's gist (most recent last), capped to `maxChars`.
+ */
+export function transcriptSummary(task: string, transcript: readonly TranscriptEntry[], files: readonly string[] = [], maxChars = 8000): string {
+  const head = `[Resumed session] You are continuing an earlier pairing session, but your earlier conversation could not be restored. The task was: "${task}".${files.length ? ` Workspace files: ${files.slice(0, 50).join(", ")}.` : ""} What happened so far (oldest first, earlier parts may be cut):`;
+  const lines: string[] = [];
+  let used = head.length;
+  for (let i = transcript.length - 1; i >= 0; i--) {
+    const e = transcript[i]!;
+    const who = SUMMARY_ROLES[e.role];
+    if (!who) continue;
+    const line = `- ${who}: ${e.text.replace(/\s+/g, " ").slice(0, 400)}`;
+    if (used + line.length + 1 > maxChars) break;
+    lines.unshift(line);
+    used += line.length + 1;
+  }
+  return `${head}\n${lines.join("\n")}\nRead the workspace files if you need the details, then continue with the navigator's message below.`;
 }
 
 /** One pairing session: a driver agent + its tools + the interruption router. */
@@ -59,30 +82,76 @@ export class PairSession {
     return this.deps.info;
   }
 
+  /** Prepended (once) to the next prompt: a fresh driver's summary of the earlier conversation. */
+  private preamble: string | undefined;
+
+  /** The backend exists (started or resumed). */
+  get live(): boolean {
+    return !!this.agent && !this.disposed;
+  }
+
   async start(): Promise<void> {
+    this.disposed = false;
+    this.agent = await this.deps.factory.create(this.createOptions());
+    this.router.turnStarted();
+    this.sendToAgent(taskPrompt(this.deps.info.task));
+  }
+
+  /**
+   * Re-creates the backend for a stored session: it continues the conversation from
+   * `handle` ("resumed"), or, when it can't, starts fresh and is told `summary` with the
+   * navigator's next words ("fresh"). Nothing is sent until the navigator speaks.
+   */
+  async resume(handle: unknown, summary: string): Promise<"resumed" | "fresh"> {
+    // The session may have ended earlier (its backend disposed): it continues with a new one.
+    this.disposed = false;
+    if (handle !== undefined && handle !== null) {
+      try {
+        this.agent = await this.deps.factory.create({ ...this.createOptions(), resume: handle });
+        return "resumed";
+      } catch (e) {
+        if (!(e instanceof ResumeUnavailable)) throw e;
+        this.deps.ui.transcript("system", `The driver couldn't continue the earlier ${AGENT_LABELS[this.deps.factory.kind]} conversation (${e.message}). It starts fresh, with a summary of this session.`);
+      }
+    }
+    this.agent = await this.deps.factory.create(this.createOptions());
+    this.preamble = summary;
+    return "fresh";
+  }
+
+  /** What to store to continue the conversation later. */
+  resumeHandle(): unknown {
+    return this.agent?.resumeHandle?.();
+  }
+
+  /** Each backend gets its own generation: a disposed one's late callbacks are ignored. */
+  private generation = 0;
+
+  private createOptions(): { workspace: string; model: string; hooks: AgentHooks } {
     const { ui } = this.deps;
-    this.agent = await this.deps.factory.create({
+    const gen = ++this.generation;
+    const current = () => gen === this.generation && !this.disposed;
+    return {
       workspace: this.deps.info.workspace,
       model: this.deps.info.model,
       hooks: {
         tools: this.tools,
         onTurnEnd: () => {
-          if (this.disposed) return;
+          if (!current()) return;
           this.turnActive = false;
           clearTimeout(this.stopTimer);
           this.router.turnEnded();
           if (this.router.state === "idle") ui.setStatus("idle");
         },
-        onText: (text) => ui.transcript("note", text),
-        onToolNote: (text) => ui.transcript("tool", text),
+        onText: (text) => current() && ui.transcript("note", text),
+        onToolNote: (text) => current() && ui.transcript("tool", text),
         onError: (message) => {
+          if (!current()) return;
           ui.transcript("system", `Agent error: ${message}`);
           ui.broadcast({ type: "error", message });
         },
       },
-    });
-    this.router.turnStarted();
-    this.sendToAgent(taskPrompt(this.deps.info.task));
+    };
   }
 
   /**
@@ -133,9 +202,11 @@ export class PairSession {
     await this.agent?.dispose();
   }
 
-  private sendToAgent(prompt: string): void {
+  private sendToAgent(text: string): void {
     const agent = this.agent;
     if (!agent) return;
+    const prompt = this.preamble ? `${this.preamble}\n\n${text}` : text;
+    this.preamble = undefined;
     this.turnActive = true;
     this.deps.ui.setStatus("thinking");
     agent.send(prompt).catch((e: Error) => {

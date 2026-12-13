@@ -1,4 +1,4 @@
-import type { AgentCreateOptions, AgentFactory, DriverAgent } from "./types";
+import { ResumeUnavailable, type AgentCreateOptions, type AgentFactory, type DriverAgent } from "./types";
 import type { ToolHost } from "../tools/toolHost";
 import { stripContext } from "../../shared/context";
 
@@ -71,6 +71,12 @@ export class FakeAgent implements DriverAgent {
 
   constructor(private readonly opts: AgentCreateOptions, private readonly thinkMs = 250) {
     lastFakeAgent = this;
+    // Resumed: the scripted first turn already happened; it replies from now on.
+    if (opts.resume !== undefined) {
+      const turns = (opts.resume as { turns?: unknown } | null)?.turns;
+      if (typeof turns !== "number") throw new ResumeUnavailable("The stored fake driver state isn't usable.");
+      this.turns = Math.max(1, turns);
+    }
   }
 
   private get tools(): ToolHost {
@@ -98,6 +104,10 @@ export class FakeAgent implements DriverAgent {
 
   async abort(): Promise<void> {
     this.aborted = true;
+  }
+
+  resumeHandle(): { turns: number } {
+    return { turns: this.turns };
   }
 
   async dispose(): Promise<void> {

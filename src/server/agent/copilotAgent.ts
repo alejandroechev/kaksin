@@ -1,6 +1,6 @@
 import { CopilotClient, defineTool, type CopilotSession } from "@github/copilot-sdk";
 import { z } from "zod";
-import type { AgentCreateOptions, AgentFactory, DriverAgent } from "./types";
+import { ResumeUnavailable, type AgentCreateOptions, type AgentFactory, type DriverAgent } from "./types";
 import { DRIVER_SYSTEM_PROMPT } from "./systemPrompt";
 import { CUSTOM_TOOLS, READ_ONLY_BUILTINS, permissionDecision, postToolUseGate, preToolUseDecision, readIdCorrelator } from "./gating";
 import { CUSTOM_TOOL_SPECS } from "./toolSpecs";
@@ -80,6 +80,11 @@ class CopilotAgent implements DriverAgent {
     await this.session.abort();
   }
 
+  resumeHandle(): { sessionId: string } | undefined {
+    const id = this.session.sessionId;
+    return id ? { sessionId: id } : undefined;
+  }
+
   async dispose(): Promise<void> {
     this.disposed = true;
     try {
@@ -91,51 +96,76 @@ class CopilotAgent implements DriverAgent {
   }
 }
 
-export const copilotAgentFactory: AgentFactory = {
-  kind: "copilot",
-  defaultModel: PREFERRED_MODEL,
-  async listModels(): Promise<ModelInfo[]> {
-    const client = await getClient();
-    const models = await client.listModels();
-    return models
-      .filter((m) => !m.policy || (m.policy as { state?: string }).state !== "disabled")
-      .map((m) => ({ id: m.id, name: m.name ?? m.id }));
-  },
-  async create(opts: AgentCreateOptions): Promise<DriverAgent> {
-    const client = await getClient();
-    const tools = opts.hooks.tools;
-    // Built-in reads are correlated pre → post by tool call id (in order, on runtimes without one).
-    const readId = readIdCorrelator();
-    const session = await client.createSession({
-      model: opts.model || PREFERRED_MODEL,
-      streaming: true,
-      workingDirectory: opts.workspace,
-      // Built-in reads wait until the navigator is at live (they're held while rewound).
-      onPermissionRequest: async (request) => traced(`permission ${request.kind}`, await permissionDecision(request.kind, () => tools.readPermission())),
-      hooks: {
-        // A read starts only at live and holds rewinds until its result is handed back, at live.
-        onPreToolUse: async (input) => traced(`preToolUse ${input.toolName}`, await preToolUseDecision(input.toolName, () => tools.readStart(readId(input.toolCallId, true)))),
-        onPostToolUse: (input) => postToolUseGate(input.toolName, () => tools.readEnd(readId(input.toolCallId, false))),
-        onPostToolUseFailure: (input) => postToolUseGate(input.toolName, () => tools.readEnd(readId(input.toolCallId, false))),
-      },
-      skipCustomInstructions: true,
-      enableSkills: false,
-      enableSessionStore: false,
-      mcpServers: {},
-      availableTools: [...READ_ONLY_BUILTINS, ...CUSTOM_TOOLS],
-      systemMessage: { mode: "append", content: DRIVER_SYSTEM_PROMPT },
-      tools: buildTools(opts),
-    });
-    return new CopilotAgent(session, opts);
-  },
-  async shutdown(): Promise<void> {
-    if (!sharedClient) return;
-    try {
-      const c = await sharedClient;
-      await c.stop();
-    } catch {
-      /* ignore */
-    }
-    sharedClient = undefined;
-  },
-};
+/** The parts of CopilotClient the factory uses (injectable for tests). */
+export interface CopilotClientLike {
+  listModels(): Promise<Array<{ id: string; name?: string; policy?: unknown }>>;
+  createSession(config: Parameters<CopilotClient["createSession"]>[0]): Promise<CopilotSession>;
+  resumeSession(id: string, config: Parameters<CopilotClient["resumeSession"]>[1]): Promise<CopilotSession>;
+  stop(): Promise<unknown>;
+}
+
+/** The session config, the same for a new session and a resumed one (the driver rules are re-supplied). */
+export function copilotSessionConfig(opts: AgentCreateOptions) {
+  const tools = opts.hooks.tools;
+  // Built-in reads are correlated pre → post by tool call id (in order, on runtimes without one).
+  const readId = readIdCorrelator();
+  return {
+    model: opts.model || PREFERRED_MODEL,
+    streaming: true,
+    workingDirectory: opts.workspace,
+    // Built-in reads wait until the navigator is at live (they're held while rewound).
+    onPermissionRequest: async (request: { kind: string }) => traced(`permission ${request.kind}`, await permissionDecision(request.kind, () => tools.readPermission())),
+    hooks: {
+      // A read starts only at live and holds rewinds until its result is handed back, at live.
+      onPreToolUse: async (input: { toolName: string; toolCallId?: string }) =>
+        traced(`preToolUse ${input.toolName}`, await preToolUseDecision(input.toolName, () => tools.readStart(readId(input.toolCallId, true)))),
+      onPostToolUse: (input: { toolName: string; toolCallId?: string }) => postToolUseGate(input.toolName, () => tools.readEnd(readId(input.toolCallId, false))),
+      onPostToolUseFailure: (input: { toolName: string; toolCallId?: string }) => postToolUseGate(input.toolName, () => tools.readEnd(readId(input.toolCallId, false))),
+    },
+    skipCustomInstructions: true,
+    enableSkills: false,
+    enableSessionStore: false,
+    mcpServers: {},
+    availableTools: [...READ_ONLY_BUILTINS, ...CUSTOM_TOOLS],
+    systemMessage: { mode: "append" as const, content: DRIVER_SYSTEM_PROMPT },
+    tools: buildTools(opts),
+  };
+}
+
+export function createCopilotAgentFactory(deps: { client?: () => Promise<CopilotClientLike> } = {}): AgentFactory {
+  const client = deps.client ?? (getClient as () => Promise<CopilotClientLike>);
+  return {
+    kind: "copilot",
+    defaultModel: PREFERRED_MODEL,
+    async listModels(): Promise<ModelInfo[]> {
+      const models = await (await client()).listModels();
+      return models.filter((m) => !m.policy || (m.policy as { state?: string }).state !== "disabled").map((m) => ({ id: m.id, name: m.name ?? m.id }));
+    },
+    async create(opts: AgentCreateOptions): Promise<DriverAgent> {
+      const c = await client();
+      const config = copilotSessionConfig(opts) as never;
+      if (opts.resume === undefined) return new CopilotAgent(await c.createSession(config), opts);
+      const id = (opts.resume as { sessionId?: unknown } | null)?.sessionId;
+      if (typeof id !== "string" || !id) throw new ResumeUnavailable("The stored Copilot session id isn't usable.");
+      let session: CopilotSession;
+      try {
+        session = await c.resumeSession(id, config);
+      } catch (e) {
+        throw new ResumeUnavailable(`Copilot couldn't resume session ${id}: ${(e as Error).message}`);
+      }
+      return new CopilotAgent(session, opts);
+    },
+    async shutdown(): Promise<void> {
+      if (deps.client || !sharedClient) return;
+      try {
+        const c = await sharedClient;
+        await c.stop();
+      } catch {
+        /* ignore */
+      }
+      sharedClient = undefined;
+    },
+  };
+}
+
+export const copilotAgentFactory: AgentFactory = createCopilotAgentFactory();

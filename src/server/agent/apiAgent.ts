@@ -1,6 +1,6 @@
 import type { ModelInfo } from "../../shared/protocol";
 import { RECOMMENDED_MODELS, type ProviderId } from "../../shared/agents";
-import type { AgentCreateOptions, AgentFactory, AgentHooks, DriverAgent } from "./types";
+import { ResumeUnavailable, type AgentCreateOptions, type AgentFactory, type AgentHooks, type DriverAgent } from "./types";
 import type { ProviderSettings } from "./agentSettings";
 import { z } from "zod";
 import { driverSystemPrompt } from "./systemPrompt";
@@ -43,6 +43,47 @@ export function pickApiModel(provider: ProviderId, models: readonly ModelInfo[],
   return models[0]?.id ?? rec[0] ?? "";
 }
 
+/** The stored history's budget (the session file caps handles at 4 MB). */
+export const API_HISTORY_MAX_BYTES = 2 * 1024 * 1024;
+
+const isMessage = (m: any): m is ApiMessage =>
+  !!m &&
+  ((m.role === "user" && typeof m.text === "string") ||
+    (m.role === "assistant" && typeof m.text === "string" && Array.isArray(m.calls)) ||
+    (m.role === "tool" && Array.isArray(m.results)));
+
+/**
+ * A stored conversation, ready to continue: tool calls a Stop or a restart cut off
+ * (no result recorded) are answered ABORTED, so the next request is valid.
+ */
+export function restoreApiHistory(handle: unknown): ApiMessage[] {
+  if (!Array.isArray(handle) || !handle.every(isMessage)) throw new ResumeUnavailable("The stored conversation isn't usable.");
+  const out: ApiMessage[] = [];
+  const msgs = handle as ApiMessage[];
+  for (let i = 0; i < msgs.length; i++) {
+    const m = msgs[i]!;
+    out.push(m);
+    if (m.role !== "assistant" || !m.calls.length) continue;
+    const next = msgs[i + 1];
+    const given = next?.role === "tool" ? next.results : [];
+    const results = m.calls.map((c) => given.find((r) => r.id === c.id) ?? { id: c.id, name: c.name, output: ABORTED_RESULT });
+    out.push({ role: "tool", results });
+    if (next?.role === "tool") i++;
+  }
+  return out;
+}
+
+/** Drops the oldest turns until the history fits `maxBytes`; it always starts with a navigator message. */
+export function trimApiHistory(history: ApiMessage[], maxBytes = API_HISTORY_MAX_BYTES): ApiMessage[] {
+  let start = 0;
+  const size = (from: number) => JSON.stringify(history.slice(from)).length;
+  while (start < history.length && size(start) > maxBytes) {
+    start++;
+    while (start < history.length && history[start]!.role !== "user") start++;
+  }
+  return history.slice(start);
+}
+
 class ApiAgent implements DriverAgent {
   readonly kind = "api" as const;
   private history: ApiMessage[] = [];
@@ -58,7 +99,9 @@ class ApiAgent implements DriverAgent {
     private readonly provider: ProviderId,
     private readonly workspace: string,
     private readonly hooks: AgentHooks,
+    restored: ApiMessage[] = [],
   ) {
+    this.history = restored;
     this.turns = new TurnTracker(() => {
       if (!this.disposed) hooks.onTurnEnd();
     });
@@ -128,6 +171,10 @@ class ApiAgent implements DriverAgent {
     await this.turns.abort(() => this.ac?.abort());
   }
 
+  resumeHandle(): ApiMessage[] {
+    return trimApiHistory(this.history);
+  }
+
   async dispose(): Promise<void> {
     this.disposed = true;
     this.ac?.abort();
@@ -151,7 +198,8 @@ export function createApiAgentFactory(cfg: ApiConfig, deps: { client?: (ep: ApiE
     async create(opts: AgentCreateOptions): Promise<DriverAgent> {
       const model = opts.model || defaultModel;
       if (!model) throw new Error("Choose a model first (Settings → Driver → Model).");
-      return new ApiAgent(makeClient(model), cfg.provider, opts.workspace, opts.hooks);
+      const restored = opts.resume === undefined ? [] : restoreApiHistory(opts.resume);
+      return new ApiAgent(makeClient(model), cfg.provider, opts.workspace, opts.hooks, restored);
     },
     async shutdown(): Promise<void> {},
   };

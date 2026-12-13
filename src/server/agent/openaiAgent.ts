@@ -1,5 +1,5 @@
 import type { ModelInfo } from "../../shared/protocol";
-import type { AgentCreateOptions, AgentFactory, AgentHooks, DriverAgent } from "./types";
+import { ResumeUnavailable, type AgentCreateOptions, type AgentFactory, type AgentHooks, type DriverAgent } from "./types";
 import type { ProviderSettings } from "./agentSettings";
 import { z } from "zod";
 import { driverSystemPrompt } from "./systemPrompt";
@@ -66,6 +66,20 @@ export function sanitizeHistory(items: any[]): any[] {
   return out;
 }
 
+/** The stored history's budget (the session file caps handles at 4 MB). */
+export const OPENAI_HISTORY_MAX_BYTES = 2 * 1024 * 1024;
+
+/** Drops the oldest items until the history fits `maxBytes`; it always starts with a navigator message. */
+export function trimOpenAIHistory(items: any[], maxBytes = OPENAI_HISTORY_MAX_BYTES): any[] {
+  let start = 0;
+  const size = (from: number) => JSON.stringify(items.slice(from)).length;
+  while (start < items.length && size(start) > maxBytes) {
+    start++;
+    while (start < items.length && items[start]?.role !== "user") start++;
+  }
+  return items.slice(start);
+}
+
 /**
  * Strict function tools (what OpenAI's API wants) can't have plain optional fields: each
  * becomes nullable ("null" means "not given"), and still optional when parsed, for
@@ -97,7 +111,9 @@ class OpenAIAgent implements DriverAgent {
     private readonly sdk: AgentsSdk,
     readonly agent: unknown,
     private readonly hooks: AgentHooks,
+    restored: any[] = [],
   ) {
+    this.history = restored;
     this.turns = new TurnTracker(() => {
       if (!this.disposed) hooks.onTurnEnd();
     });
@@ -109,6 +125,8 @@ class OpenAIAgent implements DriverAgent {
     const ac = new AbortController();
     this.ac = ac;
     const input = [...this.history, { role: "user", content: prompt }];
+    // A snapshot taken mid-turn (resumeHandle) includes the prompt.
+    this.history = input;
     void this.runTurn(input, ac);
   }
 
@@ -146,6 +164,10 @@ class OpenAIAgent implements DriverAgent {
 
   async abort(): Promise<void> {
     await this.turns.abort(() => this.ac?.abort());
+  }
+
+  resumeHandle(): any[] {
+    return trimOpenAIHistory(this.history);
   }
 
   async dispose(): Promise<void> {
@@ -217,7 +239,12 @@ export function createOpenAIAgentFactory(cfg: OpenAIConfig, deps: { sdk?: Agents
         tools,
         modelSettings: { parallelToolCalls: false },
       } as never);
-      return new OpenAIAgent(sdk, agent, opts.hooks);
+      let restored: any[] = [];
+      if (opts.resume !== undefined) {
+        if (!Array.isArray(opts.resume) || !opts.resume.every((i) => i && typeof i === "object")) throw new ResumeUnavailable("The stored conversation isn't usable.");
+        restored = sanitizeHistory(opts.resume);
+      }
+      return new OpenAIAgent(sdk, agent, opts.hooks, restored);
     },
     async shutdown(): Promise<void> {},
   };

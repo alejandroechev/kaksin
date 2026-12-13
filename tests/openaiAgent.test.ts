@@ -2,7 +2,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { createOpenAIAgentFactory, openaiClientOptions, pickOpenAIModel, sanitizeHistory, strictShape, type AgentsSdk } from "../src/server/agent/openaiAgent";
+import { createOpenAIAgentFactory, openaiClientOptions, pickOpenAIModel, sanitizeHistory, strictShape, trimOpenAIHistory, type AgentsSdk } from "../src/server/agent/openaiAgent";
+import { ResumeUnavailable } from "../src/server/agent/types";
 import { NOT_READ } from "../src/server/agent/gating";
 import type { AgentHooks } from "../src/server/agent/types";
 
@@ -189,6 +190,36 @@ describe("OpenAI Agents SDK backend: turns", () => {
     expect(input[2]).toMatchObject({ type: "function_call_result", callId: "c1", name: "say" });
     expect(input[3]).toEqual({ role: "user", content: "next" });
     release();
+  });
+
+  it("resume: the handle is the history; a resumed agent continues it, with cut-off calls answered ABORTED", async () => {
+    const f = fakeSdk(async function* (input) {
+      return { history: [...input, { type: "function_call", callId: "c9", name: "say", arguments: "{}", status: "completed" }] };
+    });
+    const { h } = hooks();
+    const factory = createOpenAIAgentFactory({ provider: "openai", model: "m", settings: { apiKey: "k" } }, { sdk: f.sdk, makeClient: () => ({}) as any });
+    const first = await factory.create({ workspace: ws, model: "m", hooks: h });
+    await first.send("build it");
+    await tick();
+    const handle = JSON.parse(JSON.stringify(first.resumeHandle!()));
+    expect(handle[0]).toEqual({ role: "user", content: "build it" });
+    const resumed = await factory.create({ workspace: ws, model: "m", hooks: h, resume: handle });
+    await resumed.send("what was the task?");
+    await tick();
+    const input = f.runs[1]!.input;
+    expect(input[0]).toEqual({ role: "user", content: "build it" });
+    expect(input[1]).toMatchObject({ type: "function_call", callId: "c9" });
+    expect(input[2]).toMatchObject({ type: "function_call_result", callId: "c9", output: { text: expect.stringMatching(/^ABORTED/) } });
+    expect(input.at(-1)).toEqual({ role: "user", content: "what was the task?" });
+    await expect(factory.create({ workspace: ws, model: "m", hooks: h, resume: "nope" })).rejects.toThrow(ResumeUnavailable);
+  });
+
+  it("a long history is trimmed from the front, starting at a navigator message", () => {
+    const items: any[] = [];
+    for (let i = 0; i < 40; i++) items.push({ role: "user", content: `t${i} ${"x".repeat(1000)}` }, { type: "message", role: "assistant", content: [] });
+    const t = trimOpenAIHistory(items, 8000);
+    expect(JSON.stringify(t).length).toBeLessThanOrEqual(8000);
+    expect(t[0].role).toBe("user");
   });
 
   it("a failed run reports the provider's error text", async () => {

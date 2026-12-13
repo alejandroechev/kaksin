@@ -22,7 +22,7 @@ export function sessionHarness(ws: string, factory: AgentFactory, model: string,
   const statuses: AgentStatus[] = [];
   const gate = new PauseGate();
   const session = new PairSession({
-    info: { workspace: ws, workspaceLabel: ws, model, task: "an adder", agentKind: factory.kind },
+    info: { id: "test-session", title: "test", workspace: ws, workspaceLabel: ws, model, task: "an adder", agentKind: factory.kind },
     factory,
     gate,
     settings: () => ({ speed: opts.speed ?? 0, muted: true }),

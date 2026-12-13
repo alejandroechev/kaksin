@@ -18,6 +18,17 @@ export interface AgentCreateOptions {
   workspace: string;
   model: string;
   hooks: AgentHooks;
+  /**
+   * Continue an earlier conversation: what {@link DriverAgent.resumeHandle} returned
+   * (a backend session id, or the history). Throws {@link ResumeUnavailable} when it
+   * can't (the session expired, the handle is unusable).
+   */
+  resume?: unknown;
+}
+
+/** The backend can't continue that conversation: start fresh (from a summary) instead. */
+export class ResumeUnavailable extends Error {
+  override name = "ResumeUnavailable";
 }
 
 /** The driver. Implemented by the LLM API loop, the Copilot SDK, Claude Agent SDK and OpenAI Agents SDK adapters, and by the scripted FakeAgent. */
@@ -28,6 +39,8 @@ export interface DriverAgent {
   /** Abort the current turn. */
   abort(): Promise<void>;
   dispose(): Promise<void>;
+  /** What to store to continue this conversation later (JSON-serialisable); undefined: nothing yet. */
+  resumeHandle?(): unknown;
 }
 
 export interface AgentFactory {

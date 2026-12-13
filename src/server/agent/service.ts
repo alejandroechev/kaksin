@@ -1,4 +1,4 @@
-import type { AgentChoice, AgentSetupState, AgentTestResult } from "../../shared/agents";
+import type { AgentChoice, AgentSelection, AgentSetupState, AgentTestResult } from "../../shared/agents";
 import type { AgentFactory } from "./types";
 import type { AgentSettings, ResolvedAgent } from "./agentSettings";
 import type { Detection } from "./detect";
@@ -100,6 +100,12 @@ export class AgentService {
       clearTimeout(timer);
       if (factory !== this.current && factory.kind !== "copilot" && factory.kind !== "fake") await factory.shutdown().catch(() => undefined);
     }
+  }
+
+  /** The backend for a stored session's own SDK, provider and model (with this provider's current settings and key). */
+  buildFor(sel: AgentSelection): AgentFactory {
+    if (sel.agent === "fake") return this.build({ ...sel, settings: {} });
+    return this.build({ ...sel, settings: this.settings.settingsFor(sel.provider) });
   }
 
   /** Back to first run: the saved choice and keys are forgotten. */

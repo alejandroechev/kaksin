@@ -1,6 +1,8 @@
+import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import type { ModelInfo } from "../../shared/protocol";
-import type { AgentCreateOptions, AgentFactory, AgentHooks, DriverAgent } from "./types";
+import { ResumeUnavailable, type AgentCreateOptions, type AgentFactory, type AgentHooks, type DriverAgent } from "./types";
 import type { ProviderSettings } from "./agentSettings";
 import { driverSystemPrompt } from "./systemPrompt";
 import { CUSTOM_TOOL_SPECS } from "./toolSpecs";
@@ -116,14 +118,42 @@ export function readNote(workspace: string, toolName: string, input: unknown): s
   return `🔍 ${toolName} ${target}`.trim();
 }
 
+/** Claude Code's config directory (its sessions live in <dir>/projects/<project>/<id>.jsonl). */
+export function claudeConfigDir(cfg: ClaudeConfig, env: Record<string, string | undefined> = process.env): string {
+  return cfg.extraEnv?.CLAUDE_CONFIG_DIR ?? env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), ".claude");
+}
+
+/** Does Claude Code still have session `id` (any project)? */
+export async function claudeSessionExists(configDir: string, id: string): Promise<boolean> {
+  if (!/^[\w-]+$/.test(id)) return false;
+  let projects: string[];
+  try {
+    projects = await fs.readdir(path.join(configDir, "projects"));
+  } catch {
+    return false;
+  }
+  for (const p of projects) {
+    if (
+      await fs
+        .access(path.join(configDir, "projects", p, `${id}.jsonl`))
+        .then(() => true)
+        .catch(() => false)
+    )
+      return true;
+  }
+  return false;
+}
+
 class ClaudeAgent implements DriverAgent {
   readonly kind = "claude" as const;
   private readonly input = new InputQueue<any>();
   private readonly turns: TurnTracker;
   private readonly q: ReturnType<ClaudeSdk["query"]>;
   private disposed = false;
+  private sessionId: string | undefined;
 
   constructor(sdk: ClaudeSdk, options: Record<string, unknown>, private readonly hooks: AgentHooks) {
+    this.sessionId = typeof options.resume === "string" ? options.resume : undefined;
     this.turns = new TurnTracker(() => {
       if (!this.disposed) hooks.onTurnEnd();
     });
@@ -145,6 +175,7 @@ class ClaudeAgent implements DriverAgent {
   }
 
   private handle(m: any): void {
+    if (typeof m?.session_id === "string" && m.session_id) this.sessionId = m.session_id;
     if (m.type === "assistant" && m.parent_tool_use_id === null) {
       for (const block of m.message?.content ?? []) {
         if (block.type === "text" && block.text?.trim()) this.hooks.onText(block.text.trim());
@@ -174,6 +205,10 @@ class ClaudeAgent implements DriverAgent {
     await this.turns.abort(() => this.q.interrupt());
   }
 
+  resumeHandle(): { sessionId: string } | undefined {
+    return this.sessionId ? { sessionId: this.sessionId } : undefined;
+  }
+
   async dispose(): Promise<void> {
     this.disposed = true;
     this.input.close();
@@ -185,7 +220,7 @@ class ClaudeAgent implements DriverAgent {
   }
 }
 
-export function createClaudeAgentFactory(cfg: ClaudeConfig, deps: { sdk?: ClaudeSdk; fetch?: typeof fetch } = {}): AgentFactory {
+export function createClaudeAgentFactory(cfg: ClaudeConfig, deps: { sdk?: ClaudeSdk; fetch?: typeof fetch; sessionExists?: (configDir: string, id: string) => Promise<boolean> } = {}): AgentFactory {
   const loadSdk = async (): Promise<ClaudeSdk> => deps.sdk ?? (await import("@anthropic-ai/claude-agent-sdk"));
   const doFetch = deps.fetch ?? fetch;
   const defaultModel = cfg.model || (cfg.provider === "anthropic" ? CLAUDE_API_MODELS[0]!.id : CLAUDE_ALIASES[0]!.id);
@@ -211,6 +246,13 @@ export function createClaudeAgentFactory(cfg: ClaudeConfig, deps: { sdk?: Claude
       return ((body?.data ?? []) as { id: string; display_name?: string }[]).map((m) => ({ id: m.id, name: m.display_name ?? m.id }));
     },
     async create(opts: AgentCreateOptions): Promise<DriverAgent> {
+      let resume: string | undefined;
+      if (opts.resume !== undefined) {
+        const id = (opts.resume as { sessionId?: unknown } | null)?.sessionId;
+        if (typeof id !== "string" || !id) throw new ResumeUnavailable("The stored Claude Code session id isn't usable.");
+        if (!(await (deps.sessionExists ?? claudeSessionExists)(claudeConfigDir(cfg), id))) throw new ResumeUnavailable(`Claude Code no longer has session ${id}.`);
+        resume = id;
+      }
       const sdk = await loadSdk();
       const host = opts.hooks.tools;
       const server = sdk.createSdkMcpServer({
@@ -236,7 +278,9 @@ export function createClaudeAgentFactory(cfg: ClaudeConfig, deps: { sdk?: Claude
         disallowedTools: CLAUDE_DISALLOWED_TOOLS,
         permissionMode: "default",
         settingSources: [],
-        persistSession: false,
+        // Claude Code keeps the conversation (in its config dir) so a stored session can resume it.
+        persistSession: true,
+        ...(resume ? { resume } : {}),
         maxTurns: 1000,
         // Anything not pre-approved asks here: reads wait for live; nothing else is allowed.
         canUseTool: async (toolName: string, input: Record<string, unknown>) => {
