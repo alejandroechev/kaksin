@@ -35,11 +35,9 @@ async function startSession(page: Page, workspace: string, opts: { task?: string
   await page.addInitScript(installSpeechMocks, { msPerChar: opts.msPerChar ?? 8 });
   await page.goto("/");
   await expect(page.locator("#start-model option").first()).toBeAttached();
-  // A previous session is still on the server: the UI resumes it; open the start screen.
-  if (await page.locator("#start-screen").isHidden()) {
-    await page.locator("#menu-btn").click();
-    await page.locator("#new-session").click();
-  }
+  // Earlier tests' sessions are listed on the sessions home: start a new one from there.
+  await expect(page.locator("#home:visible, #start-screen:visible").first()).toBeVisible();
+  if (await page.locator("#home").isVisible()) await page.locator("#home-new").click();
   await expect(page.locator("#start-screen")).toBeVisible();
   await page.locator("#task").fill(opts.task ?? "Build FizzBuzz in JavaScript and run it");
   await setSpeed(page, opts.cps ?? 40);
@@ -246,8 +244,10 @@ test("while I'm rewound the driver waits: no tool result, no disk change; at liv
   await expect(status(page)).toHaveText("Paused");
   const page2 = await page.context().newPage();
   await page2.addInitScript(installSpeechMocks, { msPerChar: 8 });
+  const sessionUrl = page.url();
+  expect(sessionUrl).toMatch(/\/s\/[\w-]+$/);
   await page.close();
-  await page2.goto("/");
+  await page2.goto(sessionUrl);
   await send(page2, "thanks");
   await page2.locator('.rail-btn[data-pane="chat"]').click();
   await expect(page2.locator(".msg.agent", { hasText: "You said: thanks" })).toBeVisible({ timeout: 15_000 });

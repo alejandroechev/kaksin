@@ -29,7 +29,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "e2e": "vite build && playwright test",
-    "smoke:real": "tsx scripts/smoke-real.ts"
+    "smoke:real": "tsx scripts/smoke-real.ts",
+    "smoke:resume": "tsx scripts/smoke-resume.ts"
   },
   "type": "module",
   "dependencies": {

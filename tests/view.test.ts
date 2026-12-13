@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { baseSpeed, commandChipText, fileTabs, isNarrow, NARROW_WIDTH, playerKey, playerStatus, readPane, togglePane } from "../src/client/view";
+import { baseSpeed, commandChipText, fileTabs, isNarrow, NARROW_WIDTH, playerKey, playerStatus, readPane, resumedTabs, togglePane } from "../src/client/view";
 import { DEFAULT_SPEED, MAX_SPEED, MIN_SPEED } from "../src/shared/protocol";
 
 describe("fileTabs", () => {
@@ -89,5 +89,14 @@ describe("playerKey", () => {
     expect(key("ArrowLeft", { metaKey: true })).toBeNull();
     expect(key("ArrowLeft", { ctrlKey: true })).toBeNull();
     expect(key("KeyK")).toBeNull();
+  });
+});
+
+describe("a resumed session's tabs", () => {
+  it("reopens the workspace's files (unfinished ones first), not manifests or dotfiles, at most six", () => {
+    expect(resumedTabs(["package.json", "fizzbuzz.js", ".gitignore", "test/fizzbuzz.test.js", "package-lock.json"], [])).toEqual(["fizzbuzz.js", "test/fizzbuzz.test.js"]);
+    expect(resumedTabs(["a.js", "b.js"], ["b.js"])).toEqual(["b.js", "a.js"]);
+    expect(resumedTabs(Array.from({ length: 10 }, (_, i) => `f${i}.js`), []).length).toBe(6);
+    expect(resumedTabs(["node_modules/x/index.js", "src/app.ts"], [])).toEqual(["src/app.ts"]);
   });
 });

@@ -18,12 +18,15 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   projects: [
-    { name: "chromium", testIgnore: /agent\.spec\.ts/, use: { ...desktop, baseURL: `http://localhost:${PORT}` } },
+    { name: "chromium", testIgnore: /(agent|sessions)\.spec\.ts/, use: { ...desktop, baseURL: `http://localhost:${PORT}` } },
+    // Starts (and restarts) its own server on :4320 with an isolated HOME.
+    { name: "sessions", testMatch: /sessions\.spec\.ts/, use: desktop },
     { name: "agent", testMatch: /agent\.spec\.ts/, use: { ...desktop, baseURL: `http://localhost:${AGENT_PORT}` } },
   ],
   webServer: [
     {
-      command: "tsx src/server/main.ts",
+      // A fresh config (and so no stored sessions) per run.
+      command: "node -e \"require('fs').rmSync('.test-workspaces/e2e-config',{recursive:true,force:true})\" && tsx src/server/main.ts",
       url: `http://localhost:${PORT}/api/health`,
       reuseExistingServer: false,
       timeout: 60_000,
@@ -36,6 +39,8 @@ export default defineConfig({
         PAIRPILOT_CONFIG_DIR: ".test-workspaces/e2e-config",
         PAIRPILOT_SKIP_COPILOT_DETECT: "1",
         PAIRPILOT_DETECT_LOCAL: "0",
+        // Each test leaves a session behind (some waiting for an answer): don't hit the limit.
+        PAIRPILOT_MAX_RUNNING: "50",
       },
     },
     {

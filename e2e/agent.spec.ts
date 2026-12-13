@@ -47,7 +47,10 @@ async function open(page: Page) {
 }
 
 async function newSessionScreen(page: Page) {
-  if (await page.locator("#start-screen").isHidden()) {
+  // The sessions home (when sessions exist), the start screen, or a session.
+  await expect(page.locator("#home:visible, #start-screen:visible, #ask-input:visible").first()).toBeVisible();
+  if (await page.locator("#home").isVisible()) await page.locator("#home-new").click();
+  else if (await page.locator("#start-screen").isHidden()) {
     await page.locator("#menu-btn").click();
     await page.locator("#new-session").click();
   }
@@ -248,6 +251,12 @@ test("a session through the OpenAI Agents SDK; then the Settings pane switches t
 
 test("no entered or env API key ever reaches the browser: WebSocket frames, HTTP responses, page HTML", async ({ page }) => {
   await open(page);
+  // The sessions home, then a session's page and its Settings pane.
+  await expect(page.locator("#home")).toBeVisible();
+  received.push(await page.content());
+  await page.locator(".session-row .s-resume").first().click();
+  await expect(page).toHaveURL(/\/s\//);
+  await expect(summary(page)).not.toHaveText("Loading…");
   await page.locator('.rail-btn[data-pane="settings"]').click();
   received.push(await page.content());
   expect(received.length).toBeGreaterThan(20);

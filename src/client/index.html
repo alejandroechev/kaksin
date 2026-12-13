@@ -14,12 +14,13 @@
           <nav id="tabs" class="tabs" aria-label="Files">
             <div id="tab-list" class="tab-list"></div>
             <button id="follow-btn" class="tab-btn" aria-pressed="true" title="Follow the driver's file"></button>
-            <button id="menu-btn" class="tab-btn" aria-label="More" aria-expanded="false" title="Open a file · New session"></button>
+            <button id="menu-btn" class="tab-btn" aria-label="More" aria-expanded="false" title="Open a file · Switch session · New session"></button>
             <div id="menu" class="menu" data-keep-focus hidden></div>
           </nav>
           <div id="editor-area" class="editor-area">
             <div id="editor"></div>
             <div id="history-note" class="history-note" hidden></div>
+            <button id="resumed-note" class="resumed-note" type="button" hidden title="Open Chat">Resumed — earlier history is in Chat</button>
             <button id="behind-chip" class="behind-chip" title="Back to live (Option+L)" hidden></button>
             <div id="subtitles" class="subtitles">
               <div id="subtitle" class="subtitle" hidden></div>
@@ -81,8 +82,22 @@
         </nav>
       </div>
 
-      <div id="start-screen" class="overlay">
+      <div id="home" class="overlay" hidden>
+        <div class="card home-card">
+          <h1><span class="logo">◆</span> PairPilot</h1>
+          <div class="home-head">
+            <h2>Recent sessions</h2>
+            <button id="home-new" class="btn primary" type="button"></button>
+          </div>
+          <label id="home-search-wrap" class="home-search" hidden><span id="home-search-icon"></span><input id="home-search" placeholder="Search sessions (title, folder, model)" autocomplete="off" /></label>
+          <div id="home-list" class="home-list"></div>
+          <p class="hint">Sessions are saved on this computer (~/.pairpilot/sessions). Several can run at once: open each in its own tab — only the tab you're looking at speaks.</p>
+        </div>
+      </div>
+
+      <div id="start-screen" class="overlay" hidden>
         <div class="card">
+          <button id="start-back" class="link-btn start-back" type="button" hidden></button>
           <h1><span class="logo">◆</span> PairPilot</h1>
           <p class="sub">You navigate, the AI drives. It types at human pace, explains out loud, and waits for you whenever you pause or look back.</p>
           <div id="start-agent"></div>

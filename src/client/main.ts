@@ -5,7 +5,10 @@ import { Listener } from "./stt";
 import { Player } from "./player";
 import { icon } from "./icons";
 import { AgentSetup } from "./agentSetup";
-import { baseSpeed, commandChipText, fileTabs, isNarrow, playerKey, playerStatus, readPane, togglePane, type PaneId } from "./view";
+import { SessionsHome } from "./sessionsHome";
+import { audibleNow, firstScreen, tabTitle } from "./sessionsView";
+import { LIST_STATUS_LABELS, listStatus, sessionIdFromPath, type SessionSummary } from "../shared/sessions";
+import { baseSpeed, commandChipText, fileTabs, isNarrow, playerKey, playerStatus, readPane, resumedTabs, togglePane, type PaneId } from "./view";
 import { clampRate, filterEnglishVoices, pickDefaultVoice } from "./voices";
 import { chipLabel, type SelectionChip } from "../shared/context";
 import { formatClock, type TimelineMarker } from "../shared/timeline";
@@ -45,6 +48,15 @@ const state = {
   pendingSelTimer: 0,
   pane: readPane(localStorage.getItem(PANE_KEY)),
   via: "text" as "voice" | "text",
+  /** This page's session (/s/<id>); undefined on the sessions home / start screen. */
+  sessionId: sessionIdFromPath(location.pathname),
+  title: undefined as string | undefined,
+  /** The session's backend is live (false: a stored session, until it resumes). */
+  live: true,
+  sessions: [] as SessionSummary[],
+  /** The navigator asked for the start screen (New session): the home doesn't take over. */
+  wantStart: false,
+  audible: true,
 };
 
 // ---------- socket ----------
@@ -58,10 +70,12 @@ function send(msg: ClientMessage): void {
 
 function connect(): void {
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  const ws = new WebSocket(`${proto}://${location.host}/ws`);
+  const query = state.sessionId ? `?session=${encodeURIComponent(state.sessionId)}` : "";
+  const ws = new WebSocket(`${proto}://${location.host}/ws${query}`);
   socket = ws;
   ws.onopen = () => {
     send({ type: "settings", muted: state.muted || !speaker.supported });
+    send({ type: "audible", audible: state.audible });
     while (outbox.length) ws.send(JSON.stringify(outbox.shift()));
     // A pause (e.g. text in the ask box) outlives a reconnect; the server forgot it with the old socket.
     player.resync();
@@ -133,8 +147,55 @@ const startAgent = new AgentSetup($("start-agent"), {
   onState: (s) => ($("start-model-field").hidden = s.firstRun || s.current.agent === "fake"),
 });
 
+// The sessions home: the first screen when sessions exist.
+const home = new SessionsHome($("home"), {
+  onNew: () => showStart(),
+  onOpen: (id) => location.assign(`/s/${encodeURIComponent(id)}`),
+  onError: (m) => setBanner(m, true),
+});
+
+function showStart(): void {
+  state.wantStart = true;
+  home.show(false);
+  void startAgent.load();
+  $("start-screen").hidden = false;
+  $<HTMLButtonElement>("start-btn").disabled = false;
+  const back = $("start-back");
+  back.hidden = state.sessions.length === 0 && !state.sessionActive;
+  back.innerHTML = icon("arrow-uturn-left", 13);
+  back.append(state.sessionActive ? "Back to this session" : "All sessions");
+  $<HTMLTextAreaElement>("task").focus();
+}
+
+/** Lobby (no session on this page): the home when there are sessions, else the start screen. */
+function showLobby(): void {
+  if (state.sessionActive || state.wantStart) return;
+  const screen = firstScreen(state.sessions, undefined);
+  home.show(screen === "home");
+  $("start-screen").hidden = screen === "home";
+  const back = $("start-back");
+  back.hidden = state.sessions.length === 0;
+  back.innerHTML = icon("arrow-uturn-left", 13);
+  back.append("All sessions");
+}
+
+function updateTitle(): void {
+  const own = state.sessions.find((x) => x.id === state.sessionId);
+  if (own) state.title = own.title;
+  document.title = state.sessionActive ? tabTitle(state.title, listStatus(state.status, state.live)) : "PairPilot";
+}
+
+/** Only the tab you're looking at speaks; the others show subtitles. */
+function updateAudible(): void {
+  const now = audibleNow({ visibility: document.visibilityState, focused: document.hasFocus() });
+  if (now === state.audible) return;
+  state.audible = now;
+  if (!now) speaker.cancel().forEach((id) => send({ type: "speech_done", id }));
+  send({ type: "audible", audible: now });
+}
+
 function onStartScreen(): boolean {
-  return !$("start-screen").hidden;
+  return !$("start-screen").hidden || home.visible;
 }
 
 /** Dictation goes into the ask box (so it pauses like typing); a final result sends like Enter. */
@@ -449,7 +510,34 @@ function renderMenu(): void {
     b.onclick = () => openFile(f);
     items.push(b);
   }
-  const sep = document.createElement("hr");
+  items.push(document.createElement("hr"));
+  const sessionsHeader = document.createElement("div");
+  sessionsHeader.className = "menu-header";
+  sessionsHeader.textContent = "Sessions";
+  items.push(sessionsHeader);
+  for (const x of state.sessions.slice(0, 8)) {
+    const b = document.createElement("button");
+    b.type = "button";
+    const current = x.id === state.sessionId;
+    b.className = `menu-item switch-session${current ? " current" : ""}`;
+    b.dataset.id = x.id;
+    b.innerHTML = icon("queue-list", 13);
+    b.append(current ? `${x.title} (this one)` : x.title);
+    const badge = document.createElement("span");
+    badge.className = "status-badge";
+    badge.dataset.status = x.status;
+    badge.textContent = LIST_STATUS_LABELS[x.status];
+    b.append(badge);
+    if (!current) b.onclick = () => location.assign(`/s/${encodeURIComponent(x.id)}`);
+    items.push(b);
+  }
+  const all = document.createElement("button");
+  all.type = "button";
+  all.id = "all-sessions";
+  all.className = "menu-item";
+  all.innerHTML = icon("arrow-uturn-left", 13);
+  all.append("All sessions");
+  all.onclick = () => location.assign("/");
   const next = document.createElement("button");
   next.type = "button";
   next.id = "new-session";
@@ -458,12 +546,9 @@ function renderMenu(): void {
   next.append("New session");
   next.onclick = () => {
     closeMenu();
-    void startAgent.load();
-    $("start-screen").hidden = false;
-    $<HTMLButtonElement>("start-btn").disabled = false;
-    $<HTMLTextAreaElement>("task").focus();
+    showStart();
   };
-  items.push(sep, next);
+  items.push(all, next);
   $("menu").replaceChildren(...items);
 }
 
@@ -563,18 +648,49 @@ function handle(msg: ServerMessage): void {
       player.restoreLiveDoc(msg.liveDoc);
       if (msg.session) {
         state.sessionActive = true;
+        state.sessionId = msg.session.id;
+        state.title = msg.session.title;
+        state.live = !msg.resumed;
         state.workspace = msg.session.workspace;
+        if (location.pathname !== `/s/${msg.session.id}`) history.replaceState(null, "", `/s/${encodeURIComponent(msg.session.id)}`);
         setText($("workspace-path"), msg.session.workspaceLabel);
         $("workspace-path").title = msg.session.workspace;
         $("start-screen").hidden = true;
+        home.show(false);
+        $("resumed-note").hidden = !msg.resumed;
+        // A stored session reopens its files as tabs (the timeline itself starts empty).
+        if (msg.resumed && !msg.liveDoc && !state.opened.length) {
+          state.opened = resumedTabs(msg.files, msg.work.unfinished);
+          for (const p of state.opened) send({ type: "open_file", path: p });
+          state.viewPath = state.opened[0] ?? null;
+        }
         askInput.focus();
+      } else {
+        // The sessions home (an unknown /s/<id> lands here too).
+        state.sessionActive = false;
+        state.sessionId = undefined;
+        if (location.pathname !== "/") history.replaceState(null, "", "/");
+        showLobby();
       }
-      document.title = msg.agentKind === "fake" ? "PairPilot (fake driver)" : "PairPilot";
       $("settings-agent").title = msg.agentLabel;
+      updateTitle();
       break;
     case "agent":
-      document.title = msg.agentKind === "fake" ? "PairPilot (fake driver)" : "PairPilot";
       $("settings-agent").title = msg.agentLabel;
+      break;
+    case "sessions":
+      state.sessions = msg.sessions;
+      {
+        const own = msg.sessions.find((x) => x.id === state.sessionId);
+        if (own) state.live = own.status !== "ended";
+      }
+      home.update(msg.sessions);
+      if (!state.sessionActive) showLobby();
+      if (!$("menu").hidden) renderMenu();
+      updateTitle();
+      break;
+    case "session_gone":
+      location.assign("/");
       break;
     case "models":
       state.models = msg.models;
@@ -583,10 +699,20 @@ function handle(msg: ServerMessage): void {
       break;
     case "status":
       state.status = msg.status;
+      if (msg.status !== "idle") $("resumed-note").hidden = true;
+      updateTitle();
       askInput.placeholder = msg.status === "waiting" ? "Answer the driver… (Enter sends)" : "Ask or instruct… (typing pauses the driver; Enter sends)";
       break;
     case "session_started":
       state.sessionActive = true;
+      state.wantStart = false;
+      state.sessionId = msg.session.id;
+      state.title = msg.session.title;
+      state.live = true;
+      history.pushState(null, "", `/s/${encodeURIComponent(msg.session.id)}`);
+      home.show(false);
+      $("resumed-note").hidden = true;
+      updateTitle();
       state.workspace = msg.session.workspace;
       state.opened = [];
       state.viewPath = null;
@@ -774,6 +900,20 @@ function wireControls(): void {
     askInput.focus({ preventScroll: true });
   });
 
+  $("start-back").onclick = () => {
+    state.wantStart = false;
+    $("start-screen").hidden = true;
+    if (!state.sessionActive) showLobby();
+  };
+  $("resumed-note").onclick = () => {
+    $("resumed-note").hidden = true;
+    openPane("chat");
+  };
+  for (const ev of ["focus", "blur"]) window.addEventListener(ev, updateAudible);
+  document.addEventListener("visibilitychange", updateAudible);
+  // Back / forward between the home and a session: load that page.
+  window.addEventListener("popstate", () => location.reload());
+
   $("start-btn").onclick = async () => {
     const task = $<HTMLTextAreaElement>("task").value.trim();
     if (!task) {
@@ -848,6 +988,8 @@ function checkSupport(): void {
     if (!speaker.supported) state.muted = true;
   }
 }
+
+state.audible = audibleNow({ visibility: document.visibilityState, focused: document.hasFocus() });
 
 // Test/automation hooks.
 (window as unknown as { __pairpilot: unknown }).__pairpilot = {

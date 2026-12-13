@@ -87,3 +87,11 @@ export function playerKey(e: { code: string; altKey: boolean; shiftKey: boolean;
   else return null;
   return e.repeat ? { kind: "none" } : action;
 }
+
+const NOT_A_TAB = /(^|\/)(\.[^/]*|node_modules\/.*|package(-lock)?\.json|yarn\.lock|pnpm-lock\.yaml)$/;
+
+/** The tabs a resumed session reopens: its workspace files (unfinished first), without manifests or dotfiles. */
+export function resumedTabs(files: readonly string[], unfinished: readonly string[], max = 6): string[] {
+  const ok = (f: string) => !NOT_A_TAB.test(f) && !f.startsWith("node_modules/");
+  return [...new Set([...unfinished.filter(ok), ...files.filter(ok)])].slice(0, max);
+}
