@@ -15,6 +15,8 @@ PairPilot's driver is an AI model at the keyboard, reached one of two ways: the 
 | ![Selection chips](docs/screenshots/04-selection-chips.png) | ![Tools pane](docs/screenshots/06-pane-tools.png) |
 | **Chat pane** | **Settings pane** |
 | ![Chat pane](docs/screenshots/05-pane-chat.png) | ![Settings pane](docs/screenshots/07-pane-settings.png) |
+| **Sessions home** | |
+| ![Sessions home](docs/screenshots/10-sessions-home.png) | |
 
 ## Requirements
 
@@ -35,11 +37,12 @@ npm install
 npm start          # builds the UI, serves http://localhost:4317 and opens it in your browser
 ```
 
+0. **Coming back?** The first screen is the **sessions home**: your recent sessions with their status — **Resume** one, or press **New session** (see [Sessions](#sessions)).
 1. **The first time, pick your agent.** The start screen opens the **Agent** step with whatever already works on this machine pre-selected — a Copilot login, an API key in your environment, a running Ollama or LM Studio — so usually you just press Start (see [Choose your agent](#choose-your-agent)). If nothing is set up, the **scripted demo** is selected, so you can try PairPilot right away.
 2. Type (or hold **Hold to dictate**) **what to build**. Optionally pick a workspace folder (default: a new `~/PairPilotWorkspace/<timestamp>`) and a model.
 3. Press **Start pairing**. The driver greets you, then works in small steps: it types, explains, runs commands, and asks you at decision points.
 
-Environment variables: `PAIRPILOT_PORT` (default 4317), `PAIRPILOT_NO_OPEN=1` (don't open a browser), `PAIRPILOT_WORKSPACE_ROOT` (the parent folder for new workspaces), and the [agent variables](#environment-variables) (`PAIRPILOT_AGENT`, `PAIRPILOT_PROVIDER`, `PAIRPILOT_MODEL`, `PAIRPILOT_BASE_URL`, …).
+Environment variables: `PAIRPILOT_PORT` (default 4317), `PAIRPILOT_NO_OPEN=1` (don't open a browser), `PAIRPILOT_WORKSPACE_ROOT` (the parent folder for new workspaces), `PAIRPILOT_MAX_RUNNING` (how many sessions may have a live driver at once, default 4), and the [agent variables](#environment-variables) (`PAIRPILOT_AGENT`, `PAIRPILOT_PROVIDER`, `PAIRPILOT_MODEL`, `PAIRPILOT_BASE_URL`, …).
 
 ## Choose your agent
 
@@ -176,7 +179,8 @@ PairPilot runs the [OpenAI Agents SDK](https://openai.github.io/openai-agents-js
 | `GEMINI_API_KEY` / `GOOGLE_API_KEY` | Google Gemini (LLM API). |
 | `OPENROUTER_API_KEY`, `GROQ_API_KEY` | OpenRouter, Groq (LLM API). |
 | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `OPENAI_API_VERSION` | Azure OpenAI. |
-| `PAIRPILOT_CONFIG_DIR` | Where the config lives (default `~/.pairpilot`). |
+| `PAIRPILOT_CONFIG_DIR` | Where the config and the stored sessions live (default `~/.pairpilot`). |
+| `PAIRPILOT_MAX_RUNNING` | How many sessions may have a live driver at once (default 4). |
 | `PAIRPILOT_DETECT_LOCAL=0`, `PAIRPILOT_SKIP_COPILOT_DETECT=1` | Don't probe for Ollama / LM Studio, or for a Copilot login. |
 
 Precedence: `PAIRPILOT_*` at startup, then what you chose in the UI (saved), then the provider's own environment variables. A key typed in this run wins over a remembered one, which wins over the environment.
@@ -198,6 +202,32 @@ Precedence: `PAIRPILOT_*` at startup, then what you chose in the UI (saved), the
 - **Costs:** the LLM API mode (except local models) and the Claude and OpenAI backends bill tokens to your account; every step re-sends the conversation, so long sessions add up. Copilot uses your plan's requests.
 - **Bedrock, Vertex and Azure** can't list their models in Test connection: type the alias, model id or deployment name.
 - **Validation:** the Copilot backend is checked against the real service (`npm run smoke:real`). The Claude and OpenAI backends are tested with their **real SDKs**, and the LLM API mode with its real loop and HTTP client, against local fake Anthropic, OpenAI-compatible and Gemini servers — not against the live APIs.
+
+## Sessions
+
+![The sessions home](docs/screenshots/10-sessions-home.png)
+
+Every pairing session is saved, and several can run at once.
+
+- **The sessions home** is the first screen once you have sessions (`/`): each one with its title, workspace, driver and model, a status badge — **Running**, **Waiting for you** (the driver asked something), **Idle**, or **Ended** (its driver isn't live; it comes back when you speak to it) — and its last activity. **Resume** opens it in this tab, **Open in new tab** in another, **Rename** edits the title in place (it starts as the task's first line), **End** closes a live driver (freeing a slot; it resumes later), **Delete** asks first and removes the session — never its workspace files. With more than 8 sessions, a search box filters them by title, folder, driver or model. **New session** leads to the start screen and the Agent step.
+- **Each session has its own page** (`/s/<id>`), so you can bookmark it, reload it, or open several in different tabs. The browser tab's title shows the session and its status (a ● when it's waiting for you). The **⋯ menu** in the tabs bar lists your other sessions with their status, plus **All sessions** and **New session**.
+- **Several at once, isolated.** Each session has its own driver, transcript, files and player. Typing in one session's ask box, or rewinding it, holds only that session's driver; the others keep going. A session keeps running when no tab shows it (it's never held by a tab that left); open it again to catch up — Chat has everything, and the live file is shown as it is now.
+- **Only the tab you're looking at speaks.** When two sessions talk at once, the focused, visible tab speaks; the others show subtitles only (and their drivers pace by reading time). Switching tabs hands the voice over.
+- **At most 4 sessions have a live driver** (`PAIRPILOT_MAX_RUNNING`). Starting or resuming another ends the idle one with the oldest activity (it resumes when used again); if all are busy, you get a message asking you to end one on the home or wait.
+
+**Resuming.** Open a saved session (for example after restarting PairPilot) and its **Chat transcript, files (as tabs) and settings** come back, with a small "Resumed — earlier history is in Chat" note; the rewind timeline starts empty (it's in memory only, as before). The driver is re-created when you next speak, and continues the same conversation:
+
+| Driver | How it resumes |
+| --- | --- |
+| GitHub Copilot | The Copilot SDK resumes its session by id (`resumeSession`), with the driver rules and PairPilot's tools re-supplied. |
+| Claude Agent SDK | Claude Code resumes its session by id (`resume`); Claude Code keeps sessions in its config folder (`~/.claude/projects`, or `CLAUDE_CONFIG_DIR`). |
+| OpenAI Agents SDK | PairPilot stores the conversation history and passes it back. |
+| LLM API | PairPilot stores the conversation (including providers' own content, such as Gemini's thought signatures) and sends it again. |
+| Scripted demo | It continues with replies (the script doesn't restart). |
+
+A tool call that was cut off (by Stop, or by quitting mid-step) is answered `ABORTED` so the conversation stays valid. If a driver can't resume — its session expired or was deleted, the stored history was too large, or the backend changed — PairPilot starts a fresh one, gives it a compact summary of the transcript and the workspace's files with your next message, and says so in Chat.
+
+**Where they're stored.** `~/.pairpilot/sessions/<id>.json` (folder `0700`, files `0600`, written atomically): title, timestamps, workspace path, driver (SDK, provider, model — never an API key), task, the transcript (last 1,000 entries), the files being worked on, status, speed and mute, and the resume handle (a session id, or the conversation history, up to 4 MB). Unreadable files are skipped with a warning. **Privacy:** transcripts — including what you said and the code discussed — are stored locally in plain text, readable only by your user. Delete a session from the home (or delete its file) to remove it; delete `~/.pairpilot/sessions` to remove them all.
 
 ## How to use it
 
@@ -285,7 +315,7 @@ SELECTION>>>
 
 - **Tabs:** the files the driver worked on, plus any you opened. ✎ (pencil) marks the file being typed, even before it exists on disk. ⚠ marks a file an interruption left unfinished.
 - **Follow pin:** keeps the editor on the driver's file.
-- **⋯ menu:** lists the workspace's files to open, plus **New session**.
+- **⋯ menu:** lists the workspace's files to open, your other sessions (with their status), **All sessions** and **New session**.
 - **Chat pane:** the full transcript, including warnings.
 - **Tools pane:** the terminal output, and every tool call with its result.
 - **Settings pane:** voice (novelty voices filtered out), speech rate (0.7–1.6), mute, base typing speed, the **driver** (the same Agent step as the start screen), model (both apply to the next session), hands-free dictation and the workspace path.
@@ -317,9 +347,11 @@ flowchart LR
     TTS["speechSynthesis<br/>live voice (parks) + replay"]
   end
   subgraph Server["Node server (npm start, :4317)"]
-    HUB["Hub<br/>WebSocket /ws · per-client holds<br/>rewind handshake"]
-    GATE["PauseGate<br/>effect tokens (step/write/command/read)"]
-    SES["PairSession + InterruptRouter"]
+    HUB["Hub<br/>sessions by id · /ws?session=<id><br/>running limit · /api/sessions"]
+    ROOM["Room (one per session)<br/>its browsers' holds · speech to the focused tab<br/>transcript · work files"]
+    GATE["PauseGate (per session)<br/>effect tokens (step/write/command/read)"]
+    SES["PairSession + InterruptRouter<br/>start · resume (handle or summary)"]
+    STORE[("SessionStore<br/>~/.pairpilot/sessions/<id>.json")]
     TH["ToolHost<br/>say · type_code · replace_code<br/>run_command (guard + snapshot) · ask_navigator"]
     SVC["AgentService<br/>Agent step API · detection<br/>~/.pairpilot/config.json"]
     AG{{"DriverAgent"}}
@@ -339,8 +371,10 @@ flowchart LR
   PL -- "hold / rewind" --> HUB
   HUB -- "frames: editor_*, sentence_*, term_*, tool_result" --> PL
   PL --> ED & SUB & TTS
-  HUB --> GATE
-  HUB --> SES --> AG
+  HUB --> ROOM --> GATE
+  ROOM --> SES --> AG
+  ROOM -- "debounced, atomic saves" --> STORE
+  STORE -- "load at startup" --> HUB
   SVC -- "chosen backend" --> HUB
   AG --> AA --> LLM
   AG --> CA --> CP
@@ -360,6 +394,7 @@ flowchart LR
   AA -- "view / glob / grep<br/>(gatedRead)" --> FS
 ```
 
+- **Many sessions, one server.** The `Hub` keeps the sessions (`Room`s) by id and the browsers attached to each: a page at `/s/<id>` connects to `/ws?session=<id>`; `/` (the home and the start screen) connects without one and gets the session list. Each `Room` has its own `PauseGate` (so a hold or rewind is scoped to its session), `PairSession`, speech, status, transcript, work files and live document; frames go only to its browsers, and speech only to those that may speak (`audible`). Stored sessions are loaded at startup as rooms without a live backend; the first utterance re-creates it (`PairSession.resume`: the backend's resume handle, else a fresh backend with a transcript summary). `SessionStore` writes each room's record (debounced, temp file + rename) on activity, and everything on shutdown. `DriverAgent.resumeHandle()` gives each backend's handle; `AgentCreateOptions.resume` takes it back (or throws `ResumeUnavailable`).
 - **One driver interface, four backends.** `DriverAgent` (send / abort / dispose) is implemented by `ApiAgent` (the LLM API mode), `CopilotAgent`, `ClaudeAgent` and `OpenAIAgent` (plus the scripted `FakeAgent`). All share the system prompt (`systemPrompt.ts`), PairPilot's tool definitions (`toolSpecs.ts`), the read gating (`gating.ts`) and turn tracking (`turns.ts`). `AgentService` builds the chosen backend from `AgentSettings` (env + `~/.pairpilot/config.json`), serves the Agent step (`GET/POST /api/agent`, `/api/agent/test`, `/api/agent/detect`) and swaps the backend for the next session.
 - **LLM API:** `apiAgent.ts` is the loop (request → tool calls run one at a time through the ToolHost → results → repeat until no tool calls; Stop = an `AbortController` on the request, pending calls answered `ABORTED`, history kept); `llmApi.ts` converts a neutral conversation to the Anthropic Messages, OpenAI Chat Completions and Gemini `generateContent` formats (echoing each provider's raw assistant content, e.g. Gemini thought signatures), with retries and the providers' own error text. Tool arguments are validated with the same zod schemas before anything runs.
 - **Claude:** one streaming-input `query()` per session; PairPilot's tools run in an in-process MCP server; `Read` / `Glob` / `Grep` are gated by `PreToolUse` / `PostToolUse` hooks and `canUseTool`, with the other built-ins disallowed.
@@ -387,9 +422,9 @@ Source map:
 - `src/server/core`: pacing, the gate, edits, paths, the router.
 - `src/server/tools`: ToolHost, the command guard, snapshots, speech and the shell.
 - `src/server/agent`: the LLM API loop and protocols (`apiAgent`, `llmApi`), the Copilot, Claude, OpenAI and fake drivers, the shared prompt, tool specs, read tools, gating and turns, and the agent choice (`agentSettings`, `detect`, `service`).
-- `src/server/{hub,session,app,main}.ts`.
-- `src/shared`: the protocol, the agent / provider catalogue (`agents.ts`), the timeline and playback, the navigator context, CRLF offsets, sentences and the echo filter.
-- `src/client`: the player, the editor, voice, view helpers, icons, the Agent step (`agentSetup.ts`, `agentView.ts`) and `main.ts`.
+- `src/server/{hub,room,session,sessionStore,app,main}.ts`.
+- `src/shared`: the protocol, the agent / provider catalogue (`agents.ts`), session summaries (`sessions.ts`), the timeline and playback, the navigator context, CRLF offsets, sentences and the echo filter.
+- `src/client`: the player, the editor, voice, view helpers, icons, the Agent step (`agentSetup.ts`, `agentView.ts`), the sessions home (`sessionsHome.ts`, `sessionsView.ts`) and `main.ts`.
 
 ## Development
 
@@ -400,12 +435,15 @@ Source map:
 | `npm test` | Vitest unit tests |
 | `npm run e2e` | Playwright E2E in Chromium with mocked speech APIs (run `npx playwright install chromium` once): the scripted driver, and the first-run Agent step against fake OpenAI / Anthropic servers (`e2e/agentServer.ts`); also regenerates `docs/screenshots/` |
 | `npm run smoke:real` | An end-to-end run against the **real** Copilot SDK (see below) |
+| `npm run smoke:resume` | A real Copilot **resume** check: a tiny task, a server restart, then "what was the task?" in the resumed session |
 
 - **Unit tests (Vitest):**
   - pacing and the gate: tokens, chunks held while paused
   - the ToolHost: partial edits saved on interrupt, held calls that don't start, write or return; results handed back only at live; command tokens; sentence frames; guard refusals; snapshot warnings; read gating
   - the command guard: dozens of allowed and refused commands
   - snapshots, the hub's holds and rewind handshake, the default model, the prompt and the tool configuration
+  - sessions: the store (0700/0600, atomic writes, corrupt files skipped, caps, debounce), the hub's isolation between sessions (holds, frames, interruptions, speech to the focused tab only), the running limit, rename / end / delete and the sessions API, restart → resume with each backend's handle, and the summary fallback when a backend can't resume
+  - resume per backend: Copilot (session id → `resumeSession` with the config re-supplied, a stub client), Claude (session id → `resume`), the OpenAI Agents SDK and the LLM API (history restored, cut-off calls answered `ABORTED`, trimmed when large); **integration tests resume through the real Claude Agent SDK, the real OpenAI Agents SDK and the LLM API loop (Anthropic, OpenAI-compatible and Gemini) against the fake servers**
   - the timeline and playback, the player: handshake, replay, speeds, live clamp, ask-box pause, context on send
   - the navigator context, CRLF offsets, the view helpers and voices
   - full FakeAgent sessions
@@ -421,6 +459,7 @@ Source map:
   - `run_command` refusal and the changed-files warning
   - the ask box pausing, interrupting and resuming; tabs, the ⋯ menu and Follow
   - push-to-talk and hands-free dictation into the ask box, the echo filter, an unsupported browser
+  - sessions (`e2e/sessions.spec.ts`, its own server and an isolated `HOME`): two sessions running at once in two tabs, typing or rewinding in one never holding the other, only the focused tab speaking; the home listing both with their status; rename; a **server restart** → both listed as Ended, resume restoring Chat and tabs and continuing the conversation; the ⋯ switcher; delete keeping the workspace
   - the first-run Agent step (`e2e/agent.spec.ts`, isolated `HOME`): the LLM API / Agent SDK choice, readiness badges and fix hints, pre-selection (a new user just presses Start and the LLM API mode drives a whole session against a fake Anthropic API), Test connection listing models and showing real errors (bad key, bad URL), the remembered choice after a reload, the Settings-pane selector switching to Gemini for a second session, a full session driven by the OpenAI Agents SDK, and no API key in any WebSocket message, HTTP response or the page HTML
 - **Real smoke (`npm run smoke:real`):**
   - Starts the server with the real Copilot driver, and drives it over the WebSocket like the browser does (simulated TTS, 120 chars/s).
@@ -450,7 +489,9 @@ Source map:
 - **The LLM API mode, Claude and OpenAI weren't run against the live APIs** during development (no keys were available); they're tested against local fakes of each API. Please report what differs.
 - **Small or local models may not follow the driver rules** (whole files at once, no narration, no tool calls). See [the caveats](#backend-differences-and-caveats).
 - **Switching the agent applies to the next session**, not the running one.
-- **Single session, single user.** Several tabs mirror the same session, and any of them holding the driver holds it for all.
+- **One user.** PairPilot serves `localhost` for you alone. Several tabs on the *same* session mirror it, and any of them holding the driver holds it for all (other sessions are unaffected).
+- **A resumed session's timeline starts empty**: rewinding reaches back only to when you reopened it; earlier history is in Chat.
+- **Resuming depends on the backend keeping its session:** Copilot and Claude Code keep theirs on disk in their own folders; if one is gone, PairPilot falls back to a summary (the driver then knows what happened, but not every detail).
 - **The editor is read-only for you.** You steer with words, selections and the player.
 - **`run_command` isn't sandboxed**, beyond the guard, the snapshot warning, the workspace folder and the 120 s timeout.
 

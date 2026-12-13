@@ -120,6 +120,7 @@ footer .wrap{display:flex;gap:16px;flex-wrap:wrap;justify-content:space-between}
     <div class="card"><h3><svg fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M21 16.811c0 .864-.933 1.406-1.683.977l-7.108-4.061a1.125 1.125 0 0 1 0-1.954l7.108-4.061A1.125 1.125 0 0 1 21 8.689v8.122ZM11.25 16.811c0 .864-.933 1.406-1.683.977l-7.108-4.061a1.125 1.125 0 0 1 0-1.954l7.108-4.061a1.125 1.125 0 0 1 1.683.977v8.122Z"/></svg>Rewind what you missed</h3><p>A DVR-style player records the whole session. Step back a sentence, scrub at 2×–8×, or click a marker. The agent waits while you look back.</p></div>
     <div class="card"><h3><svg fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M15.042 21.672 13.684 16.6m0 0-2.51 2.225.569-9.47 5.227 7.917-3.286-.672ZM12 2.25V4.5m5.834.166-1.591 1.591M20.25 10.5H18M7.757 14.743l-1.59 1.59M6 10.5H3.75m4.007-4.243-1.59-1.59"/></svg>Point at code</h3><p>Select lines and they ride along with your next message as chips, even from an earlier version you rewound to.</p></div>
     <div class="card"><h3><svg fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z"/></svg>Every change is visible</h3><p>The agent can only change files by typing them in front of you. Commands that would write files are refused before they run.</p></div>
+    <div class="card"><h3><svg fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 12h16.5m-16.5 3.75h16.5M3.75 19.5h16.5M5.625 4.5h12.75a1.875 1.875 0 0 1 0 3.75H5.625a1.875 1.875 0 0 1 0-3.75Z"/></svg>Sessions you can come back to</h3><p>Every session is saved. Resume one tomorrow and the driver picks up the same conversation. Run several at once, each in its own tab: only the tab you're looking at speaks.</p></div>
   </div>
 </div></section>
 
@@ -177,6 +178,7 @@ footer .wrap{display:flex;gap:16px;flex-wrap:wrap;justify-content:space-between}
   <h2>A quick tour</h2>
   <p class="sub">The screen shows only the present: the code, the subtitles, the player and your ask box. Chat history, tool output and settings stay in panes on the right until you want them.</p>
   <div class="gallery">
+    <figure><img src="screenshots/10-sessions-home.png" alt="Sessions home: recent sessions with status badges and Resume, Open in new tab, Rename, End and Delete" loading="lazy"><figcaption><b>Sessions.</b> Your recent sessions and their status — Running, Waiting for you, Idle, Ended. Resume one, or open it in a new tab.</figcaption></figure>
     <figure><img src="screenshots/01-start.png" alt="Start screen" loading="lazy"><figcaption><b>Start.</b> Check the agent, say what to build, pick a workspace folder.</figcaption></figure>
     <figure><img src="screenshots/03-rewound-timeline.png" alt="Rewound, with timeline markers" loading="lazy"><figcaption><b>Rewound.</b> The editor shows the code as it was. Markers on the timeline show edits, commands and your messages.</figcaption></figure>
     <figure><img src="screenshots/04-selection-chips.png" alt="Selection chips in the ask box" loading="lazy"><figcaption><b>Selection chips.</b> Selected lines go with your question, including a past version ("0:06 ago").</figcaption></figure>
@@ -213,6 +215,7 @@ npm start</pre>
   </div>
   <h3 style="margin-top:36px">Your first session</h3>
   <ol class="steps">
+    <li><b>Coming back later?</b><span>The first screen lists your sessions: press <b>Resume</b> to carry on where you left off, or <b>New session</b>.</span></li>
     <li><b>Check the agent.</b><span>The first time, the Agent step opens: LLM API or Agent SDK, with what works pre-selected. Press Test connection if you like.</span></li>
     <li><b>Say what to build.</b><span>For example "Build FizzBuzz in JavaScript with a node:test test, then run it". Leave the workspace empty to get a fresh folder under <code>~/PairPilotWorkspace</code>.</span></li>
     <li><b>Press Start pairing and listen.</b><span>The agent greets you, then types, explains and runs commands in small steps. It asks you at decision points.</span></li>
