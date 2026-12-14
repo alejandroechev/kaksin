@@ -25,7 +25,7 @@ const HOLD_MS = 6000;
 const SPEED = 120;
 const TIMEOUT_MS = Number(process.env.SMOKE_TIMEOUT_MS ?? 8 * 60_000);
 const TASK =
-  "Create fizzbuzz.js exporting fizzbuzz(n) (CommonJS, returns an array of strings) and a tiny test in fizzbuzz.test.js using node:test and node:assert, then run the test with `node --test`.";
+  "Create fizzbuzz.js exporting fizzbuzz(n) (CommonJS, returns an array of strings) and a tiny test in fizzbuzz.test.js using node:test and node:assert, then run the test with `node --test`. Finally, use replace_code to rename fizzbuzz's parameter n to count (only that), and run the test again.";
 const QUESTION = "Quick question: why did you pick that approach for the fizzbuzz checks?";
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const workspace = path.join(os.homedir(), "PairPilotWorkspace", `smoke-${timestampName()}`);
@@ -82,6 +82,8 @@ async function main(): Promise<number> {
     questionSent: false,
     asks: 0,
     errors: [] as string[],
+    /** Each edit's chapter card: its title (from the model's title parameter?) and how much it typed against a full retype. */
+    cards: [] as Array<{ path: string; op: string; title: string; titled: boolean; typeChars: number; eraseChars: number; fullChars: number }>,
     /** The rewind: requested mid-edit, ready once nothing was in flight, held HOLD_MS. */
     hold: { phase: "idle" as "idle" | "requested" | "holding" | "done", pending: "", during: [] as string[], diskChanges: [] as string[], readsDuring: 0, readyAfterMs: 0 },
   };
@@ -121,7 +123,7 @@ async function main(): Promise<number> {
     const done = new Promise<void>((resolve) => {
       ws.on("message", (raw) => {
         const msg = JSON.parse(String(raw)) as ServerMessage;
-        if (stats.hold.phase === "holding" && ["editor_open", "editor_insert", "editor_delete", "editor_saved", "sentence_start", "speak", "term_start", "tool_result"].includes(msg.type)) {
+        if (stats.hold.phase === "holding" && ["editor_open", "editor_insert", "editor_delete", "editor_saved", "sentence_start", "speak", "term_start", "tool_result", "file_switch", "edit_card", "edit_countdown", "edit_go", "reasoning"].includes(msg.type)) {
           stats.hold.during.push(msg.type);
         }
         switch (msg.type) {
@@ -172,6 +174,12 @@ async function main(): Promise<number> {
               send({ type: "speech_done", id: msg.id });
             }, Math.min(1200, 150 + words * 40));
             if (stats.interrupted.length > 0 && stats.answerAfterInterrupt === undefined) stats.answerAfterInterrupt = msg.text;
+            break;
+          }
+          case "edit_card": {
+            const c = msg.card;
+            stats.cards.push({ path: c.path, op: c.op, title: c.title, titled: c.titled, typeChars: c.typeChars, eraseChars: c.eraseChars, fullChars: c.fullChars });
+            note("card", `${c.op} ${c.path} lines ${c.fromLine}–${c.toLine} · "${c.title}"${c.titled ? "" : " (from the explanation)"} · types ${c.typeChars} + erases ${c.eraseChars} of ${c.fullChars}`);
             break;
           }
           case "editor_open":
@@ -261,6 +269,19 @@ async function main(): Promise<number> {
           ? `ready after ${stats.hold.readyAfterMs} ms${stats.hold.pending ? ` (waited for a ${stats.hold.pending})` : ""}; during ${HOLD_MS / 1000} s behind: ${stats.hold.during.length} frames/results [${stats.hold.during.join(", ")}], disk changes [${stats.hold.diskChanges.join(", ")}], built-in reads ${stats.hold.readsDuring}`
           : `never reached (phase ${stats.hold.phase})`,
       ],
+      [
+        "edits came with chapter titles from the model's title parameter",
+        stats.cards.length > 0 && stats.cards.some((c) => c.titled),
+        `${stats.cards.filter((c) => c.titled).length} of ${stats.cards.length} edit cards titled by the model: ${stats.cards.map((c) => `"${c.title}"`).join(", ")}`,
+      ],
+      [
+        "replacements typed only what differs",
+        stats.cards.some((c) => (c.op === "replace" || c.op === "overwrite") && c.typeChars + c.eraseChars < c.fullChars),
+        stats.cards
+          .filter((c) => c.op === "replace" || c.op === "overwrite")
+          .map((c) => `${c.op} ${c.path}: typed ${c.typeChars} + erased ${c.eraseChars} instead of ${c.fullChars}`)
+          .join("; ") || "no replacement happened",
+      ],
       ["built-in reads went through the live gate", gateLines > 0 || !log.some((e) => e.kind === "tool" && e.text.startsWith("🔍")), `${gateLines} gated read decision(s) logged`],
       ["session finished (idle) before timeout", !timedOut, timedOut ? "timed out" : "idle"],
     ];
@@ -299,6 +320,7 @@ async function writeReport(ok: boolean, checks: Array<[string, boolean, string]>
   lines.push(`- Task: ${TASK}`);
   lines.push(`- Mid-edit question (injected as voice after 12 incremental editor updates): "${QUESTION}"`);
   lines.push(`- Rewind: after the driver answered, a step back (hold) 8 updates into the next edit, kept behind live for ${HOLD_MS / 1000} s`);
+  lines.push(`- Edit transitions: the server's defaults (narration before typing, a 1.2 s pause between edits); every beat went through the gate`);
   lines.push(`- Simulated TTS completions reported: ${speechDone}`);
   lines.push(`- Overall: **${ok ? "PASS" : "FAIL"}**`);
   lines.push("");

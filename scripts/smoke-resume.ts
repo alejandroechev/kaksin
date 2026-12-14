@@ -86,6 +86,8 @@ async function main(): Promise<number> {
   const id = (a.got.find((m) => m.type === "session_started") as Extract<ServerMessage, { type: "session_started" }>).session.id;
   const startedAt = a.got.length;
   await until(() => idle(a.got, startedAt) && a.got.some((m) => m.type === "tool_result" && m.tool === "type_code"), "the first turn");
+  const cards = a.got.filter((m): m is Extract<ServerMessage, { type: "edit_card" }> => m.type === "edit_card").map((m) => m.card);
+  checks.push(["the edit came with a chapter title from the model", cards.some((c) => c.titled), cards.map((c) => `"${c.title}"${c.titled ? "" : " (fallback)"}`).join(", ") || "no edit card"]);
   a.ws.close();
   await stop(server);
 
