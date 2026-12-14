@@ -235,7 +235,7 @@ A tool call that was cut off (by Stop, or by quitting mid-step) is answered `ABO
 
 ## How to use it
 
-The screen shows the present, and how it got there. At the top is the **file header** (the file, its edit and title) with the **change bar** under it, in the middle the **editor** with **subtitles**, then the **player bar** with its chapter timeline, and the **ask box**. On the right is an **icon rail** for the Changes, Chat, Tools and Settings panes; **Changes** is open until you close it.
+The screen shows the present, and how it got there. At the top is the **file header**, in two rows: the file, its edit and title (and the change counts), then the toggles and actions — Follow file, Follow scroll, the change marks' view and baseline, next / previous change, Open file… and Sessions; in the middle the **editor** with **subtitles**, then the **player bar** with its chapter timeline, and the **ask box**. On the right is an **icon rail** for the Changes, Chat, Tools and Settings panes; **Changes** is open until you close it.
 
 ### Each edit is a chapter
 
@@ -270,10 +270,15 @@ The change bar sums it up (`+3 −1 ~2 since session start`) and picks the **bas
 
 ![Chapters on the timeline, and the Changes pane](docs/screenshots/15-chapters-changes.png)
 
+![The two-row file header](docs/screenshots/19-header.png)
+
 - **The timeline is chapters.** The player's bar is split into one segment per edit (after a lead-in), YouTube-style. Hover a segment for its card: time, `edit n`, title, file, `+/−` and a preview of the diff. Click anywhere to jump there.
 - **The Changes pane** (the first rail icon, open by default) lists the edits **grouped by file**, with each file's `+/−` totals; each edit has its title, time and `+/−`. The edit at the playhead is highlighted, with its diff. Click an edit to jump to the start of its chapter; click a file to collapse it.
-- **One file header, no tabs:** `fizzbuzz.js · edit 4 of 7 · Handle 15 first`, a ✎ while the driver is typing that file, ⚠ when an interruption left it unfinished.
-  - **Follow** keeps the editor on the driver's file.
+- **One file header, no tabs**, in two rows (they wrap on a narrow window or a phone):
+  - row 1: `fizzbuzz.js · edit 4 of 7 · Handle 15 first`, a ✎ while the driver is typing that file, ⚠ when an interruption left it unfinished, and the change counts;
+  - row 2: the toggles and actions below.
+  - **Follow file** keeps the editor on the driver's file; opening another file turns it off.
+  - **Follow scroll** (on by default) keeps the driver's caret — or the next edit's outlined target — in view. Scrolling the editor by hand (wheel, touch, the scrollbar, keys) while the player plays turns it off, and nothing scrolls the editor for you until you turn it back on, which jumps to where the driver is. **While paused, nothing ever scrolls the editor**: not a seek (the timeline, a chapter, the Changes pane, ↺, <kbd>Option</kbd>+<kbd>←</kbd>/<kbd>→</kbd>), not a replayed frame. A file that comes into view then keeps where you left it (or starts at the top). Both toggles are remembered in this browser.
   - **Open file…** (<kbd>⌘</kbd>+<kbd>P</kbd>, <kbd>Ctrl</kbd>+<kbd>P</kbd> elsewhere) is a quick switcher over the workspace's files and the driver's (even before they exist on disk): type to filter, <kbd>↑</kbd>/<kbd>↓</kbd>, <kbd>Enter</kbd>.
   - **Sessions** lists your other sessions (with their status), **All sessions** and **New session**.
 
@@ -337,6 +342,8 @@ Reverse playback and the fast-rewind / fast-forward buttons are gone: you re-wat
 | <kbd>Option</kbd>+<kbd>L</kbd> | Back to live |
 | <kbd>Option</kbd>+<kbd>↓</kbd> / <kbd>Option</kbd>+<kbd>↑</kbd> | Next / previous change in the file |
 | <kbd>⌘</kbd>+<kbd>P</kbd> (<kbd>Ctrl</kbd>+<kbd>P</kbd>) | Open file… |
+
+Scrolling the editor yourself while it plays turns **Follow scroll** off (the header's second row); click it to follow the driver again. While paused, nothing scrolls the editor for you.
 
 Use <kbd>Alt</kbd> instead of <kbd>Option</kbd> on Windows and Linux. These keys take precedence over the ask box's word jumps. They are matched on the physical key, because Option changes the typed character on macOS.
 
@@ -516,7 +523,7 @@ Source map:
   - the timeline and playback, the player: handshake, replay, speeds (voice up to 1.5×), start of this edit (twice: the one before), next edit, chapters, cards and the interstitial at any moment, ask-box pause, context on send
   - minimal edits: `editScript` against every pair of short texts (exhaustively) and seeded random ones (CRLF, emoji), bottom-up order, unchanged lines untouched; the ToolHost typing only the differences (replace and overwrite) and finishing an interrupted overwrite
   - the edit beats: card → narration → countdown → typing, the interstitial for another file, narration during typing when it doesn't come first, beats shrinking with the speed, and nothing shown — no interstitial, card, countdown or typing — while held
-  - change hunks (added / modified / deleted with the removed text, next / previous), the view helpers (file header, chapter segments, Changes groups, card headings, the quick switcher's filter, the thinking card, the ask box's rows, the player's keys) and voices (Premium / Enhanced detection, order, labels, rate at a speed)
+  - change hunks (added / modified / deleted with the removed text, next / previous), the view helpers (when the editor may scroll by itself, a hand scroll turning Follow scroll off, where a file coming into view scrolls, file header, chapter segments, Changes groups, card headings, the quick switcher's filter, the thinking card, the ask box's rows, the player's keys) and voices (Premium / Enhanced detection, order, labels, rate at a speed)
   - the navigator context, CRLF offsets, the view helpers and voices
   - full FakeAgent sessions
   - the agent choice: the config store (0600/0700, keys only when remembered), env precedence, readiness detection, the Agent API (same-origin JSON only, masked keys), backend switching
@@ -530,7 +537,7 @@ Source map:
   - the driver waiting while behind: no tool result, no file written, no input to the driver, then continuing; a rewind pending until a command finishes; a closed page releasing the driver
   - a rewound question carrying the viewing block, selection chips (including a past version)
   - `run_command` refusal and the changed-files warning
-  - the ask box pausing, interrupting and resuming; the quick switcher (⌘P / Ctrl+P) and Follow
+  - the ask box pausing, interrupting and resuming; the quick switcher (⌘P / Ctrl+P) and Follow file; Follow scroll (scrolling with the driver, off after a hand scroll while playing and remembered, back on jumping to the driver); nothing scrolling the editor while paused — seeks, ↺, the timeline, the Changes pane, going live; the two-row header wrapping on a phone
   - push-to-talk and hands-free dictation into the ask box, the echo filter, an unsupported browser
   - sessions (`e2e/sessions.spec.ts`, its own server and an isolated `HOME`): two sessions running at once in two tabs, typing or rewinding in one never holding the other, only the focused tab speaking; the home listing both with their status; rename; a **server restart** → both listed as Ended, resume restoring Chat and its files and continuing the conversation; the Sessions menu; delete keeping the workspace
   - the first-run Agent step (`e2e/agent.spec.ts`, isolated `HOME`): the LLM API / Agent SDK choice, readiness badges and fix hints, pre-selection (a new user just presses Start and the LLM API mode drives a whole session against a fake Anthropic API), Test connection listing models and showing real errors (bad key, bad URL), the remembered choice after a reload, the Settings-pane selector switching to Gemini for a second session, a full session driven by the OpenAI Agents SDK, and no API key in any WebSocket message, HTTP response or the page HTML
