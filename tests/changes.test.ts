@@ -34,6 +34,7 @@ describe("changeHunks", () => {
   it("treats everything as added when there was no file", () => {
     expect(changeHunks(null, "a\nb")).toEqual([{ kind: "add", start: 1, end: 2, removed: [] }]);
     expect(changeHunks(null, "")).toEqual([]);
+    expect(changeHunks(null, "a\nb\n")).toEqual([{ kind: "add", start: 1, end: 2, removed: [] }]);
   });
 
   it("stays correct while a line is being typed mid-file", () => {

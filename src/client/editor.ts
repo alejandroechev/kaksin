@@ -3,6 +3,8 @@ import { Decoration, EditorView, WidgetType, lineNumbers, highlightActiveLineGut
 import { syntaxHighlighting, defaultHighlightStyle, bracketMatching, foldGutter } from "@codemirror/language";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { minimalEdit } from "./minimalEdit";
+import { changeMarks, setChangeMarks, setFlashLine, setTargetLines, type ChangeView } from "./changeMarks";
+import type { ChangeHunk } from "../shared/changes";
 import { javascript } from "@codemirror/lang-javascript";
 import { python } from "@codemirror/lang-python";
 import { markdown } from "@codemirror/lang-markdown";
@@ -139,6 +141,7 @@ export class CodeEditor {
       this.lang.of(lang),
       agentMarks,
       typingLine,
+      changeMarks(),
       EditorView.scrollMargins.of(() => ({ bottom: this.obscuredBottom })),
       EditorView.updateListener.of((u) => {
         if (!u.selectionSet || !u.transactions.some((tr) => tr.isUserEvent("select"))) return;
@@ -158,10 +161,71 @@ export class CodeEditor {
     return this.view.state.doc.toString();
   }
 
+  private marksKey = "";
+  private targetKey = "";
+  private flashTimer = 0;
+
+  /** The agent's changes against the chosen baseline, as marks, an inline diff, or nothing. */
+  setChanges(hunks: readonly ChangeHunk[], view: ChangeView): void {
+    const key = `${this.path}|${view}|${JSON.stringify(hunks)}`;
+    if (key === this.marksKey) return;
+    this.marksKey = key;
+    this.view.dispatch({ effects: setChangeMarks.of({ hunks, view }) });
+  }
+
+  /**
+   * The next edit's target (offsets, LF), outlined; the editor glides to it (the
+   * "camera"). Null clears the outline.
+   */
+  setTarget(range: { from: number; to: number } | null): void {
+    const doc = this.view.state.doc;
+    const lines = range ? { from: doc.lineAt(Math.min(range.from, doc.length)).number, to: doc.lineAt(Math.min(Math.max(range.from, range.to - 1), doc.length)).number } : null;
+    const key = lines ? `${this.path}:${lines.from}-${lines.to}` : "";
+    if (key === this.targetKey) return;
+    this.targetKey = key;
+    this.view.dispatch({ effects: setTargetLines.of(lines) });
+    if (lines) this.glideTo(lines.from, lines.to);
+  }
+
+  /** Scrolls smoothly so lines `from`–`to` sit in the middle of what the subtitles leave visible. */
+  glideTo(from: number, to = from): void {
+    const doc = this.view.state.doc;
+    const a = this.view.lineBlockAt(doc.line(Math.max(1, Math.min(doc.lines, from))).from);
+    const b = this.view.lineBlockAt(doc.line(Math.max(1, Math.min(doc.lines, to))).from);
+    const scroller = this.view.scrollDOM;
+    const visible = Math.max(40, scroller.clientHeight - this.obscuredBottom);
+    const middle = (a.top + b.bottom) / 2;
+    const top = Math.max(0, middle - visible / 2);
+    if (Math.abs(scroller.scrollTop - top) < 4) return;
+    if (typeof scroller.scrollTo === "function") scroller.scrollTo({ top, behavior: "smooth" });
+    else scroller.scrollTop = top;
+  }
+
+  /** Jumps (smoothly) to a line and flashes it. */
+  jumpToLine(line: number): void {
+    this.glideTo(line);
+    this.view.dispatch({ effects: setFlashLine.of(line) });
+    window.clearTimeout(this.flashTimer);
+    this.flashTimer = window.setTimeout(() => this.view.dispatch({ effects: setFlashLine.of(null) }), 900);
+  }
+
+  /** The 1-based line at the middle of the visible area (where next/previous change count from). */
+  middleLine(): number {
+    const lines = this.visibleLines();
+    return Math.floor((lines.start + lines.end) / 2);
+  }
+
+  /** How many lines the document has. */
+  get lineCount(): number {
+    return this.view.state.doc.lines;
+  }
+
   /** Shows `content` (LF) for `path`: a new state for another file, else a minimal edit; then the marks. */
   render(path: string | null, content: string, caret: number | null, highlight: { from: number; to: number } | null): void {
     if (path !== this.path) {
       this.path = path;
+      this.marksKey = "";
+      this.targetKey = "";
       this.view.setState(EditorState.create({ doc: content, extensions: this.extensions(path ? languageFor(path) : []) }));
     } else {
       const edit = minimalEdit(this.text, content);

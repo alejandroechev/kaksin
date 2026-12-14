@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Player, type PlayerDeps } from "../src/client/player";
-import type { ServerMessage } from "../src/shared/protocol";
+import type { EditCard, ServerMessage } from "../src/shared/protocol";
 import { ManualClock } from "./fakeClock";
 
 function setup() {
@@ -11,7 +11,9 @@ function setup() {
   const voice = { parked: false };
   const replayed: string[] = [];
   let replayCancels = 0;
+  const speeds: number[] = [];
   const deps: PlayerDeps = {
+    onSpeed: (x) => speeds.push(x),
     clock,
     hold: (hold, rewind) => {
       holds.push(rewind === undefined ? { hold } : { hold, rewind });
@@ -29,8 +31,25 @@ function setup() {
   const feed = (...msgs: ServerMessage[]) => msgs.forEach((m) => p.receive(m));
   const at = (ms: number) => clock.advance(ms);
   const lastHold = () => holds.at(-1);
-  return { clock, p, feed, at, holds, lastHold, utterances, order, voice, replayed, replayCancels: () => replayCancels };
+  return { clock, p, feed, at, holds, lastHold, utterances, order, voice, replayed, speeds, replayCancels: () => replayCancels };
 }
+
+const card = (path: string, title: string): EditCard => ({
+  path,
+  title,
+  titled: true,
+  why: "",
+  op: "create",
+  fromLine: 0,
+  toLine: 0,
+  target: null,
+  added: 1,
+  removed: 0,
+  preview: [],
+  typeChars: 1,
+  eraseChars: 0,
+  fullChars: 1,
+});
 
 /** A short pairing: a sentence, an edit typed in two chunks, a command. */
 async function scripted() {
@@ -42,6 +61,7 @@ async function scripted() {
   s.feed({ type: "sentence_end" });
   await s.at(500);
   s.feed({ type: "editor_open", path: "a.js", content: "", original: null });
+  s.feed({ type: "edit_card", card: card("a.js", "Write a") });
   s.feed({ type: "sentence_start", text: "Writing a." });
   await s.at(500);
   s.feed({ type: "editor_insert", path: "a.js", at: 0, text: "const a" });
@@ -67,7 +87,8 @@ describe("Player: live", () => {
     expect(v.doc).toMatchObject({ path: "a.js", content: "const a = 1;\n" });
     expect(v.subtitle).toBeNull();
     expect(v.command).toMatchObject({ command: "node a.js", code: 0, done: true });
-    expect(v.markers.map((m) => m.kind)).toEqual(["edit", "command"]);
+    expect(v.markers.map((m) => m.kind)).toEqual(["command"]);
+    expect(v.chapters.map((c) => c.card.title)).toEqual(["Write a"]);
     s.feed({ type: "sentence_start", text: "Now the tests." });
     expect(s.p.view().subtitle).toEqual({ role: "agent", text: "Now the tests." });
   });
@@ -88,9 +109,9 @@ describe("Player: live", () => {
 });
 
 describe("Player: rewinding holds the driver", () => {
-  it("a step back asks the server first; the playhead moves only once it's ready", async () => {
+  it("“start of this edit” asks the server first; the playhead moves only once it's ready, and keeps playing", async () => {
     const s = await scripted();
-    s.p.step(-1);
+    s.p.restartEdit();
     expect(s.lastHold()).toMatchObject({ hold: true, rewind: expect.any(Number) });
     const id = s.lastHold()!.rewind!;
     expect(s.p.view().behind).toBe(false);
@@ -101,27 +122,53 @@ describe("Player: rewinding holds the driver", () => {
     const v = s.p.view();
     expect(v.pending).toBeNull();
     expect(v.behind).toBe(true);
-    expect(v.paused).toBe(true);
-    expect(v.position).toBe(3600);
-    expect(v.doc).toMatchObject({ path: "a.js", content: "const a = 1;\n" });
+    expect(v.paused).toBe(false);
+    expect(v.position).toBe(1600);
+    expect(v.chapter).toBe(0);
+    expect(v.overlay).toMatchObject({ kind: "card", chapter: { n: 1, card: { title: "Write a" } } });
+    expect(v.doc).toMatchObject({ path: "a.js", content: "" });
   });
 
-  it("once behind, more steps are immediate and the hold stays on", async () => {
+  it("pressed twice quickly it goes to the edit before; “next edit” goes forward, then live", async () => {
     const s = await scripted();
-    s.p.step(-1);
+    s.feed({ type: "editor_open", path: "b.js", content: "", original: null });
+    s.feed({ type: "edit_card", card: card("b.js", "Write b") });
+    await s.at(1000);
+    s.p.restartEdit();
+    s.feed({ type: "rewind_ready", id: s.lastHold()!.rewind! });
+    const second = s.p.view().chapters[1]!.t;
+    expect(s.p.view().position).toBe(second);
+    await s.at(500);
+    s.p.restartEdit();
+    expect(s.p.view().position).toBe(1600);
+    await s.at(2000);
+    s.p.pause();
+    s.p.restartEdit();
+    expect(s.p.view().position).toBe(1600);
+    s.p.nextEdit();
+    expect(s.p.view().position).toBe(second);
+    s.p.nextEdit();
+    expect(s.p.view().behind).toBe(false);
+  });
+
+  it("once behind, more moves are immediate and the hold stays on", async () => {
+    const s = await scripted();
+    s.p.pause();
+    s.p.restartEdit();
     s.feed({ type: "rewind_ready", id: s.lastHold()!.rewind! });
     const n = s.holds.length;
-    s.p.step(-1);
-    s.p.step(-1);
+    s.p.seek(100);
+    s.p.seek(1000);
     expect(s.holds.length).toBe(n);
-    expect(s.p.view().doc?.content ?? "").toBe("");
-    s.p.step(1);
+    expect(s.p.view().doc).toBeNull();
+    s.p.seek(2200);
     expect(s.p.view().behind).toBe(true);
+    expect(s.p.view().doc?.content).toBe("const a");
   });
 
   it("going live cancels a pending rewind; a late ready is ignored", async () => {
     const s = await scripted();
-    s.p.step(-1);
+    s.p.restartEdit();
     const id = s.lastHold()!.rewind!;
     s.p.goLive();
     expect(s.lastHold()).toEqual({ hold: false });
@@ -132,7 +179,7 @@ describe("Player: rewinding holds the driver", () => {
   it("Enter cancels a pending rewind: it never happens later", async () => {
     const s = await scripted();
     s.feed({ type: "status", status: "running" });
-    s.p.step(-1);
+    s.p.restartEdit();
     const id = s.lastHold()!.rewind!;
     s.feed({ type: "rewind_pending", id, kind: "command" });
     expect(s.p.view().pending).toBe("command");
@@ -142,8 +189,9 @@ describe("Player: rewinding holds the driver", () => {
     expect(s.p.view()).toMatchObject({ behind: false, pending: null, paused: false });
   });
 
-  it("playing at 1x from the past replays its sentences, catches up and releases the driver at live", async () => {
+  it("playing from the past replays its sentences, catches up and releases the driver at live", async () => {
     const s = await scripted();
+    s.p.pause();
     s.p.seek(0);
     s.feed({ type: "rewind_ready", id: s.lastHold()!.rewind! });
     expect(s.p.view().position).toBe(0);
@@ -158,22 +206,24 @@ describe("Player: rewinding holds the driver", () => {
     expect(s.replayed).toEqual(["Hi! I'll drive.", "Writing a."]);
   });
 
-  it("fast speeds and reverse show subtitles only; forward clamps at live and drops to 1x", async () => {
+  it("the speed stepper: replay follows it, voice up to 1.5×, subtitles only above; the speed stays at live", async () => {
     const s = await scripted();
-    s.p.cycleSpeed(1);
-    expect(s.p.view().behind).toBe(false);
-    s.p.cycleSpeed(-1);
+    s.p.faster();
+    s.p.faster();
+    expect(s.p.speed).toBe(1.5);
+    s.p.seek(0);
     s.feed({ type: "rewind_ready", id: s.lastHold()!.rewind! });
-    expect(s.p.view()).toMatchObject({ speed: 2, direction: -1, paused: false });
-    await s.at(600);
-    expect(s.p.view().behindMs).toBeGreaterThan(1000);
-    s.p.cycleSpeed(1);
-    expect(s.p.view()).toMatchObject({ speed: 2, direction: 1 });
-    s.p.cycleSpeed(1);
-    expect(s.p.view().speed).toBe(4);
+    await s.at(1000);
+    expect(s.p.view().position).toBeGreaterThanOrEqual(1400);
+    expect(s.replayed).toEqual(["Hi! I'll drive."]);
+    s.p.faster();
+    expect(s.p.view().speed).toBe(2);
     await s.at(5000);
-    expect(s.p.view()).toMatchObject({ behind: false, speed: 1, direction: 1 });
-    expect(s.replayed).toEqual([]);
+    expect(s.p.view()).toMatchObject({ behind: false, speed: 2 });
+    expect(s.replayed).toEqual(["Hi! I'll drive."]);
+    expect(s.speeds).toEqual([1.25, 1.5, 2]);
+    for (let i = 0; i < 10; i++) s.p.slower();
+    expect(s.p.speed).toBe(0.5);
   });
 });
 
@@ -224,7 +274,8 @@ describe("Player: the ask box is the control", () => {
 
   it("sent while rewound, the message carries what I was viewing, and playback jumps to live", async () => {
     const s = await scripted();
-    s.p.step(-2);
+    s.p.pause();
+    s.p.seek(2200);
     s.feed({ type: "rewind_ready", id: s.lastHold()!.rewind! });
     const shown = s.p.view().doc!;
     s.p.submit("why this?", { selections: [], viewing: { path: shown.path, content: shown.content, startLine: 1, endLine: 1 } });
@@ -259,7 +310,8 @@ describe("Player: files at the playhead", () => {
 
   it("a chip made while rewound says how long ago", async () => {
     const s = await scripted();
-    s.p.step(-1);
+    s.p.pause();
+    s.p.seek(2200);
     s.feed({ type: "rewind_ready", id: s.lastHold()!.rewind! });
     expect(s.p.chip("a.js", 1, 1, "x", false).agoMs).toBeGreaterThan(0);
     expect(s.p.chip("b.js", 1, 1, "x", true).current).toBe(true);

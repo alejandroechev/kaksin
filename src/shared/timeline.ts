@@ -6,6 +6,8 @@
  * In memory for the page's lifetime. Pure and clock-injected.
  */
 
+import { PLAY_SPEEDS, type EditCard } from "./protocol";
+
 /** Just a time source. */
 export interface Clock {
   now(): number;
@@ -25,7 +27,12 @@ export type TimelineInput =
   /** `changed`: files the command changed anyway. */
   | { kind: "exit"; id: string; code: number | null; timedOut: boolean; killed: boolean; changed?: string[] }
   | { kind: "navigator"; text: string }
-  | { kind: "question"; text: string };
+  | { kind: "question"; text: string }
+  /** An edit's beats: the file-switch interstitial, its chapter card, the countdown before typing, and "go". */
+  | { kind: "switch"; from: string; to: string; newFile: boolean; why: string }
+  | { kind: "card"; card: EditCard }
+  | { kind: "countdown"; ms: number }
+  | { kind: "go" };
 
 export type TimelineEvent = TimelineInput & { t: number };
 
@@ -59,12 +66,25 @@ export interface CommandState {
   changed: string[];
 }
 
-export type MarkerKind = "edit" | "command" | "question";
+export type MarkerKind = "command" | "question";
 export interface TimelineMarker {
   t: number;
   kind: MarkerKind;
   label: string;
 }
+
+/** One edit as a chapter: from its card to the next one. `n` is 1-based. */
+export interface Chapter {
+  n: number;
+  t: number;
+  card: EditCard;
+}
+
+/** What covers the editor at a moment: the file-switch interstitial, or an edit's card (and its countdown). */
+export type Overlay =
+  | { kind: "switch"; from: string; to: string; newFile: boolean; why: string }
+  | { kind: "card"; chapter: Chapter; countdown: { elapsed: number; ms: number } | null }
+  | null;
 
 const EDITOR_KINDS = new Set(["open", "saved", "rollback", "insert", "delete", "highlight"]);
 const SNAPSHOT_KINDS = new Set(["open", "saved", "rollback"]);
@@ -100,6 +120,7 @@ export class Timeline {
   private readonly byPath = new Map<string, EditorEvent[]>();
   /** Each file as it was before the agent first touched it (null: it did not exist). */
   private readonly baselines = new Map<string, string | null>();
+  private readonly chapterList: Chapter[] = [];
 
   constructor(private readonly clock: Clock) {
     this.origin = clock.now();
@@ -137,26 +158,72 @@ export class Timeline {
         if (e.kind === "open") this.baselines.set(e.path, e.original !== undefined ? e.original : e.content);
       }
       list.push(e);
-    }
+    } else if (e.kind === "card") this.chapterList.push({ n: this.chapterList.length + 1, t: e.t, card: e.card });
     return e.t;
   }
 
-  /** Beat times: a sentence starts, an edit starts, a command ends. */
-  beats(): number[] {
-    const out: number[] = [];
-    for (const e of this.all) {
-      if (e.kind !== "sentence" && e.kind !== "open" && e.kind !== "exit") continue;
-      if (out[out.length - 1] !== e.t) out.push(e.t);
+  /** A file's content before this page saw it edited (sent by the server after a reload). */
+  seedBaseline(path: string, content: string | null): void {
+    if (!this.baselines.has(path)) this.baselines.set(path, content);
+  }
+
+  /** `path` before its first edit: its content, null (it did not exist), or undefined (no history). */
+  baseline(path: string): string | null | undefined {
+    return this.baselines.get(path);
+  }
+
+  /** The edits, in order: the timeline's chapters. */
+  chapters(): readonly Chapter[] {
+    return this.chapterList;
+  }
+
+  /** The index of the chapter playing at `t` (the latest that started), or -1 before the first. */
+  chapterAt(t: number): number {
+    return upTo(this.chapterList, t) - 1;
+  }
+
+  /** What covers the editor at `t`: an interstitial, a card with its countdown, or nothing. */
+  overlayAt(t: number): Overlay {
+    let countdown: Extract<TimelineEvent, { kind: "countdown" }> | null = null;
+    for (let i = upTo(this.all, t) - 1; i >= 0; i--) {
+      const e = this.all[i]!;
+      switch (e.kind) {
+        case "switch":
+          return countdown ? null : { kind: "switch", from: e.from, to: e.to, newFile: e.newFile, why: e.why };
+        case "countdown":
+          countdown ??= e;
+          break;
+        case "card": {
+          const chapter = this.chapterList[this.chapterAt(e.t)];
+          if (!chapter) return null;
+          return { kind: "card", chapter, countdown: countdown ? { elapsed: Math.max(0, t - countdown.t), ms: countdown.ms } : null };
+        }
+        case "sentence":
+        case "sentence_end":
+        case "highlight":
+        case "output":
+          break;
+        case "open":
+          // The card follows its editor_open: the interstitial before it still shows.
+          break;
+        default:
+          return null;
+      }
     }
-    return out;
+    return null;
+  }
+
+  /** The time of the last navigator message at or before `t` (null: none). */
+  lastNavigatorAt(t: number): number | null {
+    for (let i = upTo(this.all, t) - 1; i >= 0; i--) if (this.all[i]!.kind === "navigator") return this.all[i]!.t;
+    return null;
   }
 
   markers(): TimelineMarker[] {
     const commands = new Map<string, string>();
     const out: TimelineMarker[] = [];
     for (const e of this.all) {
-      if (e.kind === "open") out.push({ t: e.t, kind: "edit", label: e.path });
-      else if (e.kind === "navigator") out.push({ t: e.t, kind: "question", label: e.text });
+      if (e.kind === "navigator") out.push({ t: e.t, kind: "question", label: e.text });
       else if (e.kind === "command") commands.set(e.id, e.command);
       else if (e.kind === "exit") out.push({ t: e.t, kind: "command", label: `${commands.get(e.id) ?? ""} → exit ${e.code ?? "?"}` });
     }
@@ -275,17 +342,41 @@ function applyEditor(doc: TimelineDoc, e: EditorEvent): TimelineDoc {
   }
 }
 
-export type Direction = 1 | -1;
-export type PlaySpeed = 1 | 2 | 4 | 8;
+/** The player's speeds, slowest first. */
+export const SPEEDS = PLAY_SPEEDS;
+
+/** One step slower (-1) or faster (+1) along {@link SPEEDS}, clamped at the ends. */
+export function stepSpeed(speed: number, dir: 1 | -1): number {
+  let i = SPEEDS.findIndex((s) => s >= speed - 1e-9);
+  if (i < 0) i = SPEEDS.length - 1;
+  else if (SPEEDS[i]! > speed + 1e-9 && dir > 0) i--;
+  return SPEEDS[Math.max(0, Math.min(SPEEDS.length - 1, i + dir))]!;
+}
+
+/** "1×", "0.75×", "1.25×". */
+export function formatSpeed(speed: number): string {
+  return `${Number(speed.toFixed(2))}×`;
+}
+
+/** Where "start of this edit" goes: this chapter's start, or (pressed again within `windowMs`) the one before. -1: the very start. */
+export function restartTarget(chapters: readonly { t: number }[], position: number, last: { at: number; index: number } | null, now: number, windowMs = 1500): number {
+  if (last && now - last.at <= windowMs) return Math.max(-1, last.index - 1);
+  return upTo(chapters, position) - 1;
+}
+
+/** The next chapter after `position` (-1: none, so live). */
+export function nextChapter(chapters: readonly { t: number }[], position: number): number {
+  const i = upTo(chapters, position);
+  return i < chapters.length ? i : -1;
+}
 
 /**
- * The playhead: live (following the edge) or at a past time, with a speed
- * and a direction. Positions are timeline times; `live` is the current edge.
+ * The playhead: live (following the edge) or at a past time, playing forward at a
+ * speed. Positions are timeline times; `live` is the current edge.
  */
 export class Playback {
   private at: number | null = null;
-  speed: PlaySpeed = 1;
-  direction: Direction = 1;
+  speed = 1;
 
   get behind(): boolean {
     return this.at !== null;
@@ -304,74 +395,20 @@ export class Playback {
     else this.at = Math.max(0, t);
   }
 
-  /**
-   * `n` beats back (negative) or forward, in one move: back past the first
-   * beat is the start, forward past the last is live.
-   */
-  step(timeline: Timeline, n: number, live: number): void {
-    if (n === 0 || (n > 0 && this.at === null)) return;
-    const here = this.position(live);
-    const beats = timeline.beats();
-    // Index of the first beat after `here` (binary search).
-    let lo = 0;
-    let hi = beats.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (beats[mid]! <= here) lo = mid + 1;
-      else hi = mid;
-    }
-    if (n < 0) {
-      // The last beat strictly before `here`.
-      const prev = beats[lo - 1] === here ? lo - 2 : lo - 1;
-      const target = prev + n + 1;
-      this.seek(target < 0 ? 0 : beats[target]!, live);
-    } else {
-      const target = lo + n - 1;
-      this.seek(target >= beats.length ? live : beats[target]!, live);
-    }
-  }
-
-  /** Fast forward / rewind: 2x, 4x, 8x in that direction, round again. */
-  cycle(dir: Direction, live: number): void {
-    if (dir > 0 && this.at === null) return this.live();
-    if (this.at === null) this.at = live;
-    this.speed = this.direction === dir && this.speed !== 1 ? (this.speed === 8 ? 2 : ((this.speed * 2) as PlaySpeed)) : 2;
-    this.direction = dir;
-  }
-
-  /** A speed and direction directly; forward at live stays live at 1x. */
-  set(speed: PlaySpeed, dir: Direction, live: number): void {
-    if (dir > 0 && this.at === null) return this.normal();
-    if (this.at === null) this.at = live;
-    this.speed = speed;
-    this.direction = dir;
-  }
-
-  /** Play: 1x forward. */
-  normal(): void {
-    this.speed = 1;
-    this.direction = 1;
-  }
-
   live(): void {
     this.at = null;
-    this.normal();
   }
 
-  /** Moves by `realMs` of playing at the current speed; forward stops at live (1x), reverse at 0. */
-  tick(realMs: number, live: number): { from: number; to: number; reachedLive: boolean; reachedStart: boolean } {
-    if (this.at === null) return { from: live, to: live, reachedLive: false, reachedStart: false };
+  /** Moves by `realMs` of playing at the current speed; it stops at live. */
+  tick(realMs: number, live: number): { from: number; to: number; reachedLive: boolean } {
+    if (this.at === null) return { from: live, to: live, reachedLive: false };
     const from = this.position(live);
-    const to = from + realMs * this.speed * this.direction;
+    const to = from + realMs * this.speed;
     if (to >= live) {
       this.live();
-      return { from, to: live, reachedLive: true, reachedStart: false };
-    }
-    if (to <= 0) {
-      this.at = 0;
-      return { from, to: 0, reachedLive: false, reachedStart: true };
+      return { from, to: live, reachedLive: true };
     }
     this.at = to;
-    return { from, to, reachedLive: false, reachedStart: false };
+    return { from, to, reachedLive: false };
   }
 }

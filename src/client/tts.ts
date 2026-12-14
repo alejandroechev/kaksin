@@ -1,4 +1,5 @@
 import { splitSentences } from "../shared/sentences";
+import { voiceRate } from "./voices";
 
 export interface SpeakerCallbacks {
   onStart(id: string): void;
@@ -22,7 +23,10 @@ interface Item {
  */
 export class Speaker {
   readonly supported = typeof window !== "undefined" && "speechSynthesis" in window;
+  /** The chosen speech rate (Settings). */
   rate = 1;
+  /** The player's speed: the voice follows it up to 1.5× (above, the server sends subtitles only). */
+  speed = 1;
   voice: SpeechSynthesisVoice | undefined;
   private queue: Item[] = [];
   private current: Item | undefined;
@@ -92,11 +96,16 @@ export class Speaker {
     } else this.next();
   }
 
-  /** A past sentence, replayed at 1× while the live voice is parked. */
+  /** The utterance rate now: the chosen rate scaled by the player's speed. */
+  private get utteranceRate(): number {
+    return voiceRate(this.rate, this.speed) ?? this.rate;
+  }
+
+  /** A past sentence, replayed (at a speed the voice can follow) while the live voice is parked. */
   replay(text: string): void {
-    if (!this.supported || !this.parked) return;
+    if (!this.supported || !this.parked || voiceRate(this.rate, this.speed) === null) return;
     const u = new SpeechSynthesisUtterance(text);
-    u.rate = this.rate;
+    u.rate = this.utteranceRate;
     if (this.voice) {
       u.voice = this.voice;
       u.lang = this.voice.lang;
@@ -109,6 +118,30 @@ export class Speaker {
     if (this.replaying === 0) return;
     this.replaying = 0;
     if (this.supported) window.speechSynthesis.cancel();
+  }
+
+  /**
+   * The voice lab: plays `text` in `voice` at `rate`, cutting any other speech (the
+   * caller pauses the driver first). Returns false without speech synthesis.
+   */
+  sample(text: string, voice: SpeechSynthesisVoice | undefined, rate: number, onEnd?: () => void): boolean {
+    if (!this.supported || !text.trim()) return false;
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.rate = rate;
+    u.onend = () => onEnd?.();
+    u.onerror = () => onEnd?.();
+    if (voice) {
+      u.voice = voice;
+      u.lang = voice.lang;
+    }
+    window.speechSynthesis.speak(u);
+    return true;
+  }
+
+  /** Stops a voice-lab sample. */
+  stopSample(): void {
+    if (this.supported && this.parked) window.speechSynthesis.cancel();
   }
 
   private next(): void {
@@ -132,7 +165,7 @@ export class Speaker {
     }
     const token = ++this.token;
     const u = new SpeechSynthesisUtterance(sentence);
-    u.rate = this.rate;
+    u.rate = this.utteranceRate;
     if (this.voice) {
       u.voice = this.voice;
       u.lang = this.voice.lang;
@@ -153,7 +186,7 @@ export class Speaker {
     // Chrome sometimes never fires `end`; don't let the driver hang on it.
     window.clearTimeout(this.watchdog);
     const words = sentence.split(/\s+/).length;
-    this.watchdog = window.setTimeout(advance, ((words / 150) * 60_000) / this.rate + 4000);
+    this.watchdog = window.setTimeout(advance, ((words / 150) * 60_000) / this.utteranceRate + 4000);
   }
 
   private finishCurrent(report: boolean): void {

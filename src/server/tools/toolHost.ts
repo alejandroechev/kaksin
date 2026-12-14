@@ -473,7 +473,10 @@ export class ToolHost {
       speaking = Promise.resolve();
     }
     if (pauseMs > 0 && !run.signal.aborted) {
-      const counting = await this.atLive("step", run.signal, () => ui.broadcast({ type: "edit_countdown", ms: pauseMs }));
+      const counting = await this.atLive("step", run.signal, () => {
+        ui.broadcast({ type: "edit_countdown", ms: pauseMs });
+        ui.setStatus("typing");
+      });
       if (counting) await gatedSleep(clock, gate, pauseMs, run.signal);
     }
     if (!run.signal.aborted) {

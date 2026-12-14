@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { clampRate, filterEnglishVoices, pickDefaultVoice, MAX_RATE, MIN_RATE } from "../src/client/voices";
+import { clampRate, filterEnglishVoices, pickDefaultVoice, MAX_RATE, MIN_RATE, voiceQuality, sortVoices, voiceLabel, voiceRate, findVoice } from "../src/client/voices";
 
-const v = (name: string, lang = "en-US") => ({ name, lang }) as SpeechSynthesisVoice;
+const v = (name: string, lang = "en-US", voiceURI = name) => ({ name, lang, voiceURI, localService: true }) as SpeechSynthesisVoice;
 
 describe("voices", () => {
   it("lists English voices without the novelty ones", () => {
@@ -17,9 +17,49 @@ describe("voices", () => {
     expect(clampRate(Number.NaN)).toBe(1);
   });
 
-  it("picks a pleasant default voice", () => {
+  it("picks a pleasant default voice, a Premium or Enhanced one first", () => {
     expect(pickDefaultVoice([v("Fred"), v("Daniel", "en-GB"), v("Samantha")])?.name).toBe("Samantha");
     expect(pickDefaultVoice([v("Fred")])?.name).toBe("Fred");
     expect(pickDefaultVoice([])).toBeUndefined();
+    expect(pickDefaultVoice([v("Samantha"), v("Zoe (Enhanced)"), v("Ava (Premium)")])?.name).toBe("Ava (Premium)");
+  });
+});
+
+describe("voice quality", () => {
+  it("recognises Premium and Enhanced voices by name or voiceURI", () => {
+    expect(voiceQuality(v("Ava (Premium)"))).toBe("premium");
+    expect(voiceQuality(v("Zoe (Enhanced)"))).toBe("enhanced");
+    expect(voiceQuality(v("Evan", "en-US", "com.apple.voice.premium.en-US.Evan"))).toBe("premium");
+    expect(voiceQuality(v("Nathan", "en-US", "com.apple.voice.enhanced.en-US.Nathan"))).toBe("enhanced");
+    expect(voiceQuality(v("Samantha", "en-US", "com.apple.voice.compact.en-US.Samantha"))).toBe("standard");
+  });
+
+  it("sorts Premium → Enhanced → the others, by name within each", () => {
+    const sorted = sortVoices([v("Samantha"), v("Zoe (Enhanced)"), v("Jamie (Premium)"), v("Daniel", "en-GB"), v("Ava (Premium)")]);
+    expect(sorted.map((x) => x.name)).toEqual(["Ava (Premium)", "Jamie (Premium)", "Zoe (Enhanced)", "Daniel", "Samantha"]);
+  });
+
+  it("labels a voice with its quality and language, without repeating the quality", () => {
+    expect(voiceLabel(v("Ava (Premium)"))).toBe("Ava · Premium (en-US)");
+    expect(voiceLabel(v("Nathan", "en-US", "com.apple.voice.enhanced.en-US.Nathan"))).toBe("Nathan · Enhanced (en-US)");
+    expect(voiceLabel(v("Samantha"))).toBe("Samantha (en-US)");
+  });
+
+  it("finds a remembered voice by voiceURI, then by name", () => {
+    const list = [v("Ava (Premium)", "en-US", "uri-ava"), v("Samantha")];
+    expect(findVoice(list, "uri-ava")?.name).toBe("Ava (Premium)");
+    expect(findVoice(list, "Samantha")?.name).toBe("Samantha");
+    expect(findVoice(list, "gone")).toBeUndefined();
+    expect(findVoice(list, null)).toBeUndefined();
+  });
+});
+
+describe("voice rate and the player's speed", () => {
+  it("scales the voice with the speed up to 1.5×, clamped; above that there is no voice", () => {
+    expect(voiceRate(1, 1)).toBe(1);
+    expect(voiceRate(1.2, 1.5)).toBeCloseTo(1.8);
+    expect(voiceRate(1.6, 1.5)).toBe(2.2);
+    expect(voiceRate(0.7, 0.5)).toBe(0.5);
+    expect(voiceRate(1, 2)).toBeNull();
   });
 });

@@ -6,9 +6,9 @@
  * holds its gate at once and answers `rewind_ready` only when no save or command
  * is in flight, so disk never changes while I look at the past. DOM-free.
  */
-import { Playback, Timeline, type CommandState, type Direction, type FileVersion, type PlaySpeed, type Subtitle, type TimelineDoc, type TimelineMarker } from "../shared/timeline";
+import { Playback, Timeline, nextChapter, restartTarget, stepSpeed, type Chapter, type CommandState, type FileVersion, type Overlay, type Subtitle, type TimelineDoc, type TimelineMarker } from "../shared/timeline";
 import { chipLabel, lineCount, withContext, type SelectionChip, type ViewingContext } from "../shared/context";
-import type { AgentStatus, ServerMessage } from "../shared/protocol";
+import { MAX_VOICE_SPEED, type AgentStatus, type ServerMessage } from "../shared/protocol";
 
 export const PLAYBACK_TICK_MS = 50;
 
@@ -25,8 +25,10 @@ export interface PlayerDeps {
   utter(text: string, message: string, label: string): void;
   /** The live voice parks while the driver is held (its sentence replays on release). */
   liveVoice: { park(): void; unpark(): void };
-  /** Past sentences, spoken while replaying at 1× forward. */
+  /** Past sentences, spoken while replaying at a speed the voice can follow (up to 1.5×). */
   replay: { speak(text: string): void; cancel(): void };
+  /** The player's speed changed (the live driver paces by it too). */
+  onSpeed?(speed: number): void;
   onChange(): void;
 }
 
@@ -42,8 +44,7 @@ export interface PlayerView {
   behindMs: number;
   position: number;
   live: number;
-  speed: PlaySpeed;
-  direction: Direction;
+  speed: number;
   paused: boolean;
   /** A rewind waits for a save or a command in flight. */
   pending: "write" | "command" | null;
@@ -51,7 +52,15 @@ export interface PlayerView {
   doc: TimelineDoc | LiveDoc | null;
   subtitle: Subtitle | null;
   command: CommandState | null;
+  /** The edits as chapters, and the one at the playhead (-1: before the first). */
+  chapters: readonly Chapter[];
+  chapter: number;
+  /** The file-switch interstitial or the chapter card covering the editor. */
+  overlay: Overlay;
 }
+
+/** "Start of this edit" pressed twice within this long goes to the edit before. */
+export const RESTART_WINDOW_MS = 1500;
 
 export interface SubmitContext {
   selections: readonly SelectionChip[];
@@ -81,6 +90,7 @@ export class Player {
   private liveDoc: LiveDoc | null = null;
   private chipSeq = 0;
   private markersCache: { length: number; markers: TimelineMarker[] } = { length: -1, markers: [] };
+  private lastRestart: { at: number; index: number } | null = null;
 
   constructor(private readonly deps: PlayerDeps) {
     this.timeline = new Timeline(deps.clock);
@@ -99,6 +109,7 @@ export class Player {
     this.askHeld = false;
     this.liveDoc = null;
     this.markersCache = { length: -1, markers: [] };
+    this.lastRestart = null;
     this.applyGate();
     this.deps.onChange();
   }
@@ -106,6 +117,11 @@ export class Player {
   /** After a reconnect: the server dropped this client's hold with the old socket; send it again. */
   resync(): void {
     this.deps.hold(this.held);
+  }
+
+  /** Files' contents before their first edit this session (after a reload, from the server). */
+  seedBaselines(baselines: Record<string, string | null> | undefined): void {
+    for (const [path, content] of Object.entries(baselines ?? {})) this.timeline.seedBaseline(path, content);
   }
 
   /** The live document after a reload (the timeline starts empty). */
@@ -167,6 +183,18 @@ export class Player {
       case "waiting_for_navigator":
         tl.record({ kind: "question", text: msg.question });
         break;
+      case "file_switch":
+        tl.record({ kind: "switch", from: msg.from, to: msg.to, newFile: msg.newFile, why: msg.why });
+        break;
+      case "edit_card":
+        tl.record({ kind: "card", card: msg.card });
+        break;
+      case "edit_countdown":
+        tl.record({ kind: "countdown", ms: msg.ms });
+        break;
+      case "edit_go":
+        tl.record({ kind: "go" });
+        break;
       case "rewind_pending":
         if (this.pendingNav?.id === msg.id) this.pendingNav.kind = msg.kind;
         break;
@@ -199,14 +227,21 @@ export class Player {
       position: at,
       live,
       speed: this.playback.speed,
-      direction: this.playback.direction,
       paused: this.userPaused,
       pending: this.pendingNav ? (this.pendingNav.kind ?? null) : null,
       markers: this.markersCache.markers,
       doc: this.playback.behind ? this.timeline.docAt(at) : this.liveDoc,
       subtitle: this.timeline.subtitleAt(at),
       command: this.timeline.commandAt(at),
+      chapters: this.timeline.chapters(),
+      chapter: this.timeline.chapterAt(at),
+      overlay: this.timeline.overlayAt(at),
     };
+  }
+
+  /** The timeline (for the editor's change marks: baselines and past versions). */
+  get history(): Timeline {
+    return this.timeline;
   }
 
   /**
@@ -241,26 +276,39 @@ export class Player {
     this.deps.onChange();
   }
 
-  /** Plays at 1× forward (from the playhead, when rewound). */
+  /** Plays (from the playhead, when rewound) at the chosen speed. */
   resume(): void {
     this.askHeld = false;
-    if (!this.userPaused && this.playback.speed === 1 && this.playback.direction === 1) return;
+    if (!this.userPaused) return;
     this.userPaused = false;
-    this.playback.normal();
     this.replayInclusive = true;
     this.applyGate();
     this.deps.onChange();
   }
 
-  /** `n` beats back (negative) or forward; the player pauses there, like a frame step. */
-  step(n: number): void {
-    this.navigate(n < 0, () => {
-      this.playback.step(this.timeline, n, this.timeline.now());
-      this.afterSeek();
-    });
+  /** The speed stepper (−/+ and Option+−/=): replay and the live driver follow it. */
+  setSpeed(speed: number, opts: { quiet?: boolean } = {}): void {
+    if (speed === this.playback.speed) return;
+    this.playback.speed = speed;
+    // A voice that can't follow stops; subtitles go on.
+    if (speed > MAX_VOICE_SPEED) this.cancelReplay();
+    if (!opts.quiet) this.deps.onSpeed?.(speed);
+    this.deps.onChange();
   }
 
-  /** Jumps to a timeline time (a marker, a click on the timeline); the player pauses there. */
+  slower(): void {
+    this.setSpeed(stepSpeed(this.playback.speed, -1));
+  }
+
+  faster(): void {
+    this.setSpeed(stepSpeed(this.playback.speed, 1));
+  }
+
+  get speed(): number {
+    return this.playback.speed;
+  }
+
+  /** Jumps to a timeline time (the timeline, a chapter, a Changes row); playing or paused as it was. */
   seek(t: number): void {
     this.navigate(t < this.timeline.now(), () => {
       this.playback.seek(t, this.timeline.now());
@@ -268,12 +316,22 @@ export class Player {
     });
   }
 
-  /** ⏪ / ⏩ and Option+Shift+←/→: 2×, 4×, 8× in that direction. */
-  cycleSpeed(dir: Direction): void {
-    this.navigate(dir < 0, () => {
-      this.playback.cycle(dir, this.timeline.now());
-      this.play();
-    });
+  /** ↺ and Option+←: back to the start of this edit's chapter; pressed again quickly, the edit before. */
+  restartEdit(): void {
+    const chapters = this.timeline.chapters();
+    const live = this.timeline.now();
+    const index = restartTarget(chapters, this.playback.position(live), this.lastRestart, this.deps.clock.now(), RESTART_WINDOW_MS);
+    this.lastRestart = { at: this.deps.clock.now(), index };
+    this.seek(index >= 0 ? chapters[index]!.t : 0);
+  }
+
+  /** ⏭ and Option+→: the next edit's chapter, or live when there is none. */
+  nextEdit(): void {
+    this.lastRestart = null;
+    const chapters = this.timeline.chapters();
+    const i = nextChapter(chapters, this.playback.position(this.timeline.now()));
+    if (i < 0) this.goLive();
+    else this.seek(chapters[i]!.t);
   }
 
   /** Back to live: the behind chip and Option+L. Plays, unless the ask box holds the pause. */
@@ -316,7 +374,6 @@ export class Player {
     this.deps.utter(words, withContext(words, { viewing, selections: ctx.selections }), label);
     this.askHeld = false;
     this.userPaused = false;
-    this.playback.normal();
     this.applyGate();
     this.deps.onChange();
   }
@@ -365,19 +422,9 @@ export class Player {
     this.applyGate();
   }
 
-  private play(): void {
-    this.cancelReplay();
-    this.askHeld = false;
-    this.userPaused = false;
-    this.replayInclusive = true;
-    this.applyGate();
-    this.deps.onChange();
-  }
-
   private afterSeek(): void {
     this.cancelReplay();
     this.replayInclusive = true;
-    if (this.playback.behind) this.userPaused = true;
     this.applyGate();
     this.deps.onChange();
   }
@@ -415,18 +462,14 @@ export class Player {
       if (ac.signal.aborted) break;
       const now = clock.now();
       const live = this.timeline.now();
-      const { from, to, reachedLive, reachedStart } = this.playback.tick(now - last, live);
+      const { from, to, reachedLive } = this.playback.tick(now - last, live);
       last = now;
-      if (this.playback.speed === 1 && this.playback.direction === 1 && to > from) this.replaySentences(from, to);
+      if (this.playback.speed <= MAX_VOICE_SPEED && to > from) this.replaySentences(from, to);
       this.replayInclusive = false;
-      if (reachedStart) {
-        this.playback.normal();
-        this.userPaused = true;
-      }
-      if (reachedLive || reachedStart) {
+      if (reachedLive) {
         if (this.ticker === ac) this.ticker = null;
         ac.abort();
-        if (reachedLive) this.cancelReplay();
+        this.cancelReplay();
         this.applyGate();
       }
       this.deps.onChange();

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { Playback, Timeline, formatClock } from "../src/shared/timeline";
+import { Playback, Timeline, formatClock, formatSpeed, nextChapter, restartTarget, stepSpeed } from "../src/shared/timeline";
+import type { EditCard } from "../src/shared/protocol";
 import { ManualClock } from "./fakeClock";
 
 function setup() {
@@ -69,16 +70,10 @@ describe("Timeline clock", () => {
   });
 });
 
-describe("Timeline beats and markers", () => {
-  it("beats are sentence starts, edit starts and command ends", async () => {
-    const { tl } = await scripted();
-    expect(tl.beats()).toEqual([100, 1000, 2500, 3200]);
-  });
-
-  it("markers mark edits, commands and the navigator's messages", async () => {
+describe("Timeline markers", () => {
+  it("markers mark commands and the navigator's messages (edits are chapters)", async () => {
     const { tl } = await scripted();
     expect(tl.markers()).toEqual([
-      { t: 1000, kind: "edit", label: "a.js" },
       { t: 2000, kind: "question", label: "why one?" },
       { t: 3200, kind: "command", label: "node a.js → exit 0" },
     ]);
@@ -175,33 +170,6 @@ describe("Timeline subtitles and chips", () => {
 });
 
 describe("Playback", () => {
-  it("is live until it steps back, then steps beat by beat and back to live", async () => {
-    const { tl } = await scripted();
-    const p = new Playback();
-    const L = tl.now();
-    expect(p.position(L)).toBe(4000);
-    expect(p.behind).toBe(false);
-    p.step(tl, -1, L);
-    expect(p.position(L)).toBe(3200);
-    p.step(tl, -1, L);
-    expect(p.position(L)).toBe(2500);
-    p.step(tl, 1, L);
-    expect(p.position(L)).toBe(3200);
-    p.step(tl, 1, L);
-    expect(p.behind).toBe(false);
-    p.step(tl, 1, L);
-    expect(p.behind).toBe(false);
-  });
-
-  it("steps back to the start and no further", async () => {
-    const { tl } = await scripted();
-    const p = new Playback();
-    for (let i = 0; i < 10; i++) p.step(tl, -1, tl.now());
-    expect(p.position(tl.now())).toBe(0);
-    p.step(tl, 1, tl.now());
-    expect(p.position(tl.now())).toBe(100);
-  });
-
   it("seeks, clamping into [0, live]", () => {
     const p = new Playback();
     p.seek(-5, 1000);
@@ -213,71 +181,133 @@ describe("Playback", () => {
     expect(p.behindMs(1000)).toBe(0);
   });
 
-  it("cycles 2x, 4x, 8x in a direction, and play returns to 1x forward", () => {
-    const p = new Playback();
-    p.seek(0, 60_000);
-    p.cycle(1, 60_000);
-    expect([p.speed, p.direction]).toEqual([2, 1]);
-    p.cycle(1, 60_000);
-    p.cycle(1, 60_000);
-    expect(p.speed).toBe(8);
-    p.cycle(1, 60_000);
-    expect(p.speed).toBe(2);
-    p.cycle(-1, 60_000);
-    expect([p.speed, p.direction]).toEqual([2, -1]);
-    p.cycle(-1, 60_000);
-    expect([p.speed, p.direction]).toEqual([4, -1]);
-    p.normal();
-    expect([p.speed, p.direction]).toEqual([1, 1]);
-  });
-
-  it("fast forward at live stays at 1x: there is nothing ahead", () => {
-    const p = new Playback();
-    p.cycle(1, 5000);
-    expect([p.speed, p.direction, p.behind]).toEqual([1, 1, false]);
-    p.cycle(-1, 5000);
-    expect([p.speed, p.direction, p.behind]).toEqual([2, -1, true]);
-    expect(p.position(5000)).toBe(5000);
-  });
-
-  it("advances at its speed, drops to 1x at the live edge, and never passes it", () => {
+  it("plays forward at its speed and never passes live; the speed stays", () => {
     const p = new Playback();
     p.seek(1000, 10_000);
-    p.cycle(1, 10_000);
-    p.cycle(1, 10_000);
-    expect(p.tick(500, 10_000)).toEqual({ from: 1000, to: 3000, reachedLive: false, reachedStart: false });
-    expect(p.tick(5000, 10_000)).toEqual({ from: 3000, to: 10_000, reachedLive: true, reachedStart: false });
-    expect([p.behind, p.speed, p.direction]).toEqual([false, 1, 1]);
-    expect(p.tick(100, 10_000)).toEqual({ from: 10_000, to: 10_000, reachedLive: false, reachedStart: false });
+    p.speed = 4;
+    expect(p.tick(500, 10_000)).toEqual({ from: 1000, to: 3000, reachedLive: false });
+    expect(p.tick(5000, 10_000)).toEqual({ from: 3000, to: 10_000, reachedLive: true });
+    expect([p.behind, p.speed]).toEqual([false, 4]);
+    expect(p.tick(100, 10_000)).toEqual({ from: 10_000, to: 10_000, reachedLive: false });
+    p.seek(100, 1000);
+    p.speed = 0.5;
+    expect(p.tick(400, 1000).to).toBe(300);
+  });
+});
+
+describe("speeds", () => {
+  it("steps through 0.5 · 0.75 · 1 · 1.25 · 1.5 · 2 · 3 · 4, clamped at the ends", () => {
+    expect(stepSpeed(1, 1)).toBe(1.25);
+    expect(stepSpeed(1, -1)).toBe(0.75);
+    expect(stepSpeed(4, 1)).toBe(4);
+    expect(stepSpeed(0.5, -1)).toBe(0.5);
+    expect(stepSpeed(1.6, 1)).toBe(2);
+    expect(stepSpeed(1.6, -1)).toBe(1.5);
+    expect(stepSpeed(9, -1)).toBe(3);
   });
 
-  it("rewinds to the start and stops there", () => {
-    const p = new Playback();
-    p.seek(1000, 10_000);
-    p.cycle(-1, 10_000);
-    expect(p.tick(300, 10_000)).toEqual({ from: 1000, to: 400, reachedLive: false, reachedStart: false });
-    expect(p.tick(300, 10_000)).toEqual({ from: 400, to: 0, reachedLive: false, reachedStart: true });
-    expect(p.position(10_000)).toBe(0);
+  it("formats them", () => {
+    expect([0.5, 0.75, 1, 1.25, 4].map(formatSpeed)).toEqual(["0.5×", "0.75×", "1×", "1.25×", "4×"]);
+  });
+});
+
+const card = (path: string, title: string, over: Partial<EditCard> = {}): EditCard => ({
+  path,
+  title,
+  titled: true,
+  why: "",
+  op: "replace",
+  fromLine: 1,
+  toLine: 1,
+  target: null,
+  added: 1,
+  removed: 0,
+  preview: [],
+  typeChars: 1,
+  eraseChars: 0,
+  fullChars: 1,
+  ...over,
+});
+
+describe("chapters", () => {
+  async function edits() {
+    const s = setup();
+    const { tl, at } = s;
+    await at(100);
+    tl.record({ kind: "sentence", text: "Hi." });
+    await at(1000);
+    tl.record({ kind: "open", path: "a.js", content: "", original: null });
+    tl.record({ kind: "card", card: card("a.js", "Start", { op: "create" }) });
+    tl.record({ kind: "sentence", text: "Writing a." });
+    await at(1500);
+    tl.record({ kind: "sentence_end" });
+    tl.record({ kind: "countdown", ms: 1000 });
+    await at(2000);
+    tl.record({ kind: "go" });
+    tl.record({ kind: "insert", path: "a.js", at: 0, text: "a" });
+    await at(2500);
+    tl.record({ kind: "saved", path: "a.js", content: "a" });
+    await at(3000);
+    tl.record({ kind: "switch", from: "a.js", to: "b.js", newFile: true, why: "Now b." });
+    await at(4000);
+    tl.record({ kind: "open", path: "b.js", content: "", original: null });
+    tl.record({ kind: "card", card: card("b.js", "Then b", { op: "create" }) });
+    await at(4200);
+    tl.record({ kind: "go" });
+    tl.record({ kind: "insert", path: "b.js", at: 0, text: "b" });
+    await at(5000);
+    return s;
+  }
+
+  it("each card starts a chapter, numbered in order", async () => {
+    const { tl } = await edits();
+    expect(tl.chapters().map((c) => [c.n, c.t, c.card.title])).toEqual([
+      [1, 1000, "Start"],
+      [2, 4000, "Then b"],
+    ]);
+    expect([tl.chapterAt(500), tl.chapterAt(1000), tl.chapterAt(3999), tl.chapterAt(4500)]).toEqual([-1, 0, 0, 1]);
   });
 
-  it("sets a speed and direction directly", () => {
-    const p = new Playback();
-    p.set(4, 1, 100);
-    expect([p.speed, p.behind]).toEqual([1, false]);
-    p.set(4, -1, 100);
-    expect([p.speed, p.direction, p.position(100)]).toEqual([4, -1, 100]);
-    p.set(8, 1, 100);
-    expect([p.speed, p.direction]).toEqual([8, 1]);
-    p.set(1, -1, 100);
-    expect([p.speed, p.direction]).toEqual([1, -1]);
+  it("shows the interstitial, then the card with its countdown, until typing starts", async () => {
+    const { tl } = await edits();
+    expect(tl.overlayAt(900)).toBeNull();
+    expect(tl.overlayAt(1200)).toMatchObject({ kind: "card", chapter: { n: 1 }, countdown: null });
+    expect(tl.overlayAt(1750)).toMatchObject({ kind: "card", countdown: { elapsed: 250, ms: 1000 } });
+    expect(tl.overlayAt(2000)).toBeNull();
+    expect(tl.overlayAt(3500)).toEqual({ kind: "switch", from: "a.js", to: "b.js", newFile: true, why: "Now b." });
+    expect(tl.overlayAt(4100)).toMatchObject({ kind: "card", chapter: { n: 2 } });
+    expect(tl.overlayAt(4500)).toBeNull();
   });
 
-  it("goes live at 1x", () => {
-    const p = new Playback();
-    p.seek(10, 100);
-    p.cycle(-1, 100);
-    p.live();
-    expect([p.behind, p.speed, p.direction]).toEqual([false, 1, 1]);
+  it("an interruption takes the card away", async () => {
+    const { tl, at } = setup();
+    tl.record({ kind: "open", path: "a.js", content: "" });
+    tl.record({ kind: "card", card: card("a.js", "Start") });
+    await at(100);
+    tl.record({ kind: "navigator", text: "wait" });
+    expect(tl.overlayAt(100)).toBeNull();
+  });
+
+  it("finds where “start of this edit” and “next edit” go", () => {
+    const chapters = [{ t: 1000 }, { t: 4000 }, { t: 9000 }];
+    expect(restartTarget(chapters, 5000, null, 0)).toBe(1);
+    expect(restartTarget(chapters, 500, null, 0)).toBe(-1);
+    // Pressed again within the window: the edit before; and again: the one before that.
+    expect(restartTarget(chapters, 4000, { at: 0, index: 1 }, 1000)).toBe(0);
+    expect(restartTarget(chapters, 1000, { at: 1000, index: 0 }, 2000)).toBe(-1);
+    expect(restartTarget(chapters, 4000, { at: 0, index: 1 }, 1600)).toBe(1);
+    expect(nextChapter(chapters, 1000)).toBe(1);
+    expect(nextChapter(chapters, 500)).toBe(0);
+    expect(nextChapter(chapters, 9000)).toBe(-1);
+  });
+
+  it("knows the last message before a time, and seeded baselines", async () => {
+    const { tl } = await scripted();
+    expect(tl.lastNavigatorAt(1999)).toBeNull();
+    expect(tl.lastNavigatorAt(3000)).toBe(2000);
+    tl.seedBaseline("z.js", "Z");
+    tl.seedBaseline("a.js", "ignored: already known");
+    expect([tl.baseline("z.js"), tl.baseline("a.js"), tl.baseline("q.js")]).toEqual(["Z", "", undefined]);
   });
 });
 
@@ -299,37 +329,6 @@ describe("edge cases", () => {
     tl.record({ kind: "sentence_end" });
     tl.record({ kind: "navigator", text: "ok" });
     expect(tl.subtitleAt(0)).toEqual({ role: "navigator", text: "ok" });
-  });
-
-  it("1x reverse is honoured; 1x forward behind live plays forward", () => {
-    const p = new Playback();
-    p.set(1, -1, 100);
-    expect([p.speed, p.direction, p.behind]).toEqual([1, -1, true]);
-    p.set(1, 1, 100);
-    expect([p.speed, p.direction, p.behind]).toEqual([1, 1, true]);
-    p.live();
-    p.set(1, 1, 100);
-    expect(p.behind).toBe(false);
-  });
-
-  it("steps many beats in one move, clamped at the start and at live", async () => {
-    const { tl } = await scripted();
-    const p = new Playback();
-    const L = tl.now();
-    p.step(tl, -2, L);
-    expect(p.position(L)).toBe(2500);
-    p.step(tl, 1, L);
-    expect(p.position(L)).toBe(3200);
-    p.step(tl, -3, L);
-    expect(p.position(L)).toBe(100);
-    p.step(tl, -Number.MAX_SAFE_INTEGER, L);
-    expect(p.position(L)).toBe(0);
-    p.step(tl, 3, L);
-    expect(p.position(L)).toBe(2500);
-    p.step(tl, Number.MAX_SAFE_INTEGER, L);
-    expect(p.behind).toBe(false);
-    p.step(tl, 0, L);
-    expect(p.behind).toBe(false);
   });
 
   it("knows a file's version before its first edit: absent, a known original, or no history", async () => {

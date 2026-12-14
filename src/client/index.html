@@ -11,50 +11,96 @@
       <div id="banner" class="banner" hidden></div>
       <div id="main" class="main" data-narrow="false">
         <section id="stage" class="stage">
-          <nav id="tabs" class="tabs" aria-label="Files">
-            <div id="tab-list" class="tab-list"></div>
-            <button id="follow-btn" class="tab-btn" aria-pressed="true" title="Follow the driver's file"></button>
-            <button id="menu-btn" class="tab-btn" aria-label="More" aria-expanded="false" title="Open a file · Switch session · New session"></button>
+          <header id="file-header" class="file-header">
+            <span id="fh-marker" class="fh-marker"></span>
+            <span id="fh-path" class="fh-path mono"></span>
+            <span id="fh-edit" class="fh-dim"></span>
+            <span id="fh-title" class="fh-title"></span>
+            <span class="fh-spacer"></span>
+            <button id="follow-btn" class="hdr-btn" type="button" aria-pressed="true" title="Follow the driver's file"></button>
+            <button id="open-file-btn" class="hdr-btn" type="button" title="Open a file (⌘P / Ctrl+P)"></button>
+            <button id="sessions-btn" class="hdr-btn" type="button" aria-expanded="false" title="Switch session · New session"></button>
             <div id="menu" class="menu" data-keep-focus hidden></div>
-          </nav>
+          </header>
+          <div id="change-bar" class="change-bar" data-keep-focus>
+            <span id="chg-counts" class="chg-counts mono"></span>
+            <span class="seg" role="group" aria-label="Change view">
+              <button type="button" class="seg-btn" data-view="marks" aria-pressed="true">Marks</button>
+              <button type="button" class="seg-btn" data-view="diff" aria-pressed="false">Inline diff</button>
+              <button type="button" class="seg-btn" data-view="off" aria-pressed="false">Off</button>
+            </span>
+            <select id="chg-baseline" aria-label="Changes since">
+              <option value="session">Since session start</option>
+              <option value="message">Since your last message</option>
+              <option value="edit">This edit</option>
+            </select>
+            <button id="chg-prev" class="hdr-btn" type="button" title="Previous change (Option+↑)" aria-label="Previous change"></button>
+            <button id="chg-next" class="hdr-btn" type="button" title="Next change (Option+↓)"></button>
+          </div>
           <div id="editor-area" class="editor-area">
+            <div id="topline" class="topline" hidden></div>
             <div id="editor"></div>
+            <div id="ruler" class="ruler" aria-label="Changes in this file"></div>
             <div id="history-note" class="history-note" hidden></div>
             <button id="resumed-note" class="resumed-note" type="button" hidden title="Open Chat">Resumed — earlier history is in Chat</button>
-            <button id="behind-chip" class="behind-chip" title="Back to live (Option+L)" hidden></button>
+            <div id="edit-card" class="edit-card" aria-live="polite">
+              <div id="ec-heading" class="ec-heading"></div>
+              <div id="ec-title" class="ec-title"></div>
+              <div id="ec-meta" class="ec-meta"></div>
+              <svg class="ec-ring" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="12" class="ec-ring-bg" /><circle id="ec-ring" cx="15" cy="15" r="12" class="ec-ring-fg" stroke-dasharray="75.4" stroke-dashoffset="75.4" transform="rotate(-90 15 15)" /></svg>
+            </div>
+            <div id="file-switch" class="file-switch">
+              <div id="fs-from" class="fs-from mono"></div>
+              <div id="fs-to" class="fs-to mono"></div>
+              <div id="fs-why" class="fs-why"></div>
+            </div>
+            <div id="thinking-card" class="thinking-card" hidden>
+              <div class="tc-big">Thinking<span class="dots"><span>.</span><span>.</span><span>.</span></span> <span id="tc-time" class="mono tc-time">0:00</span></div>
+              <div id="tc-after" class="tc-sm"></div>
+              <div id="tc-reasoning" class="tc-sm tc-reasoning" hidden></div>
+              <div id="tc-still" class="tc-sm tc-still" hidden>Still working — type to steer</div>
+            </div>
             <div id="subtitles" class="subtitles">
               <div id="subtitle" class="subtitle" hidden></div>
               <div id="sub-chips" class="sub-chips"></div>
             </div>
           </div>
           <div id="player" class="player">
-            <div class="player-buttons">
-              <button id="pp-rewind" class="pbtn" aria-label="Fast rewind" title="Fast rewind: 2× / 4× / 8× (Option+Shift+←)"></button>
-              <button id="pp-step-back" class="pbtn" aria-label="Step back" title="Step back one beat (Option+←)"></button>
-              <button id="pp-play" class="pbtn play" aria-label="Pause" title="Play / pause (Option+Space)"></button>
-              <button id="pp-step-forward" class="pbtn" aria-label="Step forward" title="Step forward one beat (Option+→)"></button>
-              <button id="pp-forward" class="pbtn" aria-label="Fast forward" title="Fast forward: 2× / 4× / 8× (Option+Shift+→)"></button>
-            </div>
+            <button id="pp-play" class="pbtn play" type="button" aria-label="Pause" title="Play / pause (Option+Space)"></button>
+            <span class="speed" role="group" aria-label="Speed">
+              <button id="pp-slower" type="button" aria-label="Slower" title="Slower (Option+−)"></button>
+              <span id="pp-speed" class="mono">1×</span>
+              <button id="pp-faster" type="button" aria-label="Faster" title="Faster (Option+=)"></button>
+            </span>
+            <button id="pp-restart" class="pbtn" type="button" aria-label="Start of this edit" title="Start of this edit (Option+←; twice: the edit before)"></button>
+            <button id="pp-next" class="pbtn" type="button" aria-label="Next edit" title="Next edit (Option+→)"></button>
             <span id="player-status" class="player-status" data-status="idle">Idle</span>
             <div id="timeline" class="timeline" title="Click to jump">
-              <div id="tl-progress" class="tl-progress"></div>
+              <div id="tl-segments" class="tl-segments"></div>
               <div id="tl-markers"></div>
-              <div id="tl-live-edge" class="tl-live-edge"></div>
               <div id="tl-playhead" class="tl-playhead"></div>
+              <div id="chap-tip" class="chap-tip" hidden></div>
             </div>
-            <span id="live-time" class="live-time"><span class="live-dot"></span><span id="live-time-text">live 0:00</span></span>
+            <span id="live-time" class="live-time"><span class="live-dot"></span><span id="live-time-text">live</span></span>
+            <button id="behind-chip" class="behind-chip" type="button" title="Back to live (Option+L)" hidden></button>
           </div>
           <form id="ask-form" class="ask" autocomplete="off">
             <div id="chips" class="chips"></div>
-            <div class="ask-row">
-              <input id="ask-input" placeholder="Ask or instruct… (typing pauses the driver; Enter sends)" />
-              <button id="mic-btn" class="mic-btn" type="button" title="Hold to talk" aria-label="Hold to talk"><span class="ring"></span></button>
-              <button id="send-btn" class="send-btn" type="submit">Send</button>
+            <div class="ask-grid">
+              <textarea id="ask-input" rows="3" placeholder="Ask or instruct… (typing pauses the driver; Enter sends, Shift+Enter new line)"></textarea>
+              <div class="ask-side">
+                <button id="mic-btn" class="mic-btn" type="button" title="Hold to talk" aria-label="Hold to talk"><span class="ring"></span></button>
+                <button id="send-btn" class="send-btn" type="submit">Send</button>
+              </div>
             </div>
           </form>
         </section>
         <aside id="pane" class="pane" data-keep-focus hidden>
           <div id="pane-title" class="pane-title"></div>
+          <div id="pane-changes" class="pane-body" hidden>
+            <div id="changes-head" class="changes-head"></div>
+            <div id="changes-list" class="changes-list"><span class="empty">The driver's edits show here, grouped by file.</span></div>
+          </div>
           <div id="pane-chat" class="pane-body" hidden>
             <div id="transcript" aria-live="polite"></div>
           </div>
@@ -65,10 +111,19 @@
             <div id="tool-calls" class="tool-calls"><span class="empty">The driver's tool calls show here.</span></div>
           </div>
           <div id="pane-settings" class="pane-body settings" hidden>
-            <label class="setting">Voice <select id="voice-select"></select></label>
+            <label class="setting">Voice <select id="voice-select"></select><span class="hint">Premium and Enhanced voices first. On macOS, Chrome lists them; Safari hides them.</span></label>
             <label class="setting">Speech rate <span id="rate-label" class="mono">1.00×</span><input type="range" id="rate" min="0.7" max="1.6" step="0.05" value="1" /></label>
             <div class="setting">Voice output <button id="mute-btn" class="chip-btn" type="button" aria-pressed="false"></button></div>
             <label class="setting">Base typing speed (1×): <span id="speed-label" class="mono">18 chars/s</span><input type="range" id="speed" min="5" max="80" step="1" value="18" /></label>
+            <label class="setting">Pause between edits: <span id="edit-pause-label" class="mono">1.2 s</span><input type="range" id="edit-pause" min="0" max="3" step="0.1" value="1.2" /><span class="hint">The chapter card's countdown, and the interstitial when the next edit is in another file. Shrinks with the speed.</span></label>
+            <div class="setting">Narrate before typing <button id="narrate-btn" class="chip-btn" type="button" aria-pressed="true">On</button><span class="hint">The explanation is spoken in full before the edit types.</span></div>
+            <details id="voice-lab" class="setting voice-lab">
+              <summary>Voice lab: compare voices</summary>
+              <textarea id="lab-text" class="lab-text" rows="2" aria-label="Sample sentence">I'm adding a check for multiples of fifteen first, so FizzBuzz wins over Fizz and Buzz. Then we'll run the tests.</textarea>
+              <div class="lab-row"><label class="hint">Rate <input type="range" id="lab-rate" min="0.7" max="1.6" step="0.05" value="1" /> <span id="lab-rate-label" class="mono">1.00</span></label><button id="lab-stop" class="chip-btn" type="button">Stop sample</button></div>
+              <div id="lab-list" class="lab-list"></div>
+              <p class="hint">Premium and Enhanced voices are macOS's high-quality ones: download them in System Settings → Accessibility → Spoken Content → System voice → Manage Voices…, then reload. Use Chrome: Safari doesn't offer them to web pages. Playing a sample pauses the driver until it ends.</p>
+            </details>
             <div class="setting" id="settings-agent">Driver</div>
             <label class="setting">Model <select id="model-select"></select><span class="hint">Applies to the next session.</span></label>
             <div class="setting">Microphone <span class="hint">Hold the mic button next to the ask box to dictate; release to send.</span><button id="handsfree-btn" class="chip-btn" type="button" aria-pressed="false" title="Hands-free: always listening; a pause sends">Hands-free</button></div>
@@ -76,10 +131,18 @@
           </div>
         </aside>
         <nav id="rail" class="rail" aria-label="Panes">
+          <button class="rail-btn" data-pane="changes" aria-label="Changes" title="Changes" aria-pressed="false"></button>
           <button class="rail-btn" data-pane="chat" aria-label="Chat" title="Chat" aria-pressed="false"></button>
           <button class="rail-btn" data-pane="tools" aria-label="Tools" title="Tools" aria-pressed="false"></button>
           <button class="rail-btn" data-pane="settings" aria-label="Settings" title="Settings" aria-pressed="false"></button>
         </nav>
+      </div>
+
+      <div id="quick-open" class="quick-open" data-keep-focus hidden>
+        <div class="qo-card" role="dialog" aria-label="Open file">
+          <input id="qo-input" placeholder="Open a file… (type to filter)" autocomplete="off" spellcheck="false" />
+          <div id="qo-list" class="qo-list" role="listbox"></div>
+        </div>
       </div>
 
       <div id="home" class="overlay" hidden>

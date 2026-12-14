@@ -215,6 +215,13 @@ export class FakeAgent implements DriverAgent {
       );
       return;
     }
+    // "remove the runner" deletes the main block again: lines removed.
+    if (/\bremove\b.*\brunner\b/i.test(words)) {
+      await this.step("replace_code", () =>
+        this.tools.replaceCode({ path: "fizzbuzz.js", find: FAKE_MAIN, replace: "module.exports = { fizzbuzz };\n", explanation: "Removing the runner again, as you asked.", title: "Remove the runner" }),
+      );
+      return;
+    }
     // "run <command>" runs it, so tests can exercise run_command's guard and file check.
     const run = /^run (.+)$/i.exec(words.trim());
     if (run) {

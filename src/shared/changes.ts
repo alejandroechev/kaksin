@@ -23,7 +23,8 @@ const lines = (text: string) => text.split("\n").map((l) => (l.endsWith("\r") ? 
 export function changeHunks(baseline: string | null, current: string): ChangeHunk[] {
   if (baseline === null) {
     if (current === "") return [];
-    const n = lines(current).length;
+    // A final newline doesn't start another line worth marking.
+    const n = lines(current).length - (current.endsWith("\n") ? 1 : 0);
     return [{ kind: "add", start: 1, end: n, removed: [] }];
   }
   if (baseline === current) return [];

@@ -1,17 +1,70 @@
 import { describe, expect, it } from "vitest";
-import { baseSpeed, commandChipText, fileTabs, isNarrow, NARROW_WIDTH, playerKey, playerStatus, readPane, resumedTabs, togglePane } from "../src/client/view";
-import { DEFAULT_SPEED, MAX_SPEED, MIN_SPEED } from "../src/shared/protocol";
+import {
+  askRows,
+  baseSpeed,
+  cardHeading,
+  changeGroups,
+  chapterSegments,
+  commandChipText,
+  fileHeader,
+  isNarrow,
+  lastActionLabel,
+  NARROW_WIDTH,
+  openableFiles,
+  playerKey,
+  playerStatus,
+  quickOpenMatches,
+  readPane,
+  resumedTabs,
+  thinkingCard,
+  togglePane,
+} from "../src/client/view";
+import { DEFAULT_SPEED, MAX_SPEED, MIN_SPEED, type EditCard } from "../src/shared/protocol";
+import type { Chapter } from "../src/shared/timeline";
 
-describe("fileTabs", () => {
-  it("marks the file being typed and unfinished ones, listing them even before they exist", () => {
-    expect(fileTabs(["b.js", "a.js"], "new.js", ["b.js"])).toEqual([
+const card = (over: Partial<EditCard> = {}): EditCard => ({
+  path: "fizzbuzz.js",
+  title: "Handle 15 first",
+  titled: true,
+  why: "Checking fifteen first.",
+  op: "replace",
+  fromLine: 4,
+  toLine: 5,
+  target: { from: 10, to: 30 },
+  added: 3,
+  removed: 1,
+  preview: [{ k: "+", text: "if (i % 15 === 0)" }],
+  typeChars: 10,
+  eraseChars: 2,
+  fullChars: 50,
+  ...over,
+});
+const chapter = (n: number, t: number, over: Partial<EditCard> = {}): Chapter => ({ n, t, card: card(over) });
+
+describe("files", () => {
+  it("lists what can be opened: workspace files and the driver's (even before they exist), marked", () => {
+    expect(openableFiles(["b.js", "a.js"], ["new.js", "a.js"], "new.js", ["b.js"])).toEqual([
       { path: "a.js", marker: null },
       { path: "b.js", marker: "unfinished" },
       { path: "new.js", marker: "typing" },
     ]);
   });
-  it("typing wins over unfinished, and duplicates are dropped", () => {
-    expect(fileTabs(["a.js", "a.js"], "a.js", ["a.js"])).toEqual([{ path: "a.js", marker: "typing" }]);
+
+  it("filters the quick switcher by a fuzzy, case-insensitive match (best first)", () => {
+    const files = ["src/fizzbuzz.js", "test/fizzbuzz.test.js", "package.json", "README.md"];
+    expect(quickOpenMatches(files, "")).toEqual(files);
+    expect(quickOpenMatches(files, "fbt")).toEqual(["test/fizzbuzz.test.js"]);
+    expect(quickOpenMatches(files, "FIZZ")).toEqual(["src/fizzbuzz.js", "test/fizzbuzz.test.js"]);
+    expect(quickOpenMatches(files, "pkg")).toEqual(["package.json"]);
+    expect(quickOpenMatches(files, "xyz")).toEqual([]);
+  });
+
+  it("heads the editor with the file, its edit and title", () => {
+    const chapters = [chapter(1, 0, { path: "a.js", title: "Start" }), chapter(2, 10, { title: "Handle 15 first" })];
+    expect(fileHeader("fizzbuzz.js", chapters, 1)).toEqual({ path: "fizzbuzz.js", edit: "edit 2 of 2", title: "Handle 15 first" });
+    expect(fileHeader("a.js", chapters, 1)).toEqual({ path: "a.js", edit: "1 edit", title: "" });
+    expect(fileHeader("other.js", chapters, 1)).toEqual({ path: "other.js", edit: "", title: "" });
+    expect(fileHeader(null, [], -1)).toEqual({ path: "", edit: "", title: "" });
   });
 });
 
@@ -28,20 +81,23 @@ describe("layout", () => {
     expect(togglePane("settings", "settings")).toBeNull();
   });
 
-  it("reads a persisted pane, ignoring anything else", () => {
+  it("reads a persisted pane: closed, a pane, or Changes until one was chosen", () => {
     expect(readPane("tools")).toBe("tools");
-    expect(readPane("terminal")).toBeNull();
-    expect(readPane(null)).toBeNull();
+    expect(readPane("none")).toBeNull();
+    expect(readPane(null)).toBe("changes");
+    expect(readPane("terminal")).toBe("changes");
   });
 });
 
 describe("the player", () => {
-  const base = { paused: false, status: "speaking" as const, behind: false, speed: 1, direction: 1 as const, pending: null };
-  it("labels it: paused, pending rewind, or speed and activity", () => {
+  const base = { paused: false, status: "speaking" as const, behind: false, speed: 1, pending: null };
+  it("labels it: paused, pending rewind, or speed and activity (subtitles only above 1.5×)", () => {
     expect(playerStatus({ ...base, paused: true })).toBe("Paused");
     expect(playerStatus(base)).toBe("1× · Speaking");
-    expect(playerStatus({ ...base, behind: true, speed: 4 })).toBe("4× · Replaying");
-    expect(playerStatus({ ...base, behind: true, speed: 2, direction: -1 })).toBe("2× reverse · Replaying");
+    expect(playerStatus({ ...base, behind: true, speed: 1.25 })).toBe("1.25× · Replaying");
+    expect(playerStatus({ ...base, behind: true, speed: 4 })).toBe("4× · Replaying · subtitles only");
+    expect(playerStatus({ ...base, status: "typing", speed: 2 })).toBe("2× · Typing · subtitles only");
+    expect(playerStatus({ ...base, status: "thinking", speed: 2 })).toBe("2× · Thinking");
     expect(playerStatus({ ...base, pending: "command" })).toBe("Rewind after command finishes…");
     expect(playerStatus({ ...base, pending: "write", paused: true })).toBe("Rewind after save…");
     expect(playerStatus({ ...base, status: "waiting" })).toBe("1× · Waiting for you");
@@ -67,21 +123,22 @@ describe("the player", () => {
 describe("playerKey", () => {
   const key = (code: string, over: Partial<Parameters<typeof playerKey>[0]> = {}) => playerKey({ code, altKey: true, shiftKey: false, metaKey: false, ctrlKey: false, repeat: false, ...over });
 
-  it("maps Option/Alt+←/→ to a step; holding repeats it (a scrub)", () => {
-    expect(key("ArrowLeft")).toEqual({ kind: "step", dir: -1 });
-    expect(key("ArrowRight", { repeat: true })).toEqual({ kind: "step", dir: 1 });
-  });
-
-  it("maps Option+Shift+←/→ to a speed, Option+Space to play/pause and Option+L to live", () => {
-    expect(key("ArrowLeft", { shiftKey: true })).toEqual({ kind: "speed", dir: -1 });
-    expect(key("ArrowRight", { shiftKey: true })).toEqual({ kind: "speed", dir: 1 });
+  it("maps Option/Alt+Space, −/=, ←/→ and L to the player; ↑/↓ to the changes", () => {
     expect(key("Space")).toEqual({ kind: "playPause" });
+    expect(key("Minus")).toEqual({ kind: "slower" });
+    expect(key("NumpadSubtract")).toEqual({ kind: "slower" });
+    expect(key("Equal")).toEqual({ kind: "faster" });
+    expect(key("ArrowLeft")).toEqual({ kind: "restart" });
+    expect(key("ArrowRight")).toEqual({ kind: "next" });
     expect(key("KeyL")).toEqual({ kind: "live" });
+    expect(key("ArrowDown")).toEqual({ kind: "nextChange" });
+    expect(key("ArrowUp")).toEqual({ kind: "prevChange" });
   });
 
-  it("swallows a held speed, play or live key instead of repeating it", () => {
+  it("swallows a held key instead of repeating it", () => {
     expect(key("Space", { repeat: true })).toEqual({ kind: "none" });
-    expect(key("ArrowRight", { shiftKey: true, repeat: true })).toEqual({ kind: "none" });
+    expect(key("ArrowLeft", { repeat: true })).toEqual({ kind: "none" });
+    expect(key("ArrowLeft", { shiftKey: true })).toBeNull();
   });
 
   it("leaves other keys alone", () => {
@@ -98,5 +155,62 @@ describe("a resumed session's tabs", () => {
     expect(resumedTabs(["a.js", "b.js"], ["b.js"])).toEqual(["b.js", "a.js"]);
     expect(resumedTabs(Array.from({ length: 10 }, (_, i) => `f${i}.js`), []).length).toBe(6);
     expect(resumedTabs(["node_modules/x/index.js", "src/app.ts"], [])).toEqual(["src/app.ts"]);
+  });
+});
+
+describe("chapters", () => {
+  const chapters = [chapter(1, 1000, { path: "a.js", title: "Start", added: 8, removed: 0 }), chapter(2, 4000, { title: "Push numbers", added: 2, removed: 1 }), chapter(3, 9000, { path: "a.js", title: "Export", added: 1, removed: 2 })];
+
+  it("splits the timeline into a lead-in and one segment per edit, proportional to time", () => {
+    expect(chapterSegments(chapters, 10_000)).toEqual([
+      { index: -1, start: 0, end: 1000 },
+      { index: 0, start: 1000, end: 4000 },
+      { index: 1, start: 4000, end: 9000 },
+      { index: 2, start: 9000, end: 10_000 },
+    ]);
+    expect(chapterSegments([], 5000)).toEqual([{ index: -1, start: 0, end: 5000 }]);
+    expect(chapterSegments([chapter(1, 0)], 0)).toEqual([{ index: 0, start: 0, end: 0 }]);
+  });
+
+  it("groups the edits by file with +/− totals, in first-touched order", () => {
+    expect(changeGroups(chapters)).toEqual([
+      { path: "a.js", added: 9, removed: 2, edits: [0, 2] },
+      { path: "fizzbuzz.js", added: 2, removed: 1, edits: [1] },
+    ]);
+  });
+
+  it("heads a card: edit n of m, file, lines and title", () => {
+    expect(cardHeading(card(), 3, 7)).toBe("Edit 3 of 7 · fizzbuzz.js · lines 4–5");
+    expect(cardHeading(card({ fromLine: 4, toLine: 4 }), 1, 1)).toBe("Edit 1 of 1 · fizzbuzz.js · line 4");
+    expect(cardHeading(card({ op: "create", path: "src/a/b.test.js" }), 2, 2)).toBe("Edit 2 of 2 · b.test.js · new file");
+  });
+});
+
+describe("thinking", () => {
+  const base = { status: "thinking" as const, behind: false, since: 0, now: 5_000, lastAction: "node --test → exit 0", reasoning: "" };
+  it("shows after a moment of thinking at live, with a timer, the last action and any reasoning", () => {
+    expect(thinkingCard({ ...base, now: 300 })).toBeNull();
+    expect(thinkingCard(base)).toEqual({ elapsed: "0:05", after: "node --test → exit 0", reasoning: "", still: false });
+    expect(thinkingCard({ ...base, now: 21_000, reasoning: "Deciding…" })).toEqual({ elapsed: "0:21", after: "node --test → exit 0", reasoning: "Deciding…", still: true });
+    expect(thinkingCard({ ...base, behind: true })).toBeNull();
+    expect(thinkingCard({ ...base, status: "typing" })).toBeNull();
+  });
+
+  it("names the last action from a tool result", () => {
+    expect(lastActionLabel("run_command", "node --test", "Command `node --test` finished: exit code 0.\nOutput")).toBe("node --test → exit 0");
+    expect(lastActionLabel("run_command", "x", "REFUSED: `x` was NOT run")).toBe("x → refused");
+    expect(lastActionLabel("type_code", "a.js", "typed 10 chars into a.js")).toBe("typed a.js");
+    expect(lastActionLabel("replace_code", "a.js", "replaced 1 chars with 2 chars in a.js")).toBe("edited a.js");
+    expect(lastActionLabel("say", undefined, "said")).toBe("spoke");
+    expect(lastActionLabel("ask_navigator", undefined, 'The navigator answered: "yes"')).toBe("your answer");
+    expect(lastActionLabel("type_code", "a.js", "INTERRUPTED by the navigator.")).toBe("your interruption");
+  });
+});
+
+describe("the ask box", () => {
+  it("grows from 3 to 8 lines", () => {
+    expect(askRows(1)).toBe(3);
+    expect(askRows(5)).toBe(5);
+    expect(askRows(40)).toBe(8);
   });
 });

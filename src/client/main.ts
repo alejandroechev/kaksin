@@ -8,18 +8,48 @@ import { AgentSetup } from "./agentSetup";
 import { SessionsHome } from "./sessionsHome";
 import { audibleNow, firstScreen, tabTitle } from "./sessionsView";
 import { LIST_STATUS_LABELS, listStatus, sessionIdFromPath, type SessionSummary } from "../shared/sessions";
-import { baseSpeed, commandChipText, fileTabs, isNarrow, playerKey, playerStatus, readPane, resumedTabs, togglePane, type PaneId } from "./view";
-import { clampRate, filterEnglishVoices, pickDefaultVoice } from "./voices";
+import {
+  askRows,
+  baseSpeed,
+  cardHeading,
+  changeGroups,
+  chapterSegments,
+  commandChipText,
+  fileHeader,
+  fileMarker,
+  isNarrow,
+  lastActionLabel,
+  openableFiles,
+  playerKey,
+  playerStatus,
+  quickOpenMatches,
+  readPane,
+  resumedTabs,
+  thinkingCard,
+  togglePane,
+  type PaneId,
+} from "./view";
+import { clampRate, filterEnglishVoices, findVoice, pickDefaultVoice, sortVoices, voiceLabel, voiceQuality } from "./voices";
+import type { ChangeView } from "./changeMarks";
+import type { PlayerView } from "./player";
 import { chipLabel, type SelectionChip } from "../shared/context";
-import { formatClock, type TimelineMarker } from "../shared/timeline";
+import { changeCounts, changeHunks, nextChange, prevChange, type ChangeHunk } from "../shared/changes";
+import { formatClock, formatSpeed, type TimelineMarker } from "../shared/timeline";
 import { lfOffset, rawSlice, toLf } from "../shared/eol";
-import type { AgentStatus, ClientMessage, ModelInfo, ServerMessage, TranscriptEntry } from "../shared/protocol";
+import { DEFAULT_EDIT_PAUSE_MS, type AgentStatus, type ClientMessage, type ModelInfo, type ServerMessage, type TranscriptEntry } from "../shared/protocol";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 const PANE_KEY = "pairpilot.pane";
-const PANE_TITLES: Record<PaneId, string> = { chat: "Chat", tools: "Tools", settings: "Settings" };
-const PANE_ICONS = { chat: "chat-bubble-left-right", tools: "command-line", settings: "cog-6-tooth" } as const;
+const VIEW_KEY = "pairpilot.changeView";
+const BASELINE_KEY = "pairpilot.baseline";
+const VOICE_KEY = "pairpilot.voice";
+const PANE_TITLES: Record<PaneId, string> = { changes: "Changes", chat: "Chat", tools: "Tools", settings: "Settings" };
+const PANE_ICONS = { changes: "list-bullet", chat: "chat-bubble-left-right", tools: "command-line", settings: "cog-6-tooth" } as const;
+type Baseline = "session" | "message" | "edit";
+const BASELINE_LABELS: Record<Baseline, string> = { session: "since session start", message: "since your last message", edit: "in this edit" };
+const readView = (v: string | null): ChangeView => (v === "diff" || v === "off" ? v : "marks");
+const readBaseline = (v: string | null): Baseline => (v === "message" || v === "edit" ? v : "session");
 /** How long after the last selection change it becomes a chip (a drag settles). */
 const SELECTION_SETTLE_MS = 300;
 
@@ -57,6 +87,16 @@ const state = {
   /** The navigator asked for the start screen (New session): the home doesn't take over. */
   wantStart: false,
   audible: true,
+  /** How the agent's changes show: marks, an inline diff, or nothing; and since when. */
+  changeView: readView(localStorage.getItem(VIEW_KEY)),
+  baseline: readBaseline(localStorage.getItem(BASELINE_KEY)),
+  /** The thinking card: since when the driver thinks, what it did last, its reasoning summary. */
+  thinkingSince: 0,
+  lastAction: "",
+  reasoning: "",
+  /** Files collapsed in the Changes pane. */
+  collapsed: new Set<string>(),
+  hunks: [] as ChangeHunk[],
 };
 
 // ---------- socket ----------
@@ -92,7 +132,7 @@ function connect(): void {
 
 // ---------- components ----------
 const editor = new CodeEditor($("editor"));
-const askInput = $<HTMLInputElement>("ask-input");
+const askInput = $<HTMLTextAreaElement>("ask-input");
 const transcriptEl = $("transcript");
 const terminalEl = $("terminal");
 
@@ -127,6 +167,10 @@ const player = new Player({
   },
   liveVoice: { park: () => speaker.park(), unpark: () => speaker.unpark() },
   replay: { speak: (t) => !state.muted && speaker.replay(t), cancel: () => speaker.cancelReplay() },
+  onSpeed: (speed) => {
+    speaker.speed = speed;
+    send({ type: "settings", rate: speed });
+  },
   onChange: () => scheduleRender(),
 });
 
@@ -210,6 +254,7 @@ const listener = new Listener({
     if (!text) return;
     dictation ??= { base: askInput.value.trim() };
     askInput.value = join(dictation.base, text);
+    growAsk();
     player.askInput(askInput.value);
     $("mic-btn").style.setProperty("--level", String(1 + Math.min(0.35, text.length / 400)));
   },
@@ -275,7 +320,17 @@ function submitAsk(via: "voice" | "text"): void {
   state.chips = [];
   askInput.value = "";
   dictation = null;
+  growAsk();
   renderChips();
+}
+
+/** The ask box grows with its text, from 3 to 8 lines. */
+function growAsk(): void {
+  const style = getComputedStyle(askInput);
+  const lh = parseFloat(style.lineHeight) || 20;
+  const pad = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+  askInput.rows = 3;
+  askInput.rows = askRows(Math.round((askInput.scrollHeight - pad) / lh));
 }
 
 /** A selection is captured as it's made (its text, file and moment); its chip appears once it settles. */
@@ -343,9 +398,47 @@ function setText(el: HTMLElement, text: string): void {
   if (el.textContent !== text) el.textContent = text;
 }
 
-let lastTabsKey = "";
 let lastMarkers: TimelineMarker[] | null = null;
 let lastMarkersLive = -1;
+let lastSegCount = -1;
+let lastChangesKey = "";
+let lastRulerKey = "";
+const hunkMemo = { path: "", baseline: null as string | null, current: "", hunks: [] as ChangeHunk[] };
+
+/** The file's content the change marks compare against (undefined: no history, so no marks). */
+function baselineFor(path: string, v: PlayerView, current: string): string | null | undefined {
+  const h = player.history;
+  const session = h.baseline(path);
+  if (session === undefined) return undefined;
+  if (state.baseline === "message") {
+    const t = h.lastNavigatorAt(v.position);
+    if (t === null) return session;
+    const ver = h.versionAt(path, t);
+    return ver.state === "known" ? ver.content : ver.state === "absent" ? null : session;
+  }
+  if (state.baseline === "edit") {
+    let at = -1;
+    v.chapters.forEach((c, i) => {
+      if (c.card.path === path && c.t <= v.position) at = i;
+    });
+    if (at < 0) return current;
+    const ver = h.versionAt(path, v.chapters[at]!.t);
+    return ver.state === "known" ? ver.content : ver.state === "absent" ? null : session;
+  }
+  return session;
+}
+
+/** The agent's changes in the shown file (memoized: typing re-diffs only what changed). */
+function currentHunks(v: PlayerView, s: Shown): ChangeHunk[] {
+  // Today's file from disk is fine at live; behind live only a known past version is.
+  if (!s.path || s.absent || (!s.historical && v.behind)) return [];
+  const baseline = baselineFor(s.path, v, s.raw);
+  if (baseline === undefined) return [];
+  if (hunkMemo.path === s.path && hunkMemo.baseline === baseline && hunkMemo.current === s.raw) return hunkMemo.hunks;
+  const hunks = changeHunks(baseline === null ? null : toLf(baseline), toLf(s.raw));
+  Object.assign(hunkMemo, { path: s.path, baseline, current: s.raw, hunks });
+  return hunks;
+}
 
 function render(): void {
   const v = player.view();
@@ -356,36 +449,89 @@ function render(): void {
     if (state.follow) state.viewPath = null;
   }
   const s = shown();
+  const overlay = v.overlay;
+  // Before an edit types, the editor shows its target (outlined), not a caret.
+  const carding = overlay?.kind === "card" && overlay.chapter.card.path === s.path;
 
   // Editor (LF; the driver's offsets translated).
-  const caret = s.caret === null ? null : lfOffset(s.raw, s.caret);
+  const caret = s.caret === null || carding ? null : lfOffset(s.raw, s.caret);
   const highlight = s.highlight ? { from: lfOffset(s.raw, s.highlight.from), to: lfOffset(s.raw, s.highlight.to) } : null;
   editor.render(s.path, toLf(s.raw), caret, highlight);
+  const target = carding && overlay.kind === "card" ? overlay.chapter.card.target : null;
+  editor.setTarget(target ? { from: lfOffset(s.raw, target.from), to: lfOffset(s.raw, target.to) } : null);
   $("history-note").hidden = !s.note;
   setText($("history-note"), s.note ?? "");
 
-  // Tabs.
-  const tabs = fileTabs([...player.paths(), ...state.opened], state.work.editing, state.work.unfinished);
-  const tabsKey = JSON.stringify([tabs, s.path]);
-  if (tabsKey !== lastTabsKey) {
-    lastTabsKey = tabsKey;
-    $("tab-list").replaceChildren(
-      ...tabs.map((t) => {
-        const b = document.createElement("button");
-        b.className = "tab";
-        b.type = "button";
-        b.dataset.path = t.path;
-        b.dataset.marker = t.marker ?? "";
-        b.dataset.active = String(t.path === s.path);
-        b.title = t.marker === "typing" ? `${t.path}: the driver is typing it` : t.marker === "unfinished" ? `${t.path}: an interruption left it unfinished` : t.path;
-        b.textContent = t.path;
-        if (t.marker) b.insertAdjacentHTML("beforeend", `<span class="marker ${t.marker}">${icon(t.marker === "typing" ? "pencil" : "exclamation-triangle", 12)}</span>`);
-        b.onclick = () => openFile(t.path);
-        return b;
+  // The agent's changes: marks (or the inline diff), the ruler, and the counts.
+  const hunks = currentHunks(v, s);
+  state.hunks = hunks;
+  editor.setChanges(hunks, state.changeView);
+  const counts = changeCounts(hunks);
+  setText($("chg-counts"), hunks.length ? `+${counts.added} −${counts.removed} ~${counts.modified} ${BASELINE_LABELS[state.baseline]}` : `No changes ${BASELINE_LABELS[state.baseline]}`);
+  $("change-bar").dataset.empty = String(hunks.length === 0);
+  const rulerKey = state.changeView === "off" ? "" : JSON.stringify([hunks.map((h) => [h.kind, h.start, h.end]), editor.lineCount]);
+  if (rulerKey !== lastRulerKey) {
+    lastRulerKey = rulerKey;
+    const lines = Math.max(1, editor.lineCount);
+    $("ruler").replaceChildren(
+      ...(state.changeView === "off" ? [] : hunks).map((h) => {
+        const tick = document.createElement("i");
+        tick.className = `ruler-tick ${h.kind}`;
+        tick.style.top = `${(Math.max(0, h.kind === "del" ? h.start : h.start - 1) / lines) * 100}%`;
+        tick.title = h.kind === "del" ? `${h.removed.length} line(s) removed` : `line ${h.start}${h.end > h.start ? `–${h.end}` : ""} ${h.kind === "add" ? "added" : "modified"}`;
+        tick.onclick = () => editor.jumpToLine(Math.max(1, h.start));
+        return tick;
       }),
     );
   }
+
+  // The file header: the file, its edit and title, and its marker.
+  const head = fileHeader(s.path, v.chapters, v.chapter);
+  setText($("fh-path"), head.path || "No file yet");
+  setText($("fh-edit"), head.edit ? `· ${head.edit}` : "");
+  setText($("fh-title"), head.title ? `· ${head.title}` : "");
+  const marker = fileMarker(s.path, state.work.editing, state.work.unfinished);
+  const fhMarker = $("fh-marker");
+  if (fhMarker.dataset.marker !== (marker ?? "")) {
+    fhMarker.dataset.marker = marker ?? "";
+    fhMarker.innerHTML = marker ? icon(marker === "typing" ? "pencil" : "exclamation-triangle", 13) : "";
+    fhMarker.title = marker === "typing" ? "The driver is typing this file" : marker === "unfinished" ? "An interruption left this file unfinished" : "";
+  }
   $("follow-btn").setAttribute("aria-pressed", String(state.follow));
+
+  // The edit's chapter card (with its countdown ring) and the file-switch interstitial.
+  const cardEl = $("edit-card");
+  cardEl.classList.toggle("show", overlay?.kind === "card");
+  if (overlay?.kind === "card") {
+    const c = overlay.chapter.card;
+    setText($("ec-heading"), cardHeading(c, overlay.chapter.n, v.chapters.length));
+    setText($("ec-title"), c.title);
+    setText($("ec-meta"), `${c.op === "create" ? "new file" : c.op === "append" ? "append" : c.op === "overwrite" ? "rewrite" : "replace"} · +${c.added} −${c.removed}`);
+    const progress = overlay.countdown ? Math.min(1, overlay.countdown.elapsed / Math.max(1, overlay.countdown.ms)) : 0;
+    $("ec-ring").setAttribute("stroke-dashoffset", String(75.4 * (1 - progress)));
+    cardEl.dataset.counting = String(!!overlay.countdown);
+  }
+  const sw = $("file-switch");
+  sw.classList.toggle("show", overlay?.kind === "switch");
+  if (overlay?.kind === "switch") {
+    setText($("fs-from"), overlay.from);
+    setText($("fs-to"), `→ ${overlay.to}${overlay.newFile ? " · new file" : ""}`);
+    setText($("fs-why"), overlay.why ? `“${overlay.why}”` : "");
+  }
+
+  // Thinking: a centred card over the dimmed editor, with a timer.
+  const thinking = thinkingCard({ status: state.status, behind: v.behind, since: state.thinkingSince, now: performance.now(), lastAction: state.lastAction, reasoning: state.reasoning });
+  $("thinking-card").hidden = !thinking;
+  $("topline").hidden = !thinking;
+  $("editor-area").classList.toggle("thinking", !!thinking);
+  if (thinking) {
+    setText($("tc-time"), thinking.elapsed);
+    setText($("tc-after"), thinking.after ? `after: ${thinking.after}` : "");
+    $("tc-after").hidden = !thinking.after;
+    setText($("tc-reasoning"), thinking.reasoning ? `“${thinking.reasoning}”` : "");
+    $("tc-reasoning").hidden = !thinking.reasoning;
+    $("tc-still").hidden = !thinking.still;
+  }
 
   // Subtitles and tool chips.
   const sub = $("subtitle");
@@ -424,11 +570,12 @@ function render(): void {
     subChips.replaceChildren(...els);
   }
 
-  // Behind live.
+  // Live, or behind with the way back.
   const behind = $("behind-chip");
   behind.hidden = !v.behind;
+  $("live-time").hidden = v.behind;
   if (v.behind) {
-    const text = `${formatClock(v.behindMs)} behind — back to live`;
+    const text = `${formatClock(v.behindMs)} behind · Back to live`;
     if (behind.dataset.text !== text) {
       behind.dataset.text = text;
       behind.innerHTML = icon("arrow-uturn-right", 12);
@@ -444,15 +591,16 @@ function render(): void {
     play.innerHTML = icon(playIcon, 15);
     play.setAttribute("aria-label", playIcon === "play" ? "Play" : "Pause");
   }
-  const label = playerStatus({ paused: v.paused, status: state.status, behind: v.behind, speed: v.speed, direction: v.direction, pending: v.pending });
+  setText($("pp-speed"), formatSpeed(v.speed));
+  const label = playerStatus({ paused: v.paused, status: state.status, behind: v.behind, speed: v.speed, pending: v.pending });
   const statusEl = $("player-status");
   setText(statusEl, label);
   statusEl.dataset.status = v.pending ? "pending" : v.paused ? "paused" : v.behind ? "replaying" : state.status;
   const pct = (t: number) => (v.live > 0 ? `${(Math.min(t, v.live) / v.live) * 100}%` : "100%");
-  $("tl-progress").style.width = pct(v.position);
   $("tl-playhead").style.left = pct(v.position);
   $("timeline").dataset.position = String(Math.round(v.position));
   $("timeline").dataset.live = String(Math.round(v.live));
+  renderSegments(v);
   if (v.markers !== lastMarkers || Math.abs(v.live - lastMarkersLive) > 200) {
     lastMarkers = v.markers;
     lastMarkersLive = v.live;
@@ -462,7 +610,7 @@ function render(): void {
         el.className = "tl-marker";
         el.dataset.kind = m.kind;
         el.dataset.t = String(m.t);
-        el.title = `${m.kind}: ${m.label} (${formatClock(m.t)})`;
+        el.title = `${m.kind === "command" ? "Command" : "You"}: ${m.label} (${formatClock(m.t)})`;
         el.style.left = pct(m.t);
         el.onclick = (e) => {
           e.stopPropagation();
@@ -472,8 +620,154 @@ function render(): void {
       }),
     );
   }
-  setText($("live-time-text"), v.behind ? `${formatClock(v.position)} / live ${formatClock(v.live)}` : `live ${formatClock(v.live)}`);
-  $("live-time").classList.toggle("behind", v.behind);
+  setText($("live-time-text"), `live ${formatClock(v.live)}`);
+  renderChanges(v);
+}
+
+/** The chapter timeline: a segment per edit (YouTube-style), filled up to the playhead. */
+function renderSegments(v: PlayerView): void {
+  const segs = chapterSegments(v.chapters, v.live);
+  const box = $("tl-segments");
+  if (segs.length !== lastSegCount) {
+    lastSegCount = segs.length;
+    box.replaceChildren(
+      ...segs.map((seg) => {
+        const el = document.createElement("div");
+        el.className = "tl-seg";
+        el.dataset.index = String(seg.index);
+        if (seg.index >= 0) {
+          const ch = v.chapters[seg.index]!;
+          el.tabIndex = 0;
+          el.setAttribute("role", "button");
+          el.setAttribute("aria-label", `Edit ${ch.n}: ${ch.card.title}`);
+          el.onmouseenter = () => showChapterTip(seg.index, el);
+          el.onmouseleave = () => ($("chap-tip").hidden = true);
+          el.onkeydown = (e) => {
+            if (e.key === "Enter") player.seek(player.view().chapters[seg.index]!.t);
+          };
+        }
+        const fill = document.createElement("div");
+        fill.className = "tl-fill";
+        el.append(fill);
+        return el;
+      }),
+    );
+  }
+  const live = Math.max(1, v.live);
+  segs.forEach((seg, i) => {
+    const el = box.children[i] as HTMLElement | undefined;
+    if (!el) return;
+    el.style.left = `${(seg.start / live) * 100}%`;
+    el.style.width = `${(Math.max(0, seg.end - seg.start) / live) * 100}%`;
+    const fill = seg.end > seg.start ? Math.max(0, Math.min(1, (v.position - seg.start) / (seg.end - seg.start))) : v.position >= seg.start ? 1 : 0;
+    (el.firstChild as HTMLElement).style.transform = `scaleX(${fill})`;
+    el.dataset.current = String(seg.index === v.chapter && seg.index >= 0);
+  });
+}
+
+/** The chapter's hover card: time, edit n, title, file, +/− and a code preview. */
+function showChapterTip(index: number, seg: HTMLElement): void {
+  const ch = player.view().chapters[index];
+  if (!ch) return;
+  const tip = $("chap-tip");
+  const head = document.createElement("span");
+  head.className = "ct-head mono";
+  head.textContent = `${formatClock(ch.t)} · edit ${ch.n}`;
+  const title = document.createElement("b");
+  title.textContent = ch.card.title;
+  const file = document.createElement("span");
+  file.className = "ct-file mono";
+  file.textContent = ch.card.path;
+  const stats = document.createElement("span");
+  stats.innerHTML = ` <span class="add">+${ch.card.added}</span> <span class="rem">−${ch.card.removed}</span>`;
+  const pv = document.createElement("div");
+  pv.className = "ct-preview";
+  pv.append(...previewLines(ch.card.preview));
+  tip.replaceChildren(head, title, file, stats, pv);
+  tip.hidden = false;
+  const bar = $("timeline").getBoundingClientRect();
+  const r = seg.getBoundingClientRect();
+  tip.style.left = `${Math.max(0, Math.min(r.left - bar.left + r.width / 2 - 120, bar.width - 240))}px`;
+}
+
+function previewLines(lines: ReadonlyArray<{ k: "+" | "-"; text: string }>): HTMLElement[] {
+  return lines.map((l) => {
+    const row = document.createElement("div");
+    row.className = l.k === "+" ? "pv-add" : "pv-rem";
+    row.textContent = `${l.k} ${l.text}`;
+    return row;
+  });
+}
+
+/** The Changes pane: the edits grouped by file, the current one highlighted with its diff; a click seeks there. */
+function renderChanges(v: PlayerView): void {
+  if (state.pane !== "changes") return;
+  const key = JSON.stringify([v.chapters.length, v.chapter, [...state.collapsed]]);
+  if (key === lastChangesKey) return;
+  lastChangesKey = key;
+  const groups = changeGroups(v.chapters);
+  setText($("changes-head"), v.chapters.length ? `${v.chapters.length} edit${v.chapters.length === 1 ? "" : "s"} · ${groups.length} file${groups.length === 1 ? "" : "s"}` : "");
+  if (!groups.length) {
+    $("changes-list").innerHTML = '<span class="empty">The driver\'s edits show here, grouped by file.</span>';
+    return;
+  }
+  $("changes-list").replaceChildren(
+    ...groups.map((g) => {
+      const d = document.createElement("details");
+      d.className = "fgroup";
+      d.dataset.path = g.path;
+      d.open = !state.collapsed.has(g.path);
+      const sum = document.createElement("summary");
+      const name = document.createElement("span");
+      name.className = "fg-path mono";
+      name.textContent = g.path;
+      const cnt = document.createElement("span");
+      cnt.className = "fg-cnt";
+      cnt.innerHTML = `<span class="add">+${g.added}</span> <span class="rem">−${g.removed}</span>`;
+      sum.append(name, cnt);
+      d.append(sum);
+      d.addEventListener("toggle", () => {
+        if (d.open) state.collapsed.delete(g.path);
+        else state.collapsed.add(g.path);
+      });
+      for (const i of g.edits) {
+        const ch = v.chapters[i]!;
+        const row = document.createElement("button");
+        row.type = "button";
+        row.className = `edit-row${i === v.chapter ? " cur" : ""}`;
+        row.dataset.n = String(ch.n);
+        const t = document.createElement("div");
+        t.className = "er-title";
+        t.textContent = `${ch.n}. ${ch.card.title}`;
+        const meta = document.createElement("div");
+        meta.className = "er-meta";
+        meta.innerHTML = `${formatClock(ch.t)} · <span class="add">+${ch.card.added}</span> <span class="rem">−${ch.card.removed}</span>`;
+        row.append(t, meta);
+        if (i === v.chapter && ch.card.preview.length) {
+          const peek = document.createElement("div");
+          peek.className = "er-peek";
+          peek.append(...previewLines(ch.card.preview));
+          row.append(peek);
+        }
+        row.onclick = () => player.seek(player.view().chapters[i]!.t);
+        d.append(row);
+      }
+      return d;
+    }),
+  );
+}
+
+/** Option+↓ / Option+↑ and the change bar: the next or previous change in this file. */
+function jumpChange(dir: 1 | -1): void {
+  const h = dir > 0 ? nextChange(state.hunks, changeCursor()) : prevChange(state.hunks, changeCursor());
+  if (!h) return;
+  lastJump = { line: Math.max(1, h.start), at: performance.now() };
+  editor.jumpToLine(Math.max(1, h.start));
+}
+let lastJump = { line: 0, at: 0 };
+/** Where next/previous counts from: the change just jumped to (for a few seconds), else the middle of the view. */
+function changeCursor(): number {
+  return performance.now() - lastJump.at < 4000 ? lastJump.line : editor.middleLine();
 }
 
 function openFile(path: string): void {
@@ -491,26 +785,62 @@ function openFile(path: string): void {
 
 function closeMenu(): void {
   $("menu").hidden = true;
-  $("menu-btn").setAttribute("aria-expanded", "false");
+  $("sessions-btn").setAttribute("aria-expanded", "false");
+}
+
+// ---------- the quick file switcher (⌘P / Ctrl+P) ----------
+let qoSelected = 0;
+function qoMatches(): string[] {
+  const files = openableFiles(state.files, [...player.paths(), ...state.opened], state.work.editing, state.work.unfinished).map((f) => f.path);
+  return quickOpenMatches(files, $<HTMLInputElement>("qo-input").value);
+}
+
+function openQuickOpen(): void {
+  closeMenu();
+  $("quick-open").hidden = false;
+  $<HTMLInputElement>("qo-input").value = "";
+  qoSelected = 0;
+  renderQuickOpen();
+  $<HTMLInputElement>("qo-input").focus();
+}
+
+function closeQuickOpen(): void {
+  if ($("quick-open").hidden) return;
+  $("quick-open").hidden = true;
+  askInput.focus({ preventScroll: true });
+}
+
+function renderQuickOpen(): void {
+  const matches = qoMatches();
+  qoSelected = Math.max(0, Math.min(qoSelected, matches.length - 1));
+  const list = $("qo-list");
+  if (!matches.length) {
+    list.innerHTML = '<div class="qo-empty">No matching files</div>';
+    return;
+  }
+  list.replaceChildren(
+    ...matches.slice(0, 200).map((path, i) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `qo-item${i === qoSelected ? " selected" : ""}`;
+      b.dataset.path = path;
+      b.setAttribute("role", "option");
+      b.setAttribute("aria-selected", String(i === qoSelected));
+      const marker = fileMarker(path, state.work.editing, state.work.unfinished);
+      b.innerHTML = icon(marker === "typing" ? "pencil" : marker === "unfinished" ? "exclamation-triangle" : "document", 13);
+      b.append(path);
+      b.onclick = () => {
+        closeQuickOpen();
+        openFile(path);
+      };
+      return b;
+    }),
+  );
+  (list.children[qoSelected] as HTMLElement | undefined)?.scrollIntoView({ block: "nearest" });
 }
 
 function renderMenu(): void {
   const items: HTMLElement[] = [];
-  const header = document.createElement("div");
-  header.className = "menu-header";
-  header.textContent = state.files.length ? "Open file" : "No files in the workspace yet";
-  items.push(header);
-  for (const f of state.files) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "menu-item mono";
-    b.dataset.path = f;
-    b.innerHTML = icon("document", 13);
-    b.append(f);
-    b.onclick = () => openFile(f);
-    items.push(b);
-  }
-  items.push(document.createElement("hr"));
   const sessionsHeader = document.createElement("div");
   sessionsHeader.className = "menu-header";
   sessionsHeader.textContent = "Sessions";
@@ -554,12 +884,13 @@ function renderMenu(): void {
 
 function openPane(pane: PaneId | null): void {
   state.pane = pane;
-  if (pane) localStorage.setItem(PANE_KEY, pane);
-  else localStorage.removeItem(PANE_KEY);
+  localStorage.setItem(PANE_KEY, pane ?? "none");
   const el = $("pane");
   el.hidden = pane === null;
   el.dataset.pane = pane ?? "";
-  for (const id of ["chat", "tools", "settings"] as const) $(`pane-${id}`).hidden = pane !== id;
+  for (const id of ["changes", "chat", "tools", "settings"] as const) $(`pane-${id}`).hidden = pane !== id;
+  lastChangesKey = "";
+  if (pane === "settings" && ($("voice-lab") as HTMLDetailsElement).open) renderVoiceLab();
   setText($("pane-title"), pane ? PANE_TITLES[pane] : "");
   for (const b of document.querySelectorAll<HTMLButtonElement>(".rail-btn")) b.setAttribute("aria-pressed", String(b.dataset.pane === pane));
   if (pane === "chat") transcriptEl.scrollTop = transcriptEl.scrollHeight;
@@ -613,12 +944,27 @@ function renderModels(): void {
   }
 }
 
-function applySettings(speed: number, muted: boolean): void {
-  state.speed = baseSpeed(speed);
+/** The server's settings; `initial` (on hello) also takes the session's player speed (later echoes of my own changes are ignored). */
+function applySettings(settings: Extract<ServerMessage, { type: "settings" }>["settings"], initial = false): void {
+  state.speed = baseSpeed(settings.speed);
   $<HTMLInputElement>("speed").value = String(state.speed);
   setText($("speed-label"), `${state.speed} chars/s`);
-  state.muted = muted || !speaker.supported;
+  state.muted = settings.muted || !speaker.supported;
   renderMute();
+  const pause = (settings.editPauseMs ?? DEFAULT_EDIT_PAUSE_MS) / 1000;
+  $<HTMLInputElement>("edit-pause").value = String(pause);
+  setText($("edit-pause-label"), `${pause.toFixed(1)} s`);
+  renderNarrate(settings.narrateFirst !== false);
+  if (initial && typeof settings.rate === "number") {
+    speaker.speed = settings.rate;
+    player.setSpeed(settings.rate, { quiet: true });
+  }
+}
+
+function renderNarrate(on: boolean): void {
+  const b = $("narrate-btn");
+  b.setAttribute("aria-pressed", String(on));
+  b.textContent = on ? "On" : "Off";
 }
 
 function renderMute(): void {
@@ -635,13 +981,15 @@ function handle(msg: ServerMessage): void {
     case "hello":
       setBanner($("banner").dataset.sticky ?? "");
       state.status = msg.status;
+      state.thinkingSince = performance.now();
       state.files = msg.files;
       state.work = msg.work;
       state.defaultModel = msg.defaultModel;
       if (!state.models.length) state.models = [{ id: msg.defaultModel, name: msg.defaultModel }];
       renderModels();
       $("workspace-input").setAttribute("placeholder", `${msg.defaultWorkspace} (new folder)`);
-      applySettings(msg.settings.speed, msg.settings.muted);
+      applySettings(msg.settings, true);
+      player.seedBaselines(msg.baselines);
       transcriptEl.replaceChildren();
       msg.transcript.forEach(addTranscript);
       player.receive({ type: "status", status: msg.status });
@@ -698,10 +1046,15 @@ function handle(msg: ServerMessage): void {
       renderModels();
       break;
     case "status":
+      // A new spell of thinking: its timer starts, its reasoning is new.
+      if (msg.status === "thinking" && state.status !== "thinking") {
+        state.thinkingSince = performance.now();
+        state.reasoning = "";
+      }
       state.status = msg.status;
       if (msg.status !== "idle") $("resumed-note").hidden = true;
       updateTitle();
-      askInput.placeholder = msg.status === "waiting" ? "Answer the driver… (Enter sends)" : "Ask or instruct… (typing pauses the driver; Enter sends)";
+      askInput.placeholder = msg.status === "waiting" ? "Answer the driver… (Enter sends, Shift+Enter new line)" : "Ask or instruct… (typing pauses the driver; Enter sends, Shift+Enter new line)";
       break;
     case "session_started":
       state.sessionActive = true;
@@ -720,6 +1073,9 @@ function handle(msg: ServerMessage): void {
       state.disk.clear();
       state.chips = [];
       state.pendingSel = null;
+      state.lastAction = "";
+      state.reasoning = "";
+      state.collapsed.clear();
       renderChips();
       player.reset();
       setText($("workspace-path"), msg.session.workspaceLabel);
@@ -746,7 +1102,7 @@ function handle(msg: ServerMessage): void {
       break;
     case "files":
       state.files = msg.files;
-      renderMenu();
+      if (!$("quick-open").hidden) renderQuickOpen();
       // The workspace changed (a save, a command): read opened tabs again.
       for (const p of state.opened) if (p !== player.view().doc?.path) send({ type: "open_file", path: p });
       break;
@@ -770,9 +1126,13 @@ function handle(msg: ServerMessage): void {
       break;
     case "tool_result":
       addToolCall(msg.tool, msg.target, msg.result);
+      state.lastAction = lastActionLabel(msg.tool, msg.target, msg.result);
       break;
     case "settings":
-      applySettings(msg.settings.speed, msg.settings.muted);
+      applySettings(msg.settings);
+      break;
+    case "reasoning":
+      state.reasoning = msg.text;
       break;
     case "error":
       setBanner(msg.message, true);
@@ -788,15 +1148,15 @@ function handle(msg: ServerMessage): void {
 
 // ---------- controls ----------
 function wireControls(): void {
-  $("pp-rewind").innerHTML = icon("backward", 15);
-  $("pp-step-back").innerHTML = icon("chevron-left", 15);
-  $("pp-step-forward").innerHTML = icon("chevron-right", 15);
-  $("pp-forward").innerHTML = icon("forward", 15);
-  $("pp-rewind").onclick = () => player.cycleSpeed(-1);
-  $("pp-step-back").onclick = () => player.step(-1);
+  $("pp-slower").innerHTML = icon("minus", 13);
+  $("pp-faster").innerHTML = icon("plus", 13);
+  $("pp-restart").innerHTML = icon("arrow-uturn-left", 15);
+  $("pp-next").innerHTML = icon("forward", 15);
   $("pp-play").onclick = () => player.playPause();
-  $("pp-step-forward").onclick = () => player.step(1);
-  $("pp-forward").onclick = () => player.cycleSpeed(1);
+  $("pp-slower").onclick = () => player.slower();
+  $("pp-faster").onclick = () => player.faster();
+  $("pp-restart").onclick = () => player.restartEdit();
+  $("pp-next").onclick = () => player.nextEdit();
   $("behind-chip").onclick = () => player.goLive();
   $("timeline").addEventListener("click", (e) => {
     const r = $("timeline").getBoundingClientRect();
@@ -811,17 +1171,63 @@ function wireControls(): void {
     if (state.follow) state.viewPath = null;
     scheduleRender();
   };
-  $("menu-btn").innerHTML = icon("ellipsis-horizontal", 16);
-  $("menu-btn").onclick = () => {
+  $("open-file-btn").innerHTML = icon("magnifying-glass", 13);
+  $("open-file-btn").append(`Open file… ${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘P" : "Ctrl+P"}`);
+  $("open-file-btn").onclick = () => openQuickOpen();
+  $("sessions-btn").innerHTML = icon("queue-list", 13);
+  $("sessions-btn").append("Sessions");
+  $("sessions-btn").onclick = () => {
     const open = $("menu").hidden;
     if (open) renderMenu();
     $("menu").hidden = !open;
-    $("menu-btn").setAttribute("aria-expanded", String(open));
+    $("sessions-btn").setAttribute("aria-expanded", String(open));
   };
   document.addEventListener("mousedown", (e) => {
     const t = e.target as HTMLElement;
-    if (!$("menu").hidden && !t.closest("#menu, #menu-btn")) closeMenu();
+    if (!$("menu").hidden && !t.closest("#menu, #sessions-btn")) closeMenu();
+    if (!$("quick-open").hidden && !t.closest(".qo-card")) closeQuickOpen();
   });
+  $("qo-input").addEventListener("input", () => {
+    qoSelected = 0;
+    renderQuickOpen();
+  });
+  $("qo-input").addEventListener("keydown", (e) => {
+    const n = $("qo-list").querySelectorAll(".qo-item").length;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      qoSelected = n ? (qoSelected + (e.key === "ArrowDown" ? 1 : -1) + n) % n : 0;
+      renderQuickOpen();
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const path = qoMatches()[qoSelected];
+      closeQuickOpen();
+      if (path) openFile(path);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      closeQuickOpen();
+    }
+  });
+
+  // The change marks: view, baseline, next / previous.
+  for (const b of document.querySelectorAll<HTMLButtonElement>("#change-bar .seg-btn")) {
+    b.onclick = () => {
+      state.changeView = readView(b.dataset.view ?? null);
+      localStorage.setItem(VIEW_KEY, state.changeView);
+      renderChangeBar();
+      scheduleRender();
+    };
+  }
+  $<HTMLSelectElement>("chg-baseline").addEventListener("change", (e) => {
+    state.baseline = readBaseline((e.target as HTMLSelectElement).value);
+    localStorage.setItem(BASELINE_KEY, state.baseline);
+    scheduleRender();
+  });
+  $("chg-prev").innerHTML = icon("arrow-up", 13);
+  $("chg-next").innerHTML = icon("arrow-down", 13);
+  $("chg-next").append("Next change");
+  $("chg-prev").onclick = () => jumpChange(-1);
+  $("chg-next").onclick = () => jumpChange(1);
+  renderChangeBar();
 
   for (const b of document.querySelectorAll<HTMLButtonElement>(".rail-btn")) {
     const id = b.dataset.pane as PaneId;
@@ -834,6 +1240,16 @@ function wireControls(): void {
     setText($("speed-label"), `${v} chars/s`);
     send({ type: "settings", speed: v });
   });
+  $("edit-pause").addEventListener("input", (e) => {
+    const sec = Number((e.target as HTMLInputElement).value);
+    setText($("edit-pause-label"), `${sec.toFixed(1)} s`);
+    send({ type: "settings", editPauseMs: Math.round(sec * 1000) });
+  });
+  $("narrate-btn").onclick = () => {
+    const on = $("narrate-btn").getAttribute("aria-pressed") !== "true";
+    renderNarrate(on);
+    send({ type: "settings", narrateFirst: on });
+  };
   $("mute-btn").onclick = () => {
     state.muted = !state.muted;
     if (state.muted) speaker.cancel().forEach((id) => send({ type: "speech_done", id }));
@@ -856,7 +1272,15 @@ function wireControls(): void {
   $("term-clear").onclick = () => terminalEl.replaceChildren();
 
   // The ask box is the control: the first keystroke pauses, clearing resumes, Enter sends and resumes.
-  askInput.addEventListener("input", () => player.askInput(askInput.value));
+  askInput.addEventListener("input", () => {
+    growAsk();
+    player.askInput(askInput.value);
+  });
+  askInput.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+    e.preventDefault();
+    submitAsk("text");
+  });
   $("ask-form").addEventListener("submit", (e) => {
     e.preventDefault();
     submitAsk("text");
@@ -880,14 +1304,34 @@ function wireControls(): void {
     "keydown",
     (e) => {
       if (onStartScreen()) return;
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.code === "KeyP") {
+        e.preventDefault();
+        e.stopPropagation();
+        openQuickOpen();
+        return;
+      }
       const action = playerKey(e);
       if (!action) return;
       e.preventDefault();
       e.stopPropagation();
-      if (action.kind === "step") player.step(action.dir);
-      else if (action.kind === "speed") player.cycleSpeed(action.dir);
-      else if (action.kind === "playPause") player.playPause();
-      else if (action.kind === "live") player.goLive();
+      switch (action.kind) {
+        case "playPause":
+          return player.playPause();
+        case "slower":
+          return player.slower();
+        case "faster":
+          return player.faster();
+        case "restart":
+          return player.restartEdit();
+        case "next":
+          return player.nextEdit();
+        case "live":
+          return player.goLive();
+        case "nextChange":
+          return jumpChange(1);
+        case "prevChange":
+          return jumpChange(-1);
+      }
     },
     { capture: true },
   );
@@ -950,30 +1394,116 @@ function wireControls(): void {
   }).observe($("subtitles"));
 }
 
+function renderChangeBar(): void {
+  for (const b of document.querySelectorAll<HTMLButtonElement>("#change-bar .seg-btn")) b.setAttribute("aria-pressed", String(b.dataset.view === state.changeView));
+  $<HTMLSelectElement>("chg-baseline").value = state.baseline;
+}
+
+/** The voices to offer: English ones without the novelty voices, Premium → Enhanced → others. */
+function voiceList(): SpeechSynthesisVoice[] {
+  const english = filterEnglishVoices(speaker.voices());
+  return sortVoices(english.length ? english : speaker.voices());
+}
+
+function chooseVoice(v: SpeechSynthesisVoice | undefined): void {
+  speaker.voice = v;
+  if (v) localStorage.setItem(VOICE_KEY, v.voiceURI || v.name);
+  $<HTMLSelectElement>("voice-select").value = v ? v.voiceURI || v.name : "";
+  if (($("voice-lab") as HTMLDetailsElement).open) renderVoiceLab();
+}
+
 function wireVoices(): void {
   const sel = $<HTMLSelectElement>("voice-select");
   const fill = () => {
-    const english = filterEnglishVoices(speaker.voices());
-    const list = english.length ? english : speaker.voices();
+    const list = voiceList();
     if (!list.length) return;
-    const prev = sel.value;
     sel.replaceChildren(
       ...list.map((v) => {
         const o = document.createElement("option");
-        o.value = v.name;
-        o.textContent = `${v.name} (${v.lang})`;
+        o.value = v.voiceURI || v.name;
+        o.textContent = voiceLabel(v);
         return o;
       }),
     );
-    const chosen = list.find((v) => v.name === prev) ?? pickDefaultVoice(list);
+    const chosen = findVoice(list, speaker.voice ? speaker.voice.voiceURI || speaker.voice.name : localStorage.getItem(VOICE_KEY)) ?? pickDefaultVoice(list);
     if (chosen) {
-      sel.value = chosen.name;
+      sel.value = chosen.voiceURI || chosen.name;
       speaker.voice = chosen;
     }
+    if (($("voice-lab") as HTMLDetailsElement).open) renderVoiceLab();
   };
   fill();
   if (speaker.supported) window.speechSynthesis.addEventListener?.("voiceschanged", fill);
-  sel.addEventListener("change", () => (speaker.voice = speaker.voices().find((v) => v.name === sel.value)));
+  sel.addEventListener("change", () => chooseVoice(findVoice(voiceList(), sel.value)));
+
+  // The voice lab: the same sentence in each voice.
+  $("voice-lab").addEventListener("toggle", () => ($("voice-lab") as HTMLDetailsElement).open && renderVoiceLab());
+  $("lab-rate").addEventListener("input", () => setText($("lab-rate-label"), Number($<HTMLInputElement>("lab-rate").value).toFixed(2)));
+  $("lab-stop").onclick = () => stopSample();
+}
+
+/** The lab paused the driver for a sample: it resumes when the sample ends. */
+let labPaused = false;
+function stopSample(): void {
+  speaker.stopSample();
+  if (labPaused) {
+    labPaused = false;
+    player.resume();
+  }
+}
+
+function renderVoiceLab(): void {
+  const list = voiceList();
+  const current = speaker.voice ? speaker.voice.voiceURI || speaker.voice.name : "";
+  if (!list.length) {
+    $("lab-list").innerHTML = `<div class="empty">${speaker.supported ? "No voices reported yet. Try reloading." : "This browser has no speech synthesis."}</div>`;
+    return;
+  }
+  $("lab-list").replaceChildren(
+    ...list.map((v) => {
+      const row = document.createElement("div");
+      const key = v.voiceURI || v.name;
+      row.className = `lab-voice${key === current ? " chosen" : ""}`;
+      row.dataset.voice = key;
+      const name = document.createElement("span");
+      name.className = "lab-name";
+      name.textContent = v.name.replace(/\s*\((premium|enhanced)\)\s*/i, " ").trim();
+      const q = voiceQuality(v);
+      if (q !== "standard") {
+        const badge = document.createElement("span");
+        badge.className = "badge-q";
+        badge.textContent = q === "premium" ? "Premium" : "Enhanced";
+        name.append(" ", badge);
+      }
+      const lang = document.createElement("span");
+      lang.className = "lab-lang";
+      lang.textContent = `${v.lang}${v.localService ? "" : " · online"}`;
+      const play = document.createElement("button");
+      play.type = "button";
+      play.className = "chip-btn lab-play";
+      play.textContent = "Play";
+      play.onclick = () => {
+        if (!player.view().paused) {
+          player.pause();
+          labPaused = true;
+        }
+        speaker.sample($<HTMLTextAreaElement>("lab-text").value, v, Number($<HTMLInputElement>("lab-rate").value), () => {
+          if (labPaused) {
+            labPaused = false;
+            player.resume();
+          }
+        });
+      };
+      const use = document.createElement("button");
+      use.type = "button";
+      use.className = "chip-btn lab-use";
+      use.textContent = key === current ? "In use" : "Use";
+      use.disabled = key === current;
+      use.onclick = () => chooseVoice(v);
+      row.append(name, lang, play, use);
+      return row;
+    }),
+  );
 }
 
 function checkSupport(): void {
@@ -998,6 +1528,8 @@ state.audible = audibleNow({ visibility: document.visibilityState, focused: docu
   status: () => state.status,
   view: () => player.view(),
   chips: () => state.chips,
+  changes: () => state.hunks,
+  speed: () => player.speed,
 };
 
 wireControls();

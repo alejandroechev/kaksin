@@ -1,21 +1,130 @@
 /** Pure view helpers for the focus layout and the player. */
-import type { CommandState, Direction } from "../shared/timeline";
-import { DEFAULT_SPEED, MAX_SPEED, MIN_SPEED, type AgentStatus } from "../shared/protocol";
+import { formatClock, formatSpeed, type Chapter, type CommandState } from "../shared/timeline";
+import { DEFAULT_SPEED, MAX_SPEED, MAX_VOICE_SPEED, MIN_SPEED, type AgentStatus, type EditCard } from "../shared/protocol";
 
 /** Below this width an open pane overlays the editor instead of narrowing it. */
 export const NARROW_WIDTH = 760;
 
 export type FileMarker = "typing" | "unfinished" | null;
 
-/** The file tabs: files the driver worked on or I opened, plus files mid-work (maybe not on disk yet). */
-export function fileTabs(files: readonly string[], editing: string | null, unfinished: readonly string[]): Array<{ path: string; marker: FileMarker }> {
-  const all = new Set(files);
+/** A file's marker: the driver is typing it, or an interruption left it unfinished. */
+export function fileMarker(path: string | null, editing: string | null, unfinished: readonly string[]): FileMarker {
+  if (!path) return null;
+  return path === editing ? "typing" : unfinished.includes(path) ? "unfinished" : null;
+}
+
+/** What the quick switcher can open: workspace files and the driver's (even before they exist on disk), marked. */
+export function openableFiles(workspace: readonly string[], touched: readonly string[], editing: string | null, unfinished: readonly string[]): Array<{ path: string; marker: FileMarker }> {
+  const all = new Set([...workspace, ...touched]);
   if (editing) all.add(editing);
   for (const f of unfinished) all.add(f);
-  return [...all].sort().map((path) => ({
-    path,
-    marker: path === editing ? "typing" : unfinished.includes(path) ? "unfinished" : null,
-  }));
+  return [...all].sort().map((path) => ({ path, marker: fileMarker(path, editing, unfinished) }));
+}
+
+/** The quick switcher's filter: substring matches first (earliest first), then fuzzy (in-order letters, tightest first). */
+export function quickOpenMatches(files: readonly string[], query: string): string[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [...files];
+  const scored: Array<{ f: string; score: number }> = [];
+  for (const f of files) {
+    const lower = f.toLowerCase();
+    const at = lower.indexOf(q);
+    if (at >= 0) {
+      scored.push({ f, score: at });
+      continue;
+    }
+    let i = -1;
+    let first = -1;
+    let ok = true;
+    for (const ch of q) {
+      i = lower.indexOf(ch, i + 1);
+      if (i < 0) {
+        ok = false;
+        break;
+      }
+      if (first < 0) first = i;
+    }
+    if (ok) scored.push({ f, score: 10_000 + (i - first) });
+  }
+  return scored.sort((a, b) => a.score - b.score || a.f.localeCompare(b.f)).map((x) => x.f);
+}
+
+/** The file header: the path, "edit n of m" when the edit at the playhead is in it (else how many edits it had), and that edit's title. */
+export function fileHeader(path: string | null, chapters: readonly Chapter[], current: number): { path: string; edit: string; title: string } {
+  if (!path) return { path: "", edit: "", title: "" };
+  const here = chapters[current];
+  if (here && here.card.path === path) return { path, edit: `edit ${here.n} of ${chapters.length}`, title: here.card.title };
+  const count = chapters.filter((c) => c.card.path === path).length;
+  return { path, edit: count === 0 ? "" : count === 1 ? "1 edit" : `${count} edits`, title: "" };
+}
+
+/** A chapter card's heading: "Edit 3 of 7 · fizzbuzz.js · lines 4–5". */
+export function cardHeading(card: EditCard, n: number, total: number): string {
+  const name = card.path.split("/").pop() ?? card.path;
+  const where = card.op === "create" ? "new file" : card.fromLine === card.toLine ? `line ${card.fromLine}` : `lines ${card.fromLine}–${card.toLine}`;
+  return `Edit ${n} of ${total} · ${name} · ${where}`;
+}
+
+/** The chapter timeline's segments: a lead-in before the first edit, then one per edit until the next (the last until live). */
+export function chapterSegments(chapters: readonly Chapter[], live: number): Array<{ index: number; start: number; end: number }> {
+  const out: Array<{ index: number; start: number; end: number }> = [];
+  const first = chapters[0];
+  if (!first || first.t > 0) out.push({ index: -1, start: 0, end: first ? first.t : live });
+  chapters.forEach((c, i) => out.push({ index: i, start: c.t, end: chapters[i + 1]?.t ?? Math.max(c.t, live) }));
+  return out;
+}
+
+/** The Changes pane: edits grouped by file (in the order files were first touched), with +/− totals. */
+export function changeGroups(chapters: readonly Chapter[]): Array<{ path: string; added: number; removed: number; edits: number[] }> {
+  const groups = new Map<string, { path: string; added: number; removed: number; edits: number[] }>();
+  chapters.forEach((c, i) => {
+    let g = groups.get(c.card.path);
+    if (!g) groups.set(c.card.path, (g = { path: c.card.path, added: 0, removed: 0, edits: [] }));
+    g.added += c.card.added;
+    g.removed += c.card.removed;
+    g.edits.push(i);
+  });
+  return [...groups.values()];
+}
+
+/** How long the driver must have been thinking before the card shows (no flash between quick steps). */
+export const THINKING_DELAY_MS = 600;
+/** After this long, the card suggests typing to steer. */
+export const STILL_WORKING_MS = 20_000;
+
+/** The thinking card (at live, after a moment of thinking): elapsed time, the last action, the reasoning summary if any. */
+export function thinkingCard(p: { status: AgentStatus; behind: boolean; since: number; now: number; lastAction: string; reasoning: string }): { elapsed: string; after: string; reasoning: string; still: boolean } | null {
+  const ms = p.now - p.since;
+  if (p.status !== "thinking" || p.behind || ms < THINKING_DELAY_MS) return null;
+  return { elapsed: formatClock(ms), after: p.lastAction, reasoning: p.reasoning, still: ms >= STILL_WORKING_MS };
+}
+
+/** What the driver just did, from its latest tool result ("node --test → exit 0"). */
+export function lastActionLabel(tool: string, target: string | undefined, result: string): string {
+  if (/^(INTERRUPTED|SKIPPED)/.test(result)) return "your interruption";
+  if (result.startsWith("ABORTED")) return "stopped";
+  if (result.startsWith("ERROR")) return `${tool} failed`;
+  switch (tool) {
+    case "run_command": {
+      if (result.startsWith("REFUSED")) return `${target ?? "command"} → refused`;
+      if (/TIMED OUT/.test(result)) return `${target ?? "command"} → timed out`;
+      const code = /exit code (\S+?)\./.exec(result)?.[1];
+      return `${target ?? "command"} → exit ${code ?? "?"}`;
+    }
+    case "type_code":
+      return `typed ${target ?? "a file"}`;
+    case "replace_code":
+      return `edited ${target ?? "a file"}`;
+    case "ask_navigator":
+      return "your answer";
+    default:
+      return "spoke";
+  }
+}
+
+/** The ask box's height in lines: it grows with its text from 3 to 8. */
+export function askRows(contentLines: number): number {
+  return Math.min(8, Math.max(3, Math.ceil(contentLines)));
 }
 
 /** A measured width of 0 means "not laid out yet", which is not narrow. */
@@ -24,16 +133,20 @@ export function isNarrow(width: number): boolean {
 }
 
 /** The right rail's panes; at most one is open. */
-export type PaneId = "chat" | "tools" | "settings";
-const PANES: readonly PaneId[] = ["chat", "tools", "settings"];
+export type PaneId = "changes" | "chat" | "tools" | "settings";
+const PANES: readonly PaneId[] = ["changes", "chat", "tools", "settings"];
+/** The pane open until I choose: the Changes navigator. */
+export const DEFAULT_PANE: PaneId = "changes";
 
 /** Clicking a rail icon: opens its pane, replacing another, or closes it when already open. */
 export function togglePane(open: PaneId | null, clicked: PaneId): PaneId | null {
   return open === clicked ? null : clicked;
 }
 
+/** The persisted pane: "none" when I closed it, else a pane (Changes until I choose one). */
 export function readPane(value: unknown): PaneId | null {
-  return PANES.includes(value as PaneId) ? (value as PaneId) : null;
+  if (value === "none") return null;
+  return PANES.includes(value as PaneId) ? (value as PaneId) : DEFAULT_PANE;
 }
 
 const LABELS: Record<AgentStatus, string> = {
@@ -46,11 +159,14 @@ const LABELS: Record<AgentStatus, string> = {
 };
 
 /** The player bar's label: a pending rewind, "Paused", or the speed and what is happening ("1× · Speaking"). */
-export function playerStatus(p: { paused: boolean; status: AgentStatus; behind: boolean; speed: number; direction: Direction; pending: "command" | "write" | null }): string {
+export function playerStatus(p: { paused: boolean; status: AgentStatus; behind: boolean; speed: number; pending: "command" | "write" | null }): string {
   if (p.pending === "command") return "Rewind after command finishes…";
   if (p.pending === "write") return "Rewind after save…";
   if (p.paused) return "Paused";
-  return `${p.speed}×${p.direction < 0 ? " reverse" : ""} · ${p.behind ? "Replaying" : LABELS[p.status]}`;
+  const what = p.behind ? "Replaying" : LABELS[p.status];
+  // Above 1.5× the voice gives way to subtitles.
+  const silent = p.speed > MAX_VOICE_SPEED && (p.behind || p.status === "speaking" || p.status === "typing");
+  return `${formatSpeed(p.speed)} · ${what}${silent ? " · subtitles only" : ""}`;
 }
 
 /** The base typing speed (what 1× means), in the slider's range; 0 (instant) is the fastest. */
@@ -66,25 +182,41 @@ export function commandChipText(c: CommandState): string {
   return `${c.command} → ${c.timedOut ? "timed out" : `exit ${c.code ?? "?"}`}${c.killed && !c.timedOut ? " (killed)" : ""}`;
 }
 
-export type PlayerKeyAction = { kind: "step"; dir: Direction } | { kind: "speed"; dir: Direction } | { kind: "playPause" } | { kind: "live" } | { kind: "none" };
+export type PlayerKeyAction =
+  | { kind: "playPause" }
+  | { kind: "slower" }
+  | { kind: "faster" }
+  | { kind: "restart" }
+  | { kind: "next" }
+  | { kind: "live" }
+  | { kind: "nextChange" }
+  | { kind: "prevChange" }
+  | { kind: "none" };
+
+const KEYS: Record<string, PlayerKeyAction> = {
+  Space: { kind: "playPause" },
+  Minus: { kind: "slower" },
+  NumpadSubtract: { kind: "slower" },
+  Equal: { kind: "faster" },
+  NumpadAdd: { kind: "faster" },
+  ArrowLeft: { kind: "restart" },
+  ArrowRight: { kind: "next" },
+  KeyL: { kind: "live" },
+  ArrowDown: { kind: "nextChange" },
+  ArrowUp: { kind: "prevChange" },
+};
 
 /**
- * The player's keys (they win over the ask box's word jumps): Option+←/→ step
- * (held, they scrub), Option+Shift+←/→ cycle the speed, Option+Space plays or
- * pauses, Option+L goes live. Alt on Windows/Linux. Matched on the physical key,
- * since Option changes `key` on macOS. A held speed, play or live key is
- * swallowed ("none"). Null: not a player key.
+ * The player's keys (they win over the ask box's word jumps): Option+Space plays or
+ * pauses, Option+−/= slower/faster, Option+← start of this edit (twice: the one
+ * before), Option+→ next edit, Option+L live, Option+↓/↑ next/previous change. Alt on
+ * Windows/Linux. Matched on the physical key, since Option changes `key` on macOS.
+ * A held key is swallowed ("none"). Null: not a player key.
  */
 export function playerKey(e: { code: string; altKey: boolean; shiftKey: boolean; metaKey: boolean; ctrlKey: boolean; repeat: boolean }): PlayerKeyAction | null {
-  if (!e.altKey || e.metaKey || e.ctrlKey) return null;
-  let action: PlayerKeyAction;
-  if (e.code === "ArrowLeft" || e.code === "ArrowRight") {
-    const dir: Direction = e.code === "ArrowLeft" ? -1 : 1;
-    if (!e.shiftKey) return { kind: "step", dir };
-    action = { kind: "speed", dir };
-  } else if (e.code === "Space") action = { kind: "playPause" };
-  else if (e.code === "KeyL") action = { kind: "live" };
-  else return null;
+  if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return null;
+  const action = KEYS[e.code];
+  if (!action) return null;
   return e.repeat ? { kind: "none" } : action;
 }
 
