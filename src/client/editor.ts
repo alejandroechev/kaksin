@@ -3,7 +3,7 @@ import { Decoration, EditorView, WidgetType, lineNumbers, highlightActiveLineGut
 import { syntaxHighlighting, defaultHighlightStyle, bracketMatching, foldGutter } from "@codemirror/language";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { minimalEdit } from "./minimalEdit";
-import { changeMarks, setChangeMarks, setFlashLine, setTargetLines, type ChangeView } from "./changeMarks";
+import { changeMarks, setChangeMarks, setFlashLine, setTargetLines, setTypingLine, type ChangeView } from "./changeMarks";
 import type { ChangeHunk } from "../shared/changes";
 import { javascript } from "@codemirror/lang-javascript";
 import { python } from "@codemirror/lang-python";
@@ -165,12 +165,13 @@ export class CodeEditor {
   private targetKey = "";
   private flashTimer = 0;
 
-  /** The agent's changes against the chosen baseline, as marks, an inline diff, or nothing. */
-  setChanges(hunks: readonly ChangeHunk[], view: ChangeView): void {
-    const key = `${this.path}|${view}|${JSON.stringify(hunks)}`;
+  /** The agent's changes against the chosen baseline, as marks, an inline diff, or nothing; and the line being typed. */
+  setChanges(hunks: readonly ChangeHunk[], view: ChangeView, typing: number | null = null): void {
+    const line = view === "off" ? null : typing;
+    const key = `${this.path}|${view}|${line}|${JSON.stringify(hunks)}`;
     if (key === this.marksKey) return;
     this.marksKey = key;
-    this.view.dispatch({ effects: setChangeMarks.of({ hunks, view }) });
+    this.view.dispatch({ effects: [setChangeMarks.of({ hunks, view }), setTypingLine.of(line)] });
   }
 
   /**

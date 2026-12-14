@@ -4,6 +4,7 @@ import { Speaker } from "./tts";
 import { Listener } from "./stt";
 import { Player } from "./player";
 import { VoiceLab } from "./voiceLab";
+import { LiveMarks } from "./liveMarks";
 import { icon } from "./icons";
 import { AgentSetup } from "./agentSetup";
 import { SessionsHome } from "./sessionsHome";
@@ -29,13 +30,14 @@ import {
   resumedTabs,
   thinkingCard,
   togglePane,
+  typingLine,
   type PaneId,
 } from "./view";
 import { clampRate, filterEnglishVoices, findVoice, pickDefaultVoice, sortVoices, voiceLabel, voiceQuality } from "./voices";
 import type { ChangeView } from "./changeMarks";
 import type { PlayerView } from "./player";
 import { chipLabel, type SelectionChip } from "../shared/context";
-import { changeCounts, changeHunks, nextChange, prevChange, type ChangeHunk } from "../shared/changes";
+import { changeCounts, nextChange, prevChange, type ChangeHunk } from "../shared/changes";
 import { formatClock, formatSpeed, type TimelineMarker } from "../shared/timeline";
 import { lfOffset, rawSlice, toLf } from "../shared/eol";
 import { DEFAULT_EDIT_PAUSE_MS, type AgentStatus, type ClientMessage, type ModelInfo, type ServerMessage, type TranscriptEntry } from "../shared/protocol";
@@ -407,7 +409,9 @@ let lastMarkersLive = -1;
 let lastSegCount = -1;
 let lastChangesKey = "";
 let lastRulerKey = "";
-const hunkMemo = { path: "", baseline: null as string | null, current: "", hunks: [] as ChangeHunk[] };
+/** Marks against the live document: throttled while the driver types, exact on save. */
+const liveMarks = new LiveMarks({ now: () => performance.now(), schedule: (fn, ms) => window.setTimeout(fn, ms) });
+liveMarks.onStale = () => scheduleRender();
 
 /** The file's content the change marks compare against (undefined: no history, so no marks). */
 function baselineFor(path: string, v: PlayerView, current: string): string | null | undefined {
@@ -438,10 +442,9 @@ function currentHunks(v: PlayerView, s: Shown): ChangeHunk[] {
   if (!s.path || s.absent || (!s.historical && v.behind)) return [];
   const baseline = baselineFor(s.path, v, s.raw);
   if (baseline === undefined) return [];
-  if (hunkMemo.path === s.path && hunkMemo.baseline === baseline && hunkMemo.current === s.raw) return hunkMemo.hunks;
-  const hunks = changeHunks(baseline === null ? null : toLf(baseline), toLf(s.raw));
-  Object.assign(hunkMemo, { path: s.path, baseline, current: s.raw, hunks });
-  return hunks;
+  // Typing at live into this file: the in-memory document, throttled (a trailing recompute follows).
+  const typing = !v.behind && state.work.editing === s.path && v.doc?.path === s.path;
+  return liveMarks.compute({ path: s.path, baseline: baseline === null ? null : toLf(baseline), current: toLf(s.raw), typing });
 }
 
 function render(): void {
@@ -470,7 +473,7 @@ function render(): void {
   // Marks off: no diff at all.
   const hunks = state.changeView === "off" ? [] : currentHunks(v, s);
   state.hunks = hunks;
-  editor.setChanges(hunks, state.changeView);
+  editor.setChanges(hunks, state.changeView, typingLine(toLf(s.raw), caret, state.status, carding));
   const counts = changeCounts(hunks);
   setText($("chg-counts"), state.changeView === "off" ? "Change marks off" : hunks.length ? `+${counts.added} −${counts.removed} ~${counts.modified} ${BASELINE_LABELS[state.baseline]}` : `No changes ${BASELINE_LABELS[state.baseline]}`);
   $("change-bar").dataset.empty = String(hunks.length === 0);

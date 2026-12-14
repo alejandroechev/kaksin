@@ -407,3 +407,22 @@ test("two tabs on one session: the speed one sets is the speed the other shows a
   await expect(page.locator("#pp-speed")).toHaveText("1×");
   await other.close();
 });
+
+test("change marks show while the driver is still typing, with the line being typed marked", async ({ page }) => {
+  const ws = await freshWorkspace("livemarks");
+  await startSession(page, ws, { cps: 15 });
+  await page.locator('.rail-btn[data-pane="changes"]').click();
+  await expect(page.locator("#fh-marker")).toHaveAttribute("data-marker", "typing", { timeout: 20_000 });
+  await expect.poll(async () => (await editorText(page)).split("\n").length, { timeout: 30_000 }).toBeGreaterThan(3);
+  // Mid-edit: nothing saved yet, yet the added lines are marked and the caret's line pulses.
+  expect(await readDisk(path.join(ws, "fizzbuzz.js"))).toBeNull();
+  await expect.poll(() => page.locator(".pp-gutter-add").count(), { timeout: 5_000 }).toBeGreaterThan(1);
+  await expect(page.locator(".pp-gutter-typing")).toHaveCount(1);
+  await expect(page.locator("#chg-counts")).toHaveText(/^\+\d+ −0 ~0 since session start$/);
+  expect(await readDisk(path.join(ws, "fizzbuzz.js"))).toBeNull();
+  // Once saved, the pulsing bar goes away and the marks stay.
+  await expect.poll(() => readDisk(path.join(ws, "fizzbuzz.js")), { timeout: 60_000 }).not.toBeNull();
+  await expect(page.locator(".pp-gutter-typing")).toHaveCount(0, { timeout: 10_000 });
+  await expect(page.locator(".pp-gutter-add").first()).toBeVisible();
+  await page.locator('.rail-btn[data-pane="changes"]').click();
+});

@@ -251,3 +251,11 @@ export class RateSync {
     return rate;
   }
 }
+
+/** The line the driver is typing on (1-based; it gets the "being typed" mark), or null: no caret, or the card is still up. */
+export function typingLine(text: string, caret: number | null, status: AgentStatus, carding: boolean): number | null {
+  if (caret === null || carding || (status !== "typing" && status !== "speaking")) return null;
+  let line = 1;
+  for (let i = text.indexOf("\n"); i >= 0 && i < caret; i = text.indexOf("\n", i + 1)) line++;
+  return line;
+}

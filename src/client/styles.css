@@ -296,6 +296,19 @@ input[type="range"] {
 .pp-gutter-mod {
   background: #f9e2af;
 }
+/* the line being typed: a stronger, pulsing bar */
+.pp-gutter-typing {
+  width: 5px;
+  margin-left: 0;
+  background: #a6e3a1;
+  box-shadow: 0 0 6px #a6e3a1;
+  animation: typing-bar 0.9s ease-in-out infinite;
+}
+@keyframes typing-bar {
+  50% {
+    opacity: 0.35;
+  }
+}
 .pp-gutter-del,
 .pp-gutter-del-top {
   width: 0;

@@ -17,11 +17,14 @@ interface MarksState {
   /** 1-based lines outlined as the next edit's target. */
   target: { from: number; to: number } | null;
   flash: number | null;
+  /** The line the driver is typing on (its gutter bar pulses until the edit saves). */
+  typing: number | null;
 }
 
 export const setChangeMarks = StateEffect.define<{ hunks: readonly ChangeHunk[]; view: ChangeView }>();
 export const setTargetLines = StateEffect.define<{ from: number; to: number } | null>();
 export const setFlashLine = StateEffect.define<number | null>();
+export const setTypingLine = StateEffect.define<number | null>();
 
 class RemovedLines extends WidgetType {
   constructor(readonly lines: readonly string[]) {
@@ -49,7 +52,7 @@ class RemovedLines extends WidgetType {
 
 class ChangeMarker extends GutterMarker {
   constructor(
-    readonly kind: "add" | "mod" | "del" | "del-top",
+    readonly kind: "add" | "mod" | "del" | "del-top" | "typing",
     readonly removed: readonly string[],
   ) {
     super();
@@ -76,13 +79,14 @@ class ChangeMarker extends GutterMarker {
 const lineStart = (state: EditorState, line: number) => state.doc.line(Math.max(1, Math.min(state.doc.lines, line))).from;
 
 const marksField = StateField.define<MarksState>({
-  create: () => ({ hunks: [], view: "marks", target: null, flash: null }),
+  create: () => ({ hunks: [], view: "marks", target: null, flash: null, typing: null }),
   update(value, tr) {
     let next = value;
     for (const e of tr.effects) {
       if (e.is(setChangeMarks)) next = { ...next, hunks: e.value.hunks, view: e.value.view };
       if (e.is(setTargetLines)) next = { ...next, target: e.value };
       if (e.is(setFlashLine)) next = { ...next, flash: e.value };
+      if (e.is(setTypingLine)) next = { ...next, typing: e.value };
     }
     return next;
   },
@@ -144,6 +148,8 @@ const changeGutter = gutter({
         for (let l = h.start; l <= Math.min(h.end, lines); l++) if (!at.has(l)) at.set(l, new ChangeMarker(h.kind, h.removed));
       }
     }
+    // The line being typed: a stronger, pulsing bar (a deletion marker there stays).
+    if (m.typing !== null && m.typing >= 1 && m.typing <= lines && at.get(m.typing)?.kind !== "del") at.set(m.typing, new ChangeMarker("typing", []));
     for (const line of [...at.keys()].sort((a, b) => a - b)) builder.add(lineStart(view.state, line), lineStart(view.state, line), at.get(line)!);
     return builder.finish();
   },

@@ -19,6 +19,7 @@ import {
   resumedTabs,
   thinkingCard,
   togglePane,
+  typingLine,
 } from "../src/client/view";
 import { DEFAULT_SPEED, MAX_SPEED, MIN_SPEED, type EditCard } from "../src/shared/protocol";
 import type { Chapter } from "../src/shared/timeline";
@@ -228,5 +229,15 @@ describe("the player's speed across tabs", () => {
     sync.sent(2);
     expect(sync.received(4)).toBe(4);
     expect(sync.received(2)).toBe(2);
+  });
+});
+
+describe("the line being typed", () => {
+  it("is the caret's line while the driver types (not under the card), else none", () => {
+    expect(typingLine("a\nbc\nd", 4, "typing", false)).toBe(2);
+    expect(typingLine("a\nbc\nd", 4, "speaking", false)).toBe(2);
+    expect(typingLine("a\nbc\nd", 4, "typing", true)).toBeNull();
+    expect(typingLine("a\nbc\nd", null, "typing", false)).toBeNull();
+    expect(typingLine("a\nbc\nd", 4, "idle", false)).toBeNull();
   });
 });
