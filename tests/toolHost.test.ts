@@ -198,15 +198,29 @@ describe("ToolHost work files", () => {
 });
 
 describe("ToolHost.replaceCode", () => {
-  it("highlights, deletes and retypes exactly one occurrence", async () => {
+  it("announces the edit's target, then erases and retypes only what differs", async () => {
     await fs.writeFile(path.join(ws, "a.js"), "let a = 1;\nlet b = 2;\n");
     const t = setup({ speed: 40 });
     const r = await t.run(t.host.replaceCode({ path: "a.js", find: "let b = 2;", replace: "const b = 3;", explanation: "Make b const." }));
     expect(r).toMatch(/^replaced 10 chars with 12 chars/);
     expect(await fs.readFile(path.join(ws, "a.js"), "utf8")).toBe("let a = 1;\nconst b = 3;\n");
-    expect(t.ui.of("editor_highlight")[0]).toMatchObject({ from: 11, to: 21 });
-    expect(t.ui.of("editor_delete").reduce((s, m) => s + (m.to - m.from), 0)).toBe(10);
-    expect(t.ui.of("editor_insert").map((m) => m.text).join("")).toBe("const b = 3;");
+    expect(t.ui.of("edit_card")[0]?.card).toMatchObject({ path: "a.js", op: "replace", fromLine: 2, toLine: 2, target: { from: 11, to: 20 }, title: "Make b const", titled: false });
+    // The common ";" is kept: 9 erased, 11 typed.
+    expect(t.ui.of("editor_delete").reduce((s, m) => s + (m.to - m.from), 0)).toBe(9);
+    expect(t.ui.of("editor_insert").map((m) => m.text).join("")).toBe("const b = 3");
+  });
+
+  it("keeps the lines a replacement doesn't change: only the new line is typed", async () => {
+    const before = "function f(n) {\n  if (a) x();\n  else y();\n  return n;\n}\n";
+    await fs.writeFile(path.join(ws, "a.js"), before);
+    const t = setup({ speed: 40 });
+    const find = "  if (a) x();\n  else y();\n  return n;\n";
+    const replace = "  if (a) x();\n  else if (b) z();\n  else y();\n  return n;\n";
+    await t.run(t.host.replaceCode({ path: "a.js", find, replace, explanation: "Handle b.", title: "Handle b" }));
+    expect(await fs.readFile(path.join(ws, "a.js"), "utf8")).toBe(before.replace(find, replace));
+    expect(t.ui.of("editor_delete")).toEqual([]);
+    expect(t.ui.of("editor_insert").map((m) => m.text).join("")).toBe("  else if (b) z();\n");
+    expect(t.ui.of("edit_card")[0]?.card).toMatchObject({ title: "Handle b", titled: true, added: 1, removed: 0, typeChars: 19, eraseChars: 0, fullChars: find.length + replace.length });
   });
 
   it("errors when find is missing or ambiguous", async () => {
@@ -223,7 +237,7 @@ describe("ToolHost.replaceCode", () => {
     const replace = "CCCCCCCCCCCCCCCCCCCC";
     const p = t.host.replaceCode({ path: "a.js", find: "BBBB", replace, explanation: "" });
     await settle();
-    await t.clock.advance(2500);
+    await t.clock.advance(1200);
     await settle();
     t.router.onUtterance("stop that");
     const result = await t.run(p);
@@ -581,5 +595,149 @@ describe("ToolHost: read permission after the pre-tool-use approval", () => {
     t.gate.resume();
     await settle();
     expect(answer).toBe("approved");
+  });
+});
+
+describe("ToolHost: overwriting a file types only the differences", () => {
+  it("leaves unchanged lines alone and ends byte-identical", async () => {
+    const before = "const a = 1;\nconst b = 2;\nconst c = 3;\n";
+    const code = "const a = 1;\nconst b = 20;\nconst c = 3;\nconst d = 4;\n";
+    await fs.writeFile(path.join(ws, "a.js"), before);
+    const t = setup({ speed: 40 });
+    expect(await t.run(t.host.typeCode({ path: "a.js", code, explanation: "" }))).toBe(`typed ${code.length} chars into a.js`);
+    expect(await fs.readFile(path.join(ws, "a.js"), "utf8")).toBe(code);
+    expect(t.ui.of("editor_open")[0]).toMatchObject({ content: before, original: before });
+    expect(t.ui.of("editor_insert").map((m) => m.text).join("")).toBe("const d = 4;\n0");
+    expect(t.ui.of("editor_delete")).toEqual([]);
+    expect(t.ui.of("edit_card")[0]?.card).toMatchObject({ op: "overwrite", fromLine: 2, toLine: 4, added: 2, removed: 1 });
+  });
+
+  it("an interrupted overwrite is saved, and calling it again types only what is left", async () => {
+    const before = "one\ntwo\nthree\nfour\n";
+    const code = "ONE\ntwo\nthree\nFOUR!!!!!!!!!!!!!!!!!!!!\n";
+    await fs.writeFile(path.join(ws, "a.js"), before);
+    const t = setup({ speed: 10 });
+    const p = t.host.typeCode({ path: "a.js", code, explanation: "" });
+    await settle();
+    await t.clock.advance(1500);
+    await settle();
+    t.router.onUtterance("hmm");
+    const result = await t.run(p);
+    expect(result).toMatch(/PARTLY applied and saved: 0 of 2 changes were made/);
+    expect(result).toContain(`<<<FULL\n${code}\nFULL>>>`);
+    const partial = await fs.readFile(path.join(ws, "a.js"), "utf8");
+    expect(partial.startsWith("one\ntwo\nthree\n")).toBe(true);
+    expect(partial).not.toBe(before);
+    const t2inserts = t.ui.of("editor_insert").length;
+    await t.run(t.host.typeCode({ path: "a.js", code, explanation: "" }));
+    expect(await fs.readFile(path.join(ws, "a.js"), "utf8")).toBe(code);
+    expect(t.ui.of("editor_insert").slice(t2inserts).map((m) => m.text).join("").length).toBeLessThan(code.length);
+  });
+});
+
+describe("ToolHost: edit transitions", () => {
+  const kinds = (t: ReturnType<typeof setup>) =>
+    t.ui.messages.map((m) => m.type).filter((k) => ["file_switch", "editor_open", "edit_card", "sentence_start", "sentence_end", "edit_countdown", "edit_go", "editor_insert", "editor_saved"].includes(k));
+  const dedupe = (xs: string[]) => xs.filter((x, i) => x !== xs[i - 1]);
+
+  it("card, narration in full, countdown, then typing; another file gets the interstitial first", async () => {
+    const t = setup({ speed: 40 });
+    Object.assign(t.settings, { editPauseMs: 1000, narrateFirst: true });
+    await t.run(t.host.typeCode({ path: "a.js", code: "a\n", explanation: "First I write the a constant here. Then I add a few more lines below it.", title: "Write a" }));
+    expect(dedupe(kinds(t))).toEqual(["editor_open", "edit_card", "sentence_start", "sentence_end", "sentence_start", "sentence_end", "edit_countdown", "edit_go", "editor_insert", "editor_saved"]);
+    expect(t.ui.of("edit_countdown")[0]!.ms).toBe(1000);
+    expect(t.ui.of("edit_card")[0]!.card).toMatchObject({ title: "Write a", op: "create", fromLine: 0, why: "First I write the a constant here." });
+    t.ui.messages = [];
+    await t.run(t.host.typeCode({ path: "b.js", code: "b\n", explanation: "Now a small test so we can prove it works." }));
+    expect(dedupe(kinds(t))[0]).toBe("file_switch");
+    expect(t.ui.of("file_switch")[0]).toEqual({ type: "file_switch", from: "a.js", to: "b.js", newFile: true, why: "Now a small test so we can prove it works." });
+    t.ui.messages = [];
+    await t.run(t.host.typeCode({ path: "b.js", code: "bb\n", explanation: "" }));
+    expect(t.ui.of("file_switch")).toEqual([]);
+  });
+
+  it("narration runs during typing when it doesn't come first, and no pause means no countdown", async () => {
+    const t = setup({ speed: 40 });
+    await t.run(t.host.typeCode({ path: "a.js", code: "abc", explanation: "Typing abc now." }));
+    const k = dedupe(kinds(t));
+    expect(k.indexOf("editor_insert")).toBeLessThan(k.indexOf("sentence_end"));
+    expect(t.ui.of("edit_countdown")).toEqual([]);
+  });
+
+  it("the player's speed shrinks the beats and speeds up typing", async () => {
+    const t = setup({ speed: 10 });
+    Object.assign(t.settings, { editPauseMs: 1200, rate: 2 });
+    await t.run(t.host.typeCode({ path: "a.js", code: "x".repeat(20), explanation: "" }));
+    expect(t.ui.of("edit_countdown")[0]!.ms).toBe(600);
+  });
+
+  it("while held, no beat shows: the interstitial, the card, the countdown and the typing all wait for live", async () => {
+    const t = setup({ speed: 40 });
+    Object.assign(t.settings, { editPauseMs: 1000 });
+    await t.run(t.host.typeCode({ path: "a.js", code: "a", explanation: "" }));
+    t.ui.messages = [];
+    let result: string | undefined;
+    void t.host.typeCode({ path: "b.js", code: "bbb", explanation: "" }).then((r) => (result = r));
+    // Held during the interstitial: no card follows.
+    for (let i = 0; i < 4 && !t.ui.of("file_switch").length; i++) {
+      await settle();
+      await t.clock.advance(10);
+    }
+    expect(t.ui.of("file_switch")).toHaveLength(1);
+    t.gate.pause();
+    for (let i = 0; i < 40; i++) {
+      await settle();
+      await t.clock.advance(100);
+    }
+    expect(t.ui.of("edit_card")).toEqual([]);
+    t.gate.resume();
+    // Held during the countdown: no "go", nothing typed.
+    for (let i = 0; i < 40 && !t.ui.of("edit_countdown").length; i++) {
+      await settle();
+      await t.clock.advance(50);
+    }
+    expect(t.ui.of("edit_countdown")).toHaveLength(1);
+    t.gate.pause();
+    for (let i = 0; i < 40; i++) {
+      await settle();
+      await t.clock.advance(100);
+    }
+    expect(t.ui.of("edit_go")).toEqual([]);
+    expect(t.ui.of("editor_insert")).toEqual([]);
+    await expect(fs.stat(path.join(ws, "b.js"))).rejects.toThrow();
+    expect(result).toBeUndefined();
+    t.gate.resume();
+    await t.run(new Promise<void>((r) => void (async () => { while (result === undefined) await settle(); r(); })()));
+    expect(result).toBe("typed 3 chars into b.js");
+  });
+
+  it("an interruption during the narration leaves the file as it was", async () => {
+    await fs.writeFile(path.join(ws, "a.js"), "old\n");
+    const t = setup({ speed: 40 });
+    Object.assign(t.settings, { editPauseMs: 500, narrateFirst: true });
+    const p = t.host.typeCode({ path: "a.js", code: "new\n", explanation: "A long explanation that takes a while to read out loud for sure." });
+    await settle();
+    await t.clock.advance(300);
+    await settle();
+    expect(t.ui.of("edit_card")).toHaveLength(1);
+    t.router.onUtterance("wait");
+    expect(await t.run(p)).toMatch(/NOT applied/);
+    expect(t.ui.of("editor_insert")).toEqual([]);
+    expect(t.ui.of("editor_rollback")).toHaveLength(1);
+    expect(await fs.readFile(path.join(ws, "a.js"), "utf8")).toBe("old\n");
+  });
+});
+
+describe("ToolHost.reasoning", () => {
+  it("shows the latest line at live only", async () => {
+    const t = setup();
+    t.gate.pause();
+    t.host.reasoning("**Planning**\n\nFirst idea");
+    t.host.reasoning("Deciding how to cover the edge cases…");
+    await settle();
+    expect(t.ui.of("reasoning")).toEqual([]);
+    t.gate.resume();
+    await settle();
+    expect(t.ui.of("reasoning")).toEqual([{ type: "reasoning", text: "Deciding how to cover the edge cases…" }]);
   });
 });

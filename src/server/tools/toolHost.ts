@@ -3,14 +3,15 @@ import path from "node:path";
 import { backspaceOut, typeOut, type Rng } from "../core/pacing";
 import { LiveEdit, findExactlyOnce } from "../core/edits";
 import { PathError, resolveInWorkspace } from "../core/paths";
-import type { Clock, EffectKind, PauseGate } from "../core/clock";
+import { gatedSleep, type Clock, type EffectKind, type PauseGate } from "../core/clock";
 import type { InterruptRouter, Interruptible } from "../core/router";
 import type { SpeechCoordinator } from "./speech";
 import { runShell } from "./commands";
 import { fileWritingReason, refusedCommand } from "./commandGuard";
 import { diffSnapshots, snapshotWorkspace } from "./snapshot";
 import { splitSentences } from "../../shared/sentences";
-import type { AgentStatus, ServerMessage, Settings, TranscriptRole } from "../../shared/protocol";
+import { editScript, hunkStats, lineRange, miniDiff, type Hunk } from "../../shared/editScript";
+import { MAX_EDIT_PAUSE_MS, PLAY_SPEEDS, type AgentStatus, type EditCard, type ServerMessage, type Settings, type TranscriptRole } from "../../shared/protocol";
 
 export interface UiPort {
   broadcast(msg: ServerMessage): void;
@@ -36,12 +37,15 @@ export interface TypeCodeArgs {
   code: string;
   explanation: string;
   mode?: "overwrite" | "append";
+  /** A short chapter title ("Handle 15 first"); default: the explanation's first sentence. */
+  title?: string;
 }
 export interface ReplaceCodeArgs {
   path: string;
   find: string;
   replace: string;
   explanation: string;
+  title?: string;
 }
 export interface RunCommandArgs {
   command: string;
@@ -49,6 +53,25 @@ export interface RunCommandArgs {
 }
 
 type CommitOutcome = "committed" | "conflict" | "cancelled";
+
+/** How far an edit's hunks got: the last one started, and how much of it was done. */
+interface EditProgress {
+  complete: boolean;
+  done: number;
+  typed: number;
+  erased: number;
+  last: { hunk: Hunk; erased: number; typed: number } | null;
+}
+
+/**
+ * What is left when an interrupted edit only has text to add at the end of the file
+ * (its last hunk's old text is gone and the caret is at the end): that text, else null.
+ */
+function appendRemainder(p: EditProgress, hunks: readonly Hunk[], current: string): string | null {
+  const last = p.last;
+  if (p.complete || !last || last.hunk !== hunks[hunks.length - 1] || last.erased < last.hunk.del) return null;
+  return current.length === last.hunk.at + last.typed ? last.hunk.ins.slice(last.typed) : null;
+}
 
 /** One in-flight paced tool call. Interrupting or cancelling aborts its signal. */
 class ToolRun implements Interruptible {
@@ -135,6 +158,10 @@ export class ToolHost {
   private editing: string | null = null;
   private readonly unfinished = new Set<string>();
   private termSeq = 0;
+  /** The file of the latest edit (a different one next gets the file-switch interstitial). */
+  private lastEditPath: string | null = null;
+  /** The latest reasoning line not shown yet (it shows at live). */
+  private pendingReasoning: string | undefined;
   /** Built-in reads in flight: each holds a "read" token from approval until its result is handed back. */
   private readonly reads = new Map<string, () => void>();
 
@@ -246,6 +273,20 @@ export class ToolHost {
     const release = this.reads.get(id);
     this.reads.delete(id);
     release?.();
+  }
+
+  /** The model's reasoning summary (backends that stream one): its latest line shows on the thinking card, at live. */
+  reasoning(text: string): void {
+    const line = reasoningLine(text);
+    if (!line) return;
+    const queued = this.pendingReasoning !== undefined;
+    this.pendingReasoning = line;
+    if (queued) return;
+    void this.atLive("step", undefined, () => {
+      const t = this.pendingReasoning;
+      this.pendingReasoning = undefined;
+      if (t) this.deps.ui.broadcast({ type: "reasoning", text: t });
+    });
   }
 
   say(args: { text: string }): Promise<string> {
@@ -377,6 +418,112 @@ export class ToolHost {
     });
   }
 
+  /** Typing speed at live: the base speed (1×) times the player's speed; 0 stays instant. */
+  private typingSpeed(): number {
+    const s = this.deps.settings();
+    return s.speed <= 0 ? 0 : s.speed * playRate(s);
+  }
+
+  /** The beats around an edit: the pause before typing (and the file-switch interstitial), shrunk by the player's speed. */
+  private editPacing(): { pauseMs: number; narrateFirst: boolean } {
+    const s = this.deps.settings();
+    const pause = Math.min(MAX_EDIT_PAUSE_MS, Math.max(0, Number(s.editPauseMs ?? 0) || 0));
+    return { pauseMs: s.speed <= 0 ? 0 : Math.round(pause / playRate(s)), narrateFirst: s.narrateFirst === true };
+  }
+
+  /**
+   * The beats before an edit types, each shown at live (in one step with the check):
+   * the file-switch interstitial (when the previous edit was in another file), the
+   * chapter card with the editor opened at its target, the narration in full (when it
+   * comes first), then the countdown and "go". Pauses are gated: held, they wait.
+   * Null when nothing was opened (interrupted first); otherwise the narration still
+   * running (when it runs during typing). The run may be aborted on return.
+   */
+  private async beginEdit(
+    run: ToolRun,
+    e: { rel: string; base: string; original?: string | null; card: EditCard; explanation: string; note: string },
+  ): Promise<{ speaking: Promise<void> } | null> {
+    const { ui, clock, gate } = this.deps;
+    const { pauseMs, narrateFirst } = this.editPacing();
+    const prev = this.lastEditPath;
+    if (prev !== null && prev !== e.rel && pauseMs > 0) {
+      const shown = await this.atLive("step", run.signal, () => ui.broadcast({ type: "file_switch", from: prev, to: e.rel, newFile: e.card.op === "create", why: e.card.why }));
+      if (!shown) return null;
+      await gatedSleep(clock, gate, pauseMs, run.signal);
+      if (run.signal.aborted) {
+        // The interstitial goes away (at live) without an edit.
+        await this.atLive("step", undefined, () => ui.broadcast({ type: "edit_go" }));
+        return null;
+      }
+    }
+    const opened = await this.atLive("step", run.signal, () => {
+      ui.transcript("tool", e.note);
+      if (e.explanation.trim()) ui.transcript("agent", e.explanation.trim());
+      ui.broadcast(e.original === undefined ? { type: "editor_open", path: e.rel, content: e.base } : { type: "editor_open", path: e.rel, content: e.base, original: e.original });
+      ui.broadcast({ type: "edit_card", card: e.card });
+      this.lastEditPath = e.rel;
+      this.setWork(e.rel);
+      ui.setStatus(narrateFirst ? "speaking" : "typing");
+      return this.speak(e.explanation, run.signal);
+    });
+    if (!opened) return null;
+    let speaking = opened.value;
+    if (narrateFirst) {
+      await speaking;
+      speaking = Promise.resolve();
+    }
+    if (pauseMs > 0 && !run.signal.aborted) {
+      const counting = await this.atLive("step", run.signal, () => ui.broadcast({ type: "edit_countdown", ms: pauseMs }));
+      if (counting) await gatedSleep(clock, gate, pauseMs, run.signal);
+    }
+    if (!run.signal.aborted) {
+      await this.atLive("step", run.signal, () => {
+        ui.broadcast({ type: "edit_go" });
+        ui.setStatus("typing");
+      });
+    }
+    return { speaking };
+  }
+
+  /**
+   * Types the hunks (bottom-up, so offsets stay valid): each one's old text is erased
+   * visibly, then its new text typed. Stops where an interruption lands.
+   */
+  private async animate(run: ToolRun, live: LiveEdit, rel: string, hunks: readonly Hunk[]): Promise<EditProgress> {
+    const { ui } = this.deps;
+    const opts = { speed: () => this.typingSpeed(), clock: this.deps.clock, gate: this.deps.gate, signal: run.signal };
+    const p: EditProgress = { complete: hunks.length === 0, done: 0, typed: 0, erased: 0, last: null };
+    for (const h of hunks) {
+      if (run.signal.aborted) break;
+      let end = h.at + h.del;
+      const erased = await backspaceOut(h.del, {
+        ...opts,
+        onDelete: (n) => {
+          live.delete(end - n, end);
+          ui.broadcast({ type: "editor_delete", path: rel, from: end - n, to: end });
+          end -= n;
+        },
+      });
+      p.erased += erased;
+      p.last = { hunk: h, erased, typed: 0 };
+      if (erased < h.del) break;
+      const typed = await typeOut(h.ins, {
+        ...opts,
+        rng: this.deps.rng,
+        onChunk: (chunk, offset) => {
+          live.insert(h.at + offset, chunk);
+          ui.broadcast({ type: "editor_insert", path: rel, at: h.at + offset, text: chunk });
+        },
+      });
+      p.typed += typed;
+      p.last.typed = typed;
+      if (typed < h.ins.length) break;
+      p.done++;
+    }
+    p.complete = p.done === hunks.length;
+    return p;
+  }
+
   private async typeCodeImpl(args: TypeCodeArgs): Promise<string> {
     let abs: string;
     try {
@@ -393,56 +540,43 @@ export class ToolHost {
       async (run) => {
         const before = await readOrNull(abs);
         const original = before ?? "";
-        const base = mode === "append" ? original : "";
+        // Overwriting a file that has content types only what differs; a new (or empty) file, or an append, types it all.
+        const diffing = mode === "overwrite" && original.length > 0;
+        const base = mode === "append" || diffing ? original : "";
+        const hunks: Hunk[] = diffing ? editScript(original, code) : code.length > 0 ? [{ at: base.length, del: 0, ins: code }] : [];
+        const op: EditCard["op"] = mode === "append" ? "append" : before === null ? "create" : "overwrite";
+        const card = editCard({ ...args, path: rel }, op, base, hunks, { from: diffing ? original : "", to: code }, (diffing ? original.length : 0) + code.length);
         const live = new LiveEdit(rel, original);
         live.setBase(base);
         const { ui } = this.deps;
-        // Nothing shows (or starts) while held: the edit begins at live, in one step with the check.
-        const opened = await this.atLive("step", run.signal, () => {
-          ui.transcript("tool", `✎ typing ${rel}${mode === "append" ? " (append)" : ""}`);
-          if (args.explanation?.trim()) ui.transcript("agent", args.explanation.trim());
-          ui.broadcast({ type: "editor_open", path: rel, content: base, original: before });
-          this.setWork(rel);
-          ui.setStatus("typing");
-          return this.speak(args.explanation ?? "", run.signal);
-        });
-        if (!opened) return "not started";
-        const speaking = opened.value;
-        const start = base.length;
-        const typed = await typeOut(code, {
-          speed: () => this.deps.settings().speed,
-          clock: this.deps.clock,
-          gate: this.deps.gate,
-          signal: run.signal,
-          rng: this.deps.rng,
-          onChunk: (chunk, offset) => {
-            live.insert(start + offset, chunk);
-            ui.broadcast({ type: "editor_insert", path: rel, at: start + offset, text: chunk });
-          },
-        });
+        const begun = await this.beginEdit(run, { rel, base, original: before, card, explanation: args.explanation ?? "", note: `✎ typing ${rel}${mode === "append" ? " (append)" : ""}` });
+        if (!begun) return "not started";
+        const p = await this.animate(run, live, rel, hunks);
         if (!run.signal.aborted) {
           ui.setStatus("speaking");
-          await speaking;
+          await begun.speaking;
         }
-        const interrupted = run.signal.aborted || typed < code.length;
+        const interrupted = run.signal.aborted || !p.complete;
         // An interruption keeps what was typed so far: it is saved and the driver finishes it.
-        // A Stop and an unfinished edit with nothing typed roll back without writing.
-        if (interrupted && (run.cancelReason !== undefined || (typed < code.length && !(run.utterance !== undefined && typed > 0)))) {
+        // A Stop, and an unfinished edit with nothing done, roll back without writing.
+        if (interrupted && (run.cancelReason !== undefined || (!p.complete && !(run.utterance !== undefined && p.typed + p.erased > 0)))) {
           ui.broadcast({ type: "editor_rollback", path: rel, content: live.rollback() });
           this.setWork(null);
           return "rolled back";
         }
-        const outcome = await this.commit(run, abs, rel, live, before, () => this.setWork(null, rel, typed < code.length));
+        const outcome = await this.commit(run, abs, rel, live, before, () => this.setWork(null, rel, !p.complete));
         if (outcome !== "committed") {
           if (outcome === "conflict" && interrupted) progress = `The edit was NOT saved: ${conflictOnDisk(rel)}`;
           return outcome === "conflict" && !interrupted ? `ERROR: ${conflictOnDisk(rel)}` : "not saved";
         }
-        progress =
-          typed >= code.length
-            ? `The edit to ${rel} was fully typed and saved.`
-            : `The edit to ${rel} was PARTLY applied and saved: ${typed} of ${code.length} characters were typed. The code NOT yet typed is:\n<<<REMAINING\n${code.slice(typed)}\nREMAINING>>>\nTo finish it, call type_code on ${rel} with mode "append" and that remaining code.`;
+        const remaining = appendRemainder(p, hunks, live.current);
+        progress = p.complete
+          ? `The edit to ${rel} was fully typed and saved.`
+          : remaining !== null
+            ? `The edit to ${rel} was PARTLY applied and saved: ${code.length - remaining.length} of ${code.length} characters were typed. The code NOT yet typed is:\n<<<REMAINING\n${remaining}\nREMAINING>>>\nTo finish it, call type_code on ${rel} with mode "append" and that remaining code.`
+            : `The edit to ${rel} was PARTLY applied and saved: ${p.done} of ${hunks.length} changes were made. To finish it, call type_code on ${rel} again (mode "overwrite") with the full code; only the remaining differences will be typed:\n<<<FULL\n${code}\nFULL>>>`;
         run.committed = progress;
-        return typed >= code.length ? `typed ${code.length} chars into ${rel}` : "partly applied";
+        return p.complete ? `typed ${code.length} chars into ${rel}` : "partly applied";
       },
     );
   }
@@ -470,76 +604,43 @@ export class ToolHost {
         const { ui } = this.deps;
         const live = new LiveEdit(rel, original);
         const from = found.index;
-        const opened = await this.atLive("step", run.signal, () => {
-          ui.transcript("tool", `✎ editing ${rel}`);
-          if (args.explanation?.trim()) ui.transcript("agent", args.explanation.trim());
-          ui.broadcast({ type: "editor_open", path: rel, content: original });
-          ui.broadcast({ type: "editor_highlight", path: rel, from, to: from + find.length });
-          this.setWork(rel);
-          ui.setStatus("typing");
-          return this.speak(args.explanation ?? "", run.signal);
-        });
-        if (!opened) return "not started";
-        const speaking = opened.value;
-        // Let the navigator see the highlighted lines before they disappear.
-        const speed = this.deps.settings().speed;
-        const highlightMs = speed > 0 ? Math.min(900, 18_000 / speed) : 0;
-        await this.deps.clock.sleep(highlightMs, run.signal);
-        let end = from + find.length;
-        const opts = { speed: () => this.deps.settings().speed, clock: this.deps.clock, gate: this.deps.gate, signal: run.signal };
-        await backspaceOut(find.length, {
-          ...opts,
-          onDelete: (n) => {
-            live.delete(end - n, end);
-            ui.broadcast({ type: "editor_delete", path: rel, from: end - n, to: end });
-            end -= n;
-          },
-        });
-        let typed = 0;
-        if (!run.signal.aborted) {
-          typed = await typeOut(replace, {
-            ...opts,
-            rng: this.deps.rng,
-            onChunk: (chunk, offset) => {
-              live.insert(from + offset, chunk);
-              ui.broadcast({ type: "editor_insert", path: rel, at: from + offset, text: chunk });
-            },
-          });
-        }
+        // Only what differs is erased and typed; the lines the replacement keeps never move.
+        const hunks = editScript(find, replace).map((h) => ({ ...h, at: h.at + from }));
+        const card = editCard({ ...args, path: rel }, "replace", original, hunks.length ? hunks : [{ at: from, del: find.length, ins: "" }], { from: find, to: replace }, find.length + replace.length);
+        const begun = await this.beginEdit(run, { rel, base: original, card, explanation: args.explanation ?? "", note: `✎ editing ${rel}` });
+        if (!begun) return "not started";
+        const p = await this.animate(run, live, rel, hunks);
         if (!run.signal.aborted) {
           ui.setStatus("speaking");
-          await speaking;
+          await begun.speaking;
         }
-        const deleted = find.length - (end - from);
-        const complete = deleted >= find.length && typed >= replace.length;
-        const interrupted = run.signal.aborted || !complete;
+        const interrupted = run.signal.aborted || !p.complete;
         // A Stop rolls back even a complete edit; an interruption after it completed (during narration) keeps it.
-        if (complete && run.cancelReason) {
+        if (run.cancelReason !== undefined && interrupted) {
           ui.broadcast({ type: "editor_rollback", path: rel, content: live.rollback() });
           this.setWork(null);
           return "rolled back";
         }
-        let region = "";
-        if (!complete) {
-          // The edited spot now holds the typed part of `replace` followed by what is left of `find`.
-          region = live.current.slice(from, end + typed);
-          const keep = run.utterance !== undefined && !run.cancelReason && (deleted > 0 || typed > 0) && region.length > 0;
+        // The edited spot: what the replacement covers now (the hunks all lie inside it).
+        const region = live.current.slice(from, from + find.length + (live.current.length - original.length));
+        if (!p.complete) {
+          const keep = run.utterance !== undefined && p.typed + p.erased > 0 && region.length > 0;
           if (!keep) {
             ui.broadcast({ type: "editor_rollback", path: rel, content: live.rollback() });
             this.setWork(null);
             return "rolled back";
           }
         }
-        const outcome = await this.commit(run, abs, rel, live, before, () => this.setWork(null, rel, !complete));
+        const outcome = await this.commit(run, abs, rel, live, before, () => this.setWork(null, rel, !p.complete));
         if (outcome !== "committed") {
           if (outcome === "conflict" && interrupted) progress = `The edit was NOT saved: ${conflictOnDisk(rel)}`;
           return outcome === "conflict" && !interrupted ? `ERROR: ${conflictOnDisk(rel)}` : "not saved";
         }
-        progress = complete
+        progress = p.complete
           ? `The edit to ${rel} was fully applied and saved.`
-          : `The edit to ${rel} was PARTLY applied and saved: ${deleted} of ${find.length} characters of the old snippet were removed and ${typed} of ${replace.length} characters of the new code were typed. That spot in the file now reads exactly:\n<<<PARTIAL\n${region}\nPARTIAL>>>\nTo finish it, call replace_code on ${rel} with find set to exactly that text and replace set to the full new code:\n<<<REPLACE\n${replace}\nREPLACE>>>`;
+          : `The edit to ${rel} was PARTLY applied and saved: ${p.done} of ${hunks.length} changes were made (${p.erased} characters of the old snippet were erased and ${p.typed} characters of the new code were typed). That spot in the file now reads exactly:\n<<<PARTIAL\n${region}\nPARTIAL>>>\nTo finish it, call replace_code on ${rel} with find set to exactly that text and replace set to the full new code:\n<<<REPLACE\n${replace}\nREPLACE>>>`;
         run.committed = progress;
-        return complete ? `replaced ${find.length} chars with ${replace.length} chars in ${rel}` : "partly applied";
+        return p.complete ? `replaced ${find.length} chars with ${replace.length} chars in ${rel}` : "partly applied";
       },
     );
   }
@@ -698,6 +799,51 @@ export class ToolHost {
       if (this.current(run)) this.deps.ui.setStatus("thinking");
     }
   }
+}
+
+/** The player's speed as the server paces by it (1 when unset or unknown). */
+export function playRate(settings: Settings): number {
+  const r = settings.rate;
+  if (typeof r !== "number" || !Number.isFinite(r)) return 1;
+  return Math.min(PLAY_SPEEDS[PLAY_SPEEDS.length - 1]!, Math.max(PLAY_SPEEDS[0]!, r));
+}
+
+const firstSentence = (text: string) => splitSentences(text.trim())[0]?.trim() ?? "";
+const cap = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
+
+/** An edit's chapter card: what it changes, where, and its title. Pure. */
+export function editCard(args: { path: string; title?: string; explanation?: string }, op: EditCard["op"], base: string, hunks: readonly Hunk[], diff: { from: string; to: string }, fullChars: number): EditCard {
+  const why = cap(firstSentence(String(args.explanation ?? "")), 140);
+  const given = String(args.title ?? "").replace(/\s+/g, " ").trim();
+  const title = cap(given || why.replace(/[.!?]+$/, "") || `${op === "create" ? "Create" : "Edit"} ${args.path}`, 80);
+  const range = op === "create" ? null : lineRange(base, hunks);
+  const { added, removed, lines } = miniDiff(diff.from, diff.to);
+  const { typed, erased } = hunkStats(hunks);
+  return {
+    path: args.path,
+    title,
+    titled: given.length > 0,
+    why,
+    op,
+    fromLine: range?.fromLine ?? 0,
+    toLine: range?.toLine ?? 0,
+    target: range ? { from: range.from, to: range.to } : null,
+    added,
+    removed,
+    preview: lines,
+    typeChars: typed,
+    eraseChars: erased,
+    fullChars,
+  };
+}
+
+/** The last line of a reasoning summary, plain and short (markdown emphasis and headings dropped). */
+export function reasoningLine(text: string): string {
+  const lines = String(text ?? "")
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^#+\s*/, "").replace(/\*\*|__|`/g, "").trim())
+    .filter(Boolean);
+  return cap(lines[lines.length - 1] ?? "", 160);
 }
 
 function answered(text: string): string {

@@ -10,7 +10,7 @@ import type { AgentService } from "./agent/service";
 import { AGENT_LABELS, AGENT_PROVIDERS, PROVIDER_LABELS, type AgentKind, type ProviderId } from "../shared/agents";
 import { titleFromTask, type SessionSummary } from "../shared/sessions";
 import { pickDefaultModel } from "./agent/models";
-import { DEFAULT_SPEED, type ClientMessage, type ModelInfo, type ServerMessage, type Settings } from "../shared/protocol";
+import { applySettings, defaultSettings, type ClientMessage, type ModelInfo, type ServerMessage, type Settings } from "../shared/protocol";
 
 export interface HubOptions {
   /** A fixed backend (tests), or… */
@@ -45,7 +45,7 @@ export class Hub {
   private lobby = new Set<WebSocket>();
   private roomOf = new Map<WebSocket, Room>();
   /** The speed and mute new sessions start with (the last ones set). */
-  private defaults: Settings = { speed: DEFAULT_SPEED, muted: false };
+  private defaults: Settings = defaultSettings();
   private defaultModel: string;
   private models: { factory: AgentFactory; models: Promise<ModelInfo[]> } | undefined;
   private listTimer: NodeJS.Timeout | undefined;
@@ -74,7 +74,7 @@ export class Hub {
           createdAt: rec.createdAt,
           info: { workspace: rec.workspace, workspaceLabel: tildify(rec.workspace), model: rec.agent.model, task: rec.task, agentKind: rec.agent.kind },
           agent: { kind: rec.agent.kind, provider: rec.agent.provider, label: rec.agent.label },
-          settings: rec.settings ?? this.defaults,
+          settings: { ...defaultSettings(), ...(rec.settings ?? this.defaults) },
           stored: rec,
         }),
       );
@@ -192,10 +192,7 @@ export class Hub {
       await this.startSession(msg.task, msg.workspace, msg.model, from);
       return;
     }
-    if (msg.type === "settings") {
-      if (typeof msg.speed === "number" && Number.isFinite(msg.speed)) this.defaults.speed = Math.max(0, Math.min(1000, msg.speed));
-      if (typeof msg.muted === "boolean") this.defaults.muted = msg.muted;
-    }
+    if (msg.type === "settings") applySettings(this.defaults, msg);
     await this.roomOf.get(from)?.handle(msg, from);
   }
 

@@ -6,8 +6,10 @@ export interface SpeechDeps {
   clock: Clock;
   gate: PauseGate;
   broadcast(msg: ServerMessage): void;
-  /** True when TTS is muted or no browser is connected to speak. */
+  /** True when TTS is muted, no browser is connected to speak, or the player is faster than voice can follow. */
   textOnly(): boolean;
+  /** The player's speed: text-only reading time shrinks with it. */
+  rate?(): number;
 }
 
 /**
@@ -31,7 +33,7 @@ export class SpeechCoordinator {
     const { clock, gate } = this.deps;
     const reading = readingTimeMs(text);
     if (this.deps.textOnly()) {
-      await gatedSleep(clock, gate, reading, signal);
+      await gatedSleep(clock, gate, reading / Math.max(0.25, this.deps.rate?.() ?? 1), signal);
       return;
     }
     const id = `s${++this.seq}`;

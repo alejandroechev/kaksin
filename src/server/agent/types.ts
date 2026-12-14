@@ -11,6 +11,8 @@ export interface AgentHooks {
   onText(text: string): void;
   /** Read-only exploration and other tool activity worth showing as a chip. */
   onToolNote(text: string): void;
+  /** The model's reasoning summary, for backends that stream one (shown while it thinks). */
+  onReasoning?(text: string): void;
   onError(message: string): void;
 }
 

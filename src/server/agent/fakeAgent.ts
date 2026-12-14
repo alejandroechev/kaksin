@@ -23,6 +23,15 @@ if (require.main === module) {
 }
 `;
 
+export const FAKE_TEST = `const test = require("node:test");
+const assert = require("node:assert");
+const { fizzbuzz } = require("./fizzbuzz");
+
+test("15 is FizzBuzz", () => {
+  assert.equal(fizzbuzz(15)[14], "FizzBuzz");
+});
+`;
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** The latest FakeAgent, so the E2E tests can check what the driver received. */
@@ -45,12 +54,16 @@ export function continuation(result: string, tools: ToolHost): (() => Promise<st
   if (!file) return undefined;
   const remaining = /<<<REMAINING\n([\s\S]*)\nREMAINING>>>/.exec(result)?.[1];
   if (remaining !== undefined) {
-    return () => tools.typeCode({ path: file, code: remaining, explanation: "Picking up where I left off.", mode: "append" });
+    return () => tools.typeCode({ path: file, code: remaining, explanation: "Picking up where I left off.", mode: "append", title: "Finish the edit" });
+  }
+  const full = /<<<FULL\n([\s\S]*)\nFULL>>>/.exec(result)?.[1];
+  if (full !== undefined) {
+    return () => tools.typeCode({ path: file, code: full, explanation: "Finishing that rewrite.", title: "Finish the rewrite" });
   }
   const region = /<<<PARTIAL\n([\s\S]*)\nPARTIAL>>>/.exec(result)?.[1];
   const replace = /<<<REPLACE\n([\s\S]*)\nREPLACE>>>/.exec(result)?.[1];
   if (region !== undefined && replace !== undefined) {
-    return () => tools.replaceCode({ path: file, find: region, replace, explanation: "Finishing that change." });
+    return () => tools.replaceCode({ path: file, find: region, replace, explanation: "Finishing that change.", title: "Finish the change" });
   }
   return undefined;
 }
@@ -150,6 +163,7 @@ export class FakeAgent implements DriverAgent {
           path: "fizzbuzz.js",
           code: FAKE_FIZZBUZZ,
           explanation: "I'm writing the fizzbuzz function. It loops from one to n and checks fifteen first, so FizzBuzz wins over Fizz and Buzz.",
+          title: "Write fizzbuzz",
         }),
       )) === false
     )
@@ -163,6 +177,7 @@ export class FakeAgent implements DriverAgent {
           find: "module.exports = { fizzbuzz };\n",
           replace: FAKE_MAIN,
           explanation: "Okay. I'm adding a main block so running the file prints the first fifteen values.",
+          title: "Add a runner",
         }),
       )) === false
     )
@@ -174,6 +189,32 @@ export class FakeAgent implements DriverAgent {
   private async reply(prompt: string): Promise<void> {
     const m = /"([\s\S]*)"/.exec(prompt);
     const words = stripContext(m?.[1] ?? prompt);
+    // "think …" thinks for a while (with a reasoning summary), so tests can see the thinking card.
+    if (/^think\b/i.test(words.trim())) {
+      this.opts.hooks.onReasoning?.("**Weighing options**\n\nDeciding how to cover the edge cases…");
+      await sleep(Number(process.env.PAIRPILOT_FAKE_LONG_THINK_MS ?? 2500));
+      if (this.aborted) return;
+      await this.step("say", () => this.tools.say({ text: "I thought about it: the edge cases are covered." }));
+      return;
+    }
+    // "add a test" types a test file (another file: the file-switch interstitial).
+    if (/\btest\b/i.test(words) && /\badd\b/i.test(words)) {
+      await this.step("type_code", () => this.tools.typeCode({ path: "fizzbuzz.test.js", code: FAKE_TEST, explanation: "Now a small test so we can prove it works.", title: "A first test" }));
+      return;
+    }
+    // "rename n" renames fizzbuzz's parameter: one replacement touching several lines.
+    if (/^rename\b/i.test(words.trim())) {
+      await this.step("replace_code", () =>
+        this.tools.replaceCode({
+          path: "fizzbuzz.js",
+          find: "function fizzbuzz(n) {\n  const out = [];\n  for (let i = 1; i <= n; i++) {",
+          replace: "function fizzbuzz(count) {\n  const out = [];\n  for (let i = 1; i <= count; i++) {",
+          explanation: "Renaming n to count so the loop reads better.",
+          title: "Rename n to count",
+        }),
+      );
+      return;
+    }
     // "run <command>" runs it, so tests can exercise run_command's guard and file check.
     const run = /^run (.+)$/i.exec(words.trim());
     if (run) {

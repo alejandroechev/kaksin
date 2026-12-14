@@ -14,7 +14,7 @@ import { exists, makeWorkspace, sessionHarness, sleep, waitFor } from "./fakes/s
 const ADDER = "module.exports = (a, b) => a + b;\n";
 const script = (ws: string): FakeStep[] => [
   { text: "Let me start.", tool: { name: "mcp__pairpilot__say", input: { text: "Hi! Let's build a tiny adder." } } },
-  { tool: { name: "mcp__pairpilot__type_code", input: { path: "add.js", code: ADDER, explanation: "A one-line adder." } } },
+  { tool: { name: "mcp__pairpilot__type_code", input: { path: "add.js", code: ADDER, explanation: "A one-line adder.", title: "Adder" } } },
   { tool: { name: "Read", input: { file_path: path.join(ws, "add.js") } } },
   { tool: { name: "mcp__pairpilot__run_command", input: { command: `node -e "console.log(require('./add.js')(2, 3))"`, explanation: "Let's check it." } } },
   { text: "Done: add.js adds two numbers." },
@@ -49,6 +49,8 @@ describe("Claude Agent SDK against a fake Anthropic API", () => {
     await h.session.start();
     await waitFor(() => h.statuses.at(-1) === "idle" && h.toolResults().length >= 3, 60_000, "turn end");
     expect(h.toolResults().map((r) => r.tool)).toEqual(["say", "type_code", "run_command"]);
+    // The optional title reaches the edit's chapter card.
+    expect(h.messages.find((m) => m.type === "edit_card")).toMatchObject({ card: { title: "Adder", titled: true, path: "add.js" } });
     expect(await fs.readFile(path.join(ws, "add.js"), "utf8")).toBe(ADDER);
     const results = fake.toolResults.map((r) => r.text);
     expect(results.length).toBe(4);

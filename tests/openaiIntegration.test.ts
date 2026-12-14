@@ -15,7 +15,7 @@ import { exists, makeWorkspace, sessionHarness, sleep, waitFor } from "./fakes/s
 const ADDER = "module.exports = (a, b) => a + b;\n";
 const script: FakeStep[] = [
   { text: "Let me start.", tool: { name: "say", input: { text: "Hi! Let's build a tiny adder." } } },
-  { tool: { name: "type_code", input: { path: "add.js", code: ADDER, explanation: "A one-line adder." } } },
+  { tool: { name: "type_code", input: { path: "add.js", code: ADDER, explanation: "A one-line adder.", title: "Adder" } } },
   { tool: { name: "view", input: { path: "add.js" } } },
   { tool: { name: "run_command", input: { command: `node -e "console.log(require('./add.js')(2, 3))"`, explanation: "Let's check it." } } },
   { text: "Done: add.js adds two numbers." },
@@ -45,6 +45,8 @@ describe.each(providers)("OpenAI Agents SDK against a fake server — $name", ({
     await h.session.start();
     await waitFor(() => h.statuses.at(-1) === "idle" && h.toolResults().length >= 3, 30_000, "turn end");
     expect(h.toolResults().map((r) => r.tool)).toEqual(["say", "type_code", "run_command"]);
+    // The optional title reaches the edit's chapter card.
+    expect(h.messages.find((m) => m.type === "edit_card")).toMatchObject({ card: { title: "Adder", titled: true, path: "add.js" } });
     expect(await fs.readFile(path.join(ws, "add.js"), "utf8")).toBe(ADDER);
     const results = fake.toolResults.map((r) => r.text);
     expect(results.length).toBe(4);

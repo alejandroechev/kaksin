@@ -2,6 +2,7 @@
 
 import type { AgentKind } from "./agents";
 import type { SessionSummary } from "./sessions";
+import type { PreviewLine } from "./editScript";
 
 export type AgentStatus = "idle" | "thinking" | "speaking" | "typing" | "running" | "waiting";
 
@@ -11,6 +12,38 @@ export type Speed = number;
 export interface Settings {
   speed: Speed;
   muted: boolean;
+  /** The player's speed (0.5–4): live typing and pauses scale with it; voice above 1.5× is subtitles only. Default 1. */
+  rate?: number;
+  /** "Pause between edits" (ms, 0–3000): the countdown before typing and the file-switch interstitial. Default 0 when absent (tests); new sessions get {@link DEFAULT_EDIT_PAUSE_MS}. */
+  editPauseMs?: number;
+  /** "Narrate before typing": the explanation is spoken in full before the edit types. Default false when absent; new sessions get true. */
+  narrateFirst?: boolean;
+}
+
+/** One of the agent's edits, announced before it types (the chapter card and the timeline's chapters). */
+export interface EditCard {
+  path: string;
+  /** The model's short title, or the explanation's first sentence. */
+  title: string;
+  /** The title came from the model's `title` parameter. */
+  titled: boolean;
+  /** The first sentence of the explanation (the file-switch interstitial's "why"). */
+  why: string;
+  op: "create" | "overwrite" | "append" | "replace";
+  /** The 1-based lines it changes in the file as it is now (0 for a new file). */
+  fromLine: number;
+  toLine: number;
+  /** The span it changes, as offsets in the opened content (null: a new file). */
+  target: { from: number; to: number } | null;
+  /** Lines added / removed (git-style). */
+  added: number;
+  removed: number;
+  /** A few lines of its diff. */
+  preview: PreviewLine[];
+  /** Characters it types and erases, against a full erase-and-retype (`fullChars`). */
+  typeChars: number;
+  eraseChars: number;
+  fullChars: number;
 }
 
 export type TranscriptRole = "agent" | "navigator" | "tool" | "system" | "interrupt" | "note" | "warning";
@@ -49,7 +82,7 @@ export type ClientMessage =
   | { type: "utterance"; text: string; via: "voice" | "text"; message?: string; label?: string }
   | { type: "speech_started"; id: string }
   | { type: "speech_done"; id: string }
-  | { type: "settings"; speed?: Speed; muted?: boolean }
+  | { type: "settings"; speed?: Speed; muted?: boolean; rate?: number; editPauseMs?: number; narrateFirst?: boolean }
   /**
    * This client is paused or behind live (true) or playing at the live edge (false).
    * The server's gate is held while any connected client holds. With `rewind`, the
@@ -88,6 +121,8 @@ export type ServerMessage =
       paused: boolean;
       /** A stored session opened again: its backend isn't live yet (it resumes when the navigator speaks). */
       resumed: boolean;
+      /** Each file the driver edited this session, as it was before its first edit (null: it did not exist). */
+      baselines?: Record<string, string | null>;
     }
   /** The stored sessions, newest activity first (the sessions home and the switcher). */
   | { type: "sessions"; sessions: SessionSummary[] }
@@ -107,6 +142,16 @@ export type ServerMessage =
   | { type: "editor_delete"; path: string; from: number; to: number }
   | { type: "editor_highlight"; path: string; from: number; to: number }
   | { type: "editor_rollback"; path: string; content: string }
+  /** The next edit is in another file: a short interstitial ("→ b.js · new file") before its card. */
+  | { type: "file_switch"; from: string; to: string; newFile: boolean; why: string }
+  /** An edit's chapter card: it shows (and the editor moves to its target) before anything is typed. */
+  | { type: "edit_card"; card: EditCard }
+  /** The pause before typing starts: the card's countdown ring runs for `ms`. */
+  | { type: "edit_countdown"; ms: number }
+  /** Typing starts: the card goes away. */
+  | { type: "edit_go" }
+  /** The latest line of the model's reasoning summary (backends that stream one), shown on the thinking card. */
+  | { type: "reasoning"; text: string }
   | { type: "editor_saved"; path: string; content: string }
   | { type: "files"; files: string[] }
   /** Files mid-work: the one being typed right now (may not exist on disk yet), and files an interruption left partly edited. */
@@ -134,3 +179,23 @@ export type ServerMessage =
 export const DEFAULT_SPEED: Speed = 18;
 export const MIN_SPEED: Speed = 5;
 export const MAX_SPEED: Speed = 80;
+export const DEFAULT_EDIT_PAUSE_MS = 1200;
+export const MAX_EDIT_PAUSE_MS = 3000;
+/** The player's speeds; voice plays up to {@link MAX_VOICE_SPEED}, subtitles only above. */
+export const PLAY_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4] as const;
+export const MAX_VOICE_SPEED = 1.5;
+
+/** A settings message applied to `settings` (values out of range are clamped, unknown ones ignored). */
+export function applySettings(settings: Settings, msg: { speed?: unknown; muted?: unknown; rate?: unknown; editPauseMs?: unknown; narrateFirst?: unknown }): void {
+  const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+  if (num(msg.speed)) settings.speed = Math.max(0, Math.min(1000, msg.speed));
+  if (typeof msg.muted === "boolean") settings.muted = msg.muted;
+  if (num(msg.rate)) settings.rate = Math.max(PLAY_SPEEDS[0], Math.min(PLAY_SPEEDS[PLAY_SPEEDS.length - 1]!, msg.rate));
+  if (num(msg.editPauseMs)) settings.editPauseMs = Math.round(Math.max(0, Math.min(MAX_EDIT_PAUSE_MS, msg.editPauseMs)));
+  if (typeof msg.narrateFirst === "boolean") settings.narrateFirst = msg.narrateFirst;
+}
+
+/** What a new session starts with. */
+export function defaultSettings(): Settings {
+  return { speed: DEFAULT_SPEED, muted: false, rate: 1, editPauseMs: DEFAULT_EDIT_PAUSE_MS, narrateFirst: true };
+}

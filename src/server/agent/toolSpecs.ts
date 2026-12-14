@@ -16,6 +16,9 @@ export interface CustomToolSpec {
   invoke(host: Pick<ToolHost, "say" | "typeCode" | "replaceCode" | "runCommand" | "askNavigator">, args: any): Promise<string>;
 }
 
+const TITLE_HINT = "A short chapter title for this edit, 2–6 words (e.g. 'Handle 15 first'). Shown on the edit's card and in the timeline.";
+const titleArg = (args: { title?: unknown }) => (typeof args.title === "string" && args.title.trim() ? { title: args.title.trim() } : {});
+
 export const CUSTOM_TOOL_SPECS: readonly CustomToolSpec[] = [
   {
     name: "say",
@@ -31,8 +34,9 @@ export const CUSTOM_TOOL_SPECS: readonly CustomToolSpec[] = [
       code: z.string().describe("The exact code to type."),
       explanation: z.string().describe("One or two spoken sentences: what you're typing and why."),
       mode: z.enum(["overwrite", "append"]).optional().describe("Default 'overwrite'."),
+      title: z.string().optional().describe(TITLE_HINT),
     },
-    invoke: (host, args) => host.typeCode({ path: args.path, code: args.code, explanation: args.explanation, ...(args.mode ? { mode: args.mode } : {}) }),
+    invoke: (host, args) => host.typeCode({ path: args.path, code: args.code, explanation: args.explanation, ...(args.mode ? { mode: args.mode } : {}), ...titleArg(args) }),
   },
   {
     name: "replace_code",
@@ -42,8 +46,9 @@ export const CUSTOM_TOOL_SPECS: readonly CustomToolSpec[] = [
       find: z.string().describe("Exact existing text to replace (must match exactly once)."),
       replace: z.string().describe("Replacement text."),
       explanation: z.string().describe("One or two spoken sentences: what you're changing and why."),
+      title: z.string().optional().describe(TITLE_HINT),
     },
-    invoke: (host, args) => host.replaceCode({ path: args.path, find: args.find, replace: args.replace, explanation: args.explanation }),
+    invoke: (host, args) => host.replaceCode({ path: args.path, find: args.find, replace: args.replace, explanation: args.explanation, ...titleArg(args) }),
   },
   {
     name: "run_command",

@@ -179,6 +179,7 @@ class ClaudeAgent implements DriverAgent {
     if (m.type === "assistant" && m.parent_tool_use_id === null) {
       for (const block of m.message?.content ?? []) {
         if (block.type === "text" && block.text?.trim()) this.hooks.onText(block.text.trim());
+        else if (block.type === "thinking" && typeof block.thinking === "string" && block.thinking.trim()) this.hooks.onReasoning?.(block.thinking);
       }
     } else if (m.type === "system" && m.subtype === "init") {
       const ours = (m.mcp_servers ?? []).find((s: any) => s.name === CLAUDE_MCP_SERVER);

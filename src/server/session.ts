@@ -1,9 +1,9 @@
 import { InterruptRouter } from "./core/router";
 import { realClock, type Clock, type PauseGate } from "./core/clock";
 import { SpeechCoordinator } from "./tools/speech";
-import { ToolHost, type UiPort } from "./tools/toolHost";
+import { ToolHost, playRate, type UiPort } from "./tools/toolHost";
 import { ResumeUnavailable, type AgentFactory, type AgentHooks, type DriverAgent } from "./agent/types";
-import type { ServerMessage, SessionInfo, Settings, TranscriptEntry } from "../shared/protocol";
+import { MAX_VOICE_SPEED, type ServerMessage, type SessionInfo, type Settings, type TranscriptEntry } from "../shared/protocol";
 import { AGENT_LABELS } from "../shared/agents";
 
 export interface PairSessionDeps {
@@ -64,7 +64,9 @@ export class PairSession {
       clock,
       gate: deps.gate,
       broadcast: (m: ServerMessage) => deps.ui.broadcast(m),
-      textOnly: () => deps.settings().muted || !deps.hasListeners(),
+      // Faster than the voice can follow (above 1.5×): subtitles only, paced by reading time.
+      textOnly: () => deps.settings().muted || !deps.hasListeners() || playRate(deps.settings()) > MAX_VOICE_SPEED,
+      rate: () => playRate(deps.settings()),
     });
     this.tools = new ToolHost({
       workspace: deps.info.workspace,
@@ -145,6 +147,7 @@ export class PairSession {
         },
         onText: (text) => current() && ui.transcript("note", text),
         onToolNote: (text) => current() && ui.transcript("tool", text),
+        onReasoning: (text) => current() && this.tools.reasoning(text),
         onError: (message) => {
           if (!current()) return;
           ui.transcript("system", `Agent error: ${message}`);

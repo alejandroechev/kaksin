@@ -54,6 +54,10 @@ class CopilotAgent implements DriverAgent {
       const content = (e.data as { content?: string }).content?.trim();
       if (content) hooks.onText(content);
     });
+    session.on("assistant.reasoning", (e) => {
+      const content = (e.data as { content?: string }).content;
+      if (content?.trim()) hooks.onReasoning?.(content);
+    });
     session.on("tool.execution_start", (e) => {
       const d = e.data as { toolName?: string; arguments?: Record<string, unknown> };
       if (d.toolName && (READ_ONLY_BUILTINS as readonly string[]).includes(d.toolName)) {

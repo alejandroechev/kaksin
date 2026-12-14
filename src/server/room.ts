@@ -9,7 +9,7 @@ import type { UiPort } from "./tools/toolHost";
 import type { SessionStore, StoredSession } from "./sessionStore";
 import type { AgentKind, ProviderId } from "../shared/agents";
 import { listStatus, type SessionSummary } from "../shared/sessions";
-import type { AgentStatus, ClientMessage, ServerMessage, SessionInfo, Settings, TranscriptEntry, TranscriptRole, WorkFiles } from "../shared/protocol";
+import { applySettings, type AgentStatus, type ClientMessage, type ServerMessage, type SessionInfo, type Settings, type TranscriptEntry, type TranscriptRole, type WorkFiles } from "../shared/protocol";
 
 export const MAX_TRANSCRIPT_IN_MEMORY = 1000;
 
@@ -56,6 +56,8 @@ export class Room implements UiPort {
   private files: string[] = [];
   private work: WorkFiles = { editing: null, unfinished: [] };
   private liveDoc: { path: string; content: string } | null = null;
+  /** Each file the driver edited this lifetime, as it was before its first edit (the change marks' baseline after a reload). */
+  private baselines = new Map<string, string | null>();
   private filesTimer: NodeJS.Timeout | undefined;
   readonly session: PairSession;
   private factoryCache: AgentFactory | undefined;
@@ -156,6 +158,7 @@ export class Room implements UiPort {
       agentLabel: this.deps.agent.label,
       paused: this.gate.paused,
       resumed: this.resumedFromStore && !this.live,
+      baselines: Object.fromEntries(this.baselines),
     });
   }
 
@@ -188,8 +191,7 @@ export class Room implements UiPort {
         this.session.speech.done(msg.id);
         break;
       case "settings":
-        if (typeof msg.speed === "number" && Number.isFinite(msg.speed)) this.settings.speed = Math.max(0, Math.min(1000, msg.speed));
-        if (typeof msg.muted === "boolean") this.settings.muted = msg.muted;
+        applySettings(this.settings, msg);
         this.broadcast({ type: "settings", settings: this.settings });
         this.persist();
         break;
@@ -318,6 +320,9 @@ export class Room implements UiPort {
         this.persist();
         break;
       case "editor_open":
+        if (!this.baselines.has(msg.path)) this.baselines.set(msg.path, msg.original !== undefined ? msg.original : msg.content);
+        this.liveDoc = { path: msg.path, content: msg.content };
+        break;
       case "editor_rollback":
       case "editor_saved":
         this.liveDoc = { path: msg.path, content: msg.content };
