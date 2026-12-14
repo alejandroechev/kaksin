@@ -8,8 +8,10 @@ import { ManualClock } from "./fakeClock";
 describe("settings messages", () => {
   it("clamps the player's speed and the pause between edits, and takes the narration toggle", () => {
     const s = defaultSettings();
-    applySettings(s, { rate: 9, editPauseMs: 5000, narrateFirst: false });
-    expect(s).toMatchObject({ rate: 4, editPauseMs: 3000, narrateFirst: false });
+    applySettings(s, { rate: 12, editPauseMs: 5000, narrateFirst: false });
+    expect(s).toMatchObject({ rate: 12, editPauseMs: 3000, narrateFirst: false });
+    applySettings(s, { rate: 40 });
+    expect(s.rate).toBe(16);
     applySettings(s, { rate: 0.1, editPauseMs: -3, speed: "fast", muted: 1 });
     expect(s).toMatchObject({ rate: 0.5, editPauseMs: 0, speed: defaultSettings().speed, muted: false });
   });
@@ -18,6 +20,8 @@ describe("settings messages", () => {
     expect(playRate({ speed: 10, muted: false })).toBe(1);
     expect(playRate({ speed: 10, muted: false, rate: 2 })).toBe(2);
     expect(playRate({ speed: 10, muted: false, rate: Number.NaN })).toBe(1);
+    expect(playRate({ speed: 10, muted: false, rate: 16 })).toBe(16);
+    expect(playRate({ speed: 10, muted: false, rate: 99 })).toBe(16);
   });
 });
 

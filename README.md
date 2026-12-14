@@ -321,7 +321,7 @@ While the model is working out its next step, the editor dims and a card in the 
 Every frame the browser receives is recorded on a timeline: each sentence, every typing chunk, each edit's card and countdown, each save, each command's start, output and exit, and your messages and the driver's questions. Recording happens in memory, so a reload starts an empty timeline (the chat history is restored from the server).
 
 - **Play / Pause.** Typing in the ask box pauses too.
-- **Speed: − 1× +** steps through 0.5×, 0.75×, 1×, 1.25×, 1.5×, 2×, 3× and 4×. It applies to replaying the past **and to the live driver**: at 2× it types twice as fast and its pauses are half as long. **1× is the base typing speed** set in Settings. The voice follows up to **1.5×** (its rate scaled with it); above that you get **subtitles only**, and the driver paces by reading time.
+- **Speed: − 1× +** steps through 0.5×, 0.75×, 1×, 1.25×, 1.5×, 2×, 3×, 4×, 6×, 8×, 12× and 16×. It applies to replaying the past **and to the live driver**: at 2× it types twice as fast and its pauses are half as long (at 16×, a 1.2 s pause between edits is 75 ms). However fast, typing goes out in chunks of at least one 30 ms tick (several lines at once at high speeds), so neither the page nor the server is flooded. **1× is the base typing speed** set in Settings. The voice follows up to **1.5×** (its rate scaled with it); above that you get **subtitles only**, and the driver paces by reading time.
 - **↺ Start of this edit** goes back to the start of the current edit's chapter (its card). Pressed twice within about 1.5 s, it goes to the edit before.
 - **⏭ Next edit** jumps to the next edit's chapter; past the last one, to live.
 - **Live:** `● live 1:23` at the live edge; behind it, **`0:12 behind · Back to live`**.
@@ -336,7 +336,7 @@ Reverse playback and the fast-rewind / fast-forward buttons are gone: you re-wat
 | Keys (the app focused, even with text in the ask box) | Action |
 | --- | --- |
 | <kbd>Option</kbd>+<kbd>Space</kbd> | Play / pause |
-| <kbd>Option</kbd>+<kbd>−</kbd> / <kbd>Option</kbd>+<kbd>=</kbd> | Slower / faster |
+| <kbd>Option</kbd>+<kbd>−</kbd> / <kbd>Option</kbd>+<kbd>=</kbd> | Slower / faster (0.5× … 16×) |
 | <kbd>Option</kbd>+<kbd>←</kbd> | Start of this edit (twice: the edit before) |
 | <kbd>Option</kbd>+<kbd>→</kbd> | Next edit |
 | <kbd>Option</kbd>+<kbd>L</kbd> | Back to live |

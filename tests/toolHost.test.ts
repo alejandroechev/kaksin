@@ -813,3 +813,14 @@ describe("ToolHost: an edit that fails after its card ends it", () => {
     expect(t.ui.of("work_files").at(-1)).toMatchObject({ editing: null });
   });
 });
+
+describe("ToolHost at 16×", () => {
+  it("shrinks the beats to 1/16 and still types the file exactly", async () => {
+    const t = setup({ speed: 80 });
+    Object.assign(t.settings, { editPauseMs: 3000, rate: 16 });
+    const code = "const x = 1;\n".repeat(50);
+    expect(await t.run(t.host.typeCode({ path: "a.js", code, explanation: "Fast." }), 20)).toBe(`typed ${code.length} chars into a.js`);
+    expect(t.ui.of("edit_countdown")[0]!.ms).toBe(188);
+    expect(await fs.readFile(path.join(ws, "a.js"), "utf8")).toBe(code);
+  });
+});

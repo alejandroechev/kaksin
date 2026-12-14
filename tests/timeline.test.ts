@@ -196,18 +196,23 @@ describe("Playback", () => {
 });
 
 describe("speeds", () => {
-  it("steps through 0.5 · 0.75 · 1 · 1.25 · 1.5 · 2 · 3 · 4, clamped at the ends", () => {
+  it("steps through 0.5 · 0.75 · 1 · 1.25 · 1.5 · 2 · 3 · 4 · 6 · 8 · 12 · 16, clamped at the ends", () => {
     expect(stepSpeed(1, 1)).toBe(1.25);
     expect(stepSpeed(1, -1)).toBe(0.75);
-    expect(stepSpeed(4, 1)).toBe(4);
+    expect(stepSpeed(4, 1)).toBe(6);
+    expect(stepSpeed(8, 1)).toBe(12);
+    expect(stepSpeed(12, 1)).toBe(16);
+    expect(stepSpeed(16, 1)).toBe(16);
+    expect(stepSpeed(16, -1)).toBe(12);
     expect(stepSpeed(0.5, -1)).toBe(0.5);
     expect(stepSpeed(1.6, 1)).toBe(2);
     expect(stepSpeed(1.6, -1)).toBe(1.5);
-    expect(stepSpeed(9, -1)).toBe(3);
+    expect(stepSpeed(9, -1)).toBe(8);
+    expect(stepSpeed(99, -1)).toBe(12);
   });
 
   it("formats them", () => {
-    expect([0.5, 0.75, 1, 1.25, 4].map(formatSpeed)).toEqual(["0.5×", "0.75×", "1×", "1.25×", "4×"]);
+    expect([0.5, 0.75, 1, 1.25, 4, 16].map(formatSpeed)).toEqual(["0.5×", "0.75×", "1×", "1.25×", "4×", "16×"]);
   });
 });
 

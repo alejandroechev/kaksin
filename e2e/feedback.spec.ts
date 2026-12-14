@@ -290,10 +290,22 @@ test("speeds: the voice follows up to 1.5×; above that the driver goes on with 
   // The speed is the session's: it survives a reload.
   await page.reload();
   await expect(page.locator("#pp-speed")).toHaveText("2×");
-  await page.locator("#pp-slower").click();
-  await page.locator("#pp-slower").click();
-  await page.locator("#pp-slower").click();
-  await expect(page.locator("#pp-speed")).toHaveText("1×");
+  // Up to 16× (and no further): the driver still edits, faster, with subtitles only.
+  for (const x of ["3×", "4×", "6×", "8×", "12×", "16×", "16×"]) {
+    await page.keyboard.press("Alt+Equal");
+    await expect(page.locator("#pp-speed")).toHaveText(x);
+  }
+  await page.locator("#pp-faster").click();
+  await expect(page.locator("#pp-speed")).toHaveText("16×");
+  const before = (await spoken(page)).length;
+  await send(page, "rename n");
+  await expect.poll(() => readDisk(path.join(ws, "fizzbuzz.js")), { timeout: 15_000 }).toContain("function fizzbuzz(count)");
+  await expect(status(page)).toHaveText("16× · Idle", { timeout: 15_000 });
+  expect((await spoken(page)).length).toBe(before);
+  for (const x of ["12×", "8×", "6×", "4×", "3×", "2×", "1.5×", "1.25×", "1×"]) {
+    await page.keyboard.press("Alt+Minus");
+    await expect(page.locator("#pp-speed")).toHaveText(x);
+  }
 });
 
 test("thinking: a centred card over the dimmed editor, with a timer, the last action and the reasoning summary", async ({ page }) => {

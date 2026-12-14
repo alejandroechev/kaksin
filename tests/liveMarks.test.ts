@@ -79,3 +79,19 @@ describe("change marks while the driver types", () => {
     expect(performance.now() - t0).toBeLessThan(400);
   });
 });
+
+describe("change marks at 16×", () => {
+  it("a 3,000-line file typed at 1,280 chars/s (a chunk every 30 ms) stays within budget", () => {
+    let now = 0;
+    const marks = new LiveMarks({ now: () => now, schedule: () => {} });
+    const base = Array.from({ length: 3000 }, (_, i) => (i % 7 === 0 ? "}" : `const v${i} = ${i};`)).join("\n");
+    let cur = base;
+    const t0 = performance.now();
+    for (let i = 0; i < 300; i++) {
+      cur = `${cur.slice(0, 40_000)}${"const fast = 1;\n".repeat(2)}${cur.slice(40_000)}`;
+      marks.compute({ path: "a.js", baseline: base, current: cur, typing: true });
+      now += 30;
+    }
+    expect(performance.now() - t0).toBeLessThan(500);
+  });
+});

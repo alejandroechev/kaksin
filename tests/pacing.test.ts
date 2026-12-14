@@ -185,3 +185,23 @@ describe("whole code points and CRLF pairs", () => {
     for (const c of cuts) expect(isSplit(text, c)).toBe(false);
   });
 });
+
+describe("very high speeds (16× of 80 chars/s)", () => {
+  it("typeOut batches into chunks of at least one tick, so the UI and server aren't flooded", async () => {
+    const clock = new InstantClock();
+    let chunks = 0;
+    const text = "abcdefghij\n".repeat(200);
+    await typeOut(text, { speed: () => 80 * 16, clock, gate: new PauseGate(), rng: fixed, onChunk: () => chunks++ });
+    // At most one chunk per tick (~33/s), even at 1,280 chars/s.
+    expect(clock.now() / chunks).toBeGreaterThanOrEqual(MIN_TICK_MS * 0.9);
+    expect(chunks).toBeLessThan(text.length / 10);
+  });
+
+  it("backspaceOut steps no faster than every half tick", async () => {
+    const clock = new InstantClock();
+    let steps = 0;
+    await backspaceOut(5000, { speed: () => 80 * 16, clock, gate: new PauseGate(), onDelete: () => steps++ });
+    expect(Math.min(...clock.sleeps)).toBeGreaterThanOrEqual(MIN_TICK_MS / 2);
+    expect(steps).toBeLessThanOrEqual(1200 / (MIN_TICK_MS / 2) + 1);
+  });
+});

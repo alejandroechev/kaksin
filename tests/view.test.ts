@@ -102,6 +102,7 @@ describe("the player", () => {
     expect(playerStatus(base)).toBe("1× · Speaking");
     expect(playerStatus({ ...base, behind: true, speed: 1.25 })).toBe("1.25× · Replaying");
     expect(playerStatus({ ...base, behind: true, speed: 4 })).toBe("4× · Replaying · subtitles only");
+    expect(playerStatus({ ...base, status: "typing", speed: 16 })).toBe("16× · Typing · subtitles only");
     expect(playerStatus({ ...base, status: "typing", speed: 2 })).toBe("2× · Typing · subtitles only");
     expect(playerStatus({ ...base, status: "thinking", speed: 2 })).toBe("2× · Thinking");
     expect(playerStatus({ ...base, pending: "command" })).toBe("Rewind after command finishes…");

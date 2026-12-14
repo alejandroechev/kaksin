@@ -53,6 +53,7 @@ export async function typeOut(text: string, opts: TypeOutOptions): Promise<numbe
       if (!act(opts.gate, () => opts.onChunk(text.slice(i), i))) continue;
       return text.length;
     }
+    // A chunk is a tick's worth of characters (at high speeds several lines share one).
     let delay = 0;
     let j = i;
     while (j < text.length && (j === i || delay < MIN_TICK_MS)) {
@@ -60,7 +61,6 @@ export async function typeOut(text: string, opts: TypeOutOptions): Promise<numbe
       j++;
       // A chunk never ends inside a code point or a CRLF (an interruption could save half of one).
       if (splitsUnit(text, j)) j++;
-      if (text[j - 1] === "\n") break;
     }
     await opts.clock.sleep(delay, opts.signal);
     if (opts.signal?.aborted) return i;
@@ -89,7 +89,8 @@ export async function backspaceOut(
     }
   }
   const maxMs = opts.maxMs ?? 1200;
-  const stepDelay = Math.max(8, Math.min(MIN_TICK_MS, 1000 / (speed * 4)));
+  // Never faster than a step every half tick, however high the speed.
+  const stepDelay = Math.max(MIN_TICK_MS / 2, Math.min(MIN_TICK_MS, 1000 / (speed * 4)));
   const steps = Math.max(1, Math.min(length, Math.floor(maxMs / stepDelay)));
   const perStep = Math.ceil(length / steps);
   let deleted = 0;

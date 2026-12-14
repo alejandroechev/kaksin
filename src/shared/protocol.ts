@@ -182,7 +182,7 @@ export const MAX_SPEED: Speed = 80;
 export const DEFAULT_EDIT_PAUSE_MS = 1200;
 export const MAX_EDIT_PAUSE_MS = 3000;
 /** The player's speeds; voice plays up to {@link MAX_VOICE_SPEED}, subtitles only above. */
-export const PLAY_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4] as const;
+export const PLAY_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8, 12, 16] as const;
 export const MAX_VOICE_SPEED = 1.5;
 
 /** A settings message applied to `settings` (values out of range are clamped, unknown ones ignored). */
