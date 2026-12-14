@@ -259,3 +259,23 @@ export function typingLine(text: string, caret: number | null, status: AgentStat
   for (let i = text.indexOf("\n"); i >= 0 && i < caret; i = text.indexOf("\n", i + 1)) line++;
   return line;
 }
+
+/** The editor scrolls by itself only while Follow scroll is on and the player plays (never paused, never mid-rewind). */
+export function autoScrolls(p: { followScroll: boolean; paused: boolean; pending: boolean }): boolean {
+  return p.followScroll && !p.paused && !p.pending;
+}
+
+/** Follow scroll after I scroll the editor by hand: off while playing (like opening another file turns Follow file off); paused, unchanged. */
+export function afterUserScroll(p: { followScroll: boolean; paused: boolean }): boolean {
+  return p.paused ? p.followScroll : false;
+}
+
+/** Where a file coming into view scrolls: to the driver when auto-scrolling, else to where I left it (or the top). */
+export function scrollOnShow(path: string, saved: ReadonlyMap<string, number>, auto: boolean): "driver" | number {
+  return auto ? "driver" : (saved.get(path) ?? 0);
+}
+
+/** A persisted on/off view preference: on unless turned off. */
+export function readToggle(value: string | null): boolean {
+  return value !== "false";
+}

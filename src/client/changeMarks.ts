@@ -158,3 +158,8 @@ const changeGutter = gutter({
 export function changeMarks(): Extension {
   return [marksField, decoField, changeGutter];
 }
+
+/** The outlined target lines (for jumping back to the driver). */
+export function targetLines(state: EditorState): { from: number; to: number } | null {
+  return state.field(marksField, false)?.target ?? null;
+}

@@ -11,6 +11,9 @@ import { SessionsHome } from "./sessionsHome";
 import { audibleNow, firstScreen, tabTitle } from "./sessionsView";
 import { LIST_STATUS_LABELS, listStatus, sessionIdFromPath, type SessionSummary } from "../shared/sessions";
 import {
+  afterUserScroll,
+  autoScrolls,
+  readToggle,
   askRows,
   baseSpeed,
   cardHeading,
@@ -45,6 +48,8 @@ import { DEFAULT_EDIT_PAUSE_MS, type AgentStatus, type ClientMessage, type Model
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 const PANE_KEY = "pairpilot.pane";
+const FOLLOW_FILE_KEY = "pairpilot.followFile";
+const FOLLOW_SCROLL_KEY = "pairpilot.followScroll";
 const VIEW_KEY = "pairpilot.changeView";
 const BASELINE_KEY = "pairpilot.baseline";
 const VOICE_KEY = "pairpilot.voice";
@@ -66,7 +71,10 @@ const state = {
   /** Workspace files on disk (the ⋯ menu). */
   files: [] as string[],
   work: { editing: null as string | null, unfinished: [] as string[] },
-  follow: true,
+  /** Follow file: show the driver's file. */
+  follow: readToggle(localStorage.getItem(FOLLOW_FILE_KEY)),
+  /** Follow scroll: keep the driver's caret (or the next edit's target) in view. */
+  followScroll: readToggle(localStorage.getItem(FOLLOW_SCROLL_KEY)),
   /** Tabs I opened. */
   opened: [] as string[],
   /** A file I'm looking at instead of the driver's; null: the driver's. */
@@ -463,9 +471,11 @@ function render(): void {
   // Editor (LF; the driver's offsets translated).
   const caret = s.caret === null || carding ? null : lfOffset(s.raw, s.caret);
   const highlight = s.highlight ? { from: lfOffset(s.raw, s.highlight.from), to: lfOffset(s.raw, s.highlight.to) } : null;
-  editor.render(s.path, toLf(s.raw), caret, highlight);
+  // Only while Follow scroll is on and the player plays does anything scroll the editor (never a paused seek).
+  const auto = autoScrolls({ followScroll: state.followScroll, paused: v.paused, pending: v.pending !== null });
+  editor.render(s.path, toLf(s.raw), caret, highlight, auto);
   const target = carding && overlay.kind === "card" ? overlay.chapter.card.target : null;
-  editor.setTarget(target ? { from: lfOffset(s.raw, target.from), to: lfOffset(s.raw, target.to) } : null);
+  editor.setTarget(target ? { from: lfOffset(s.raw, target.from), to: lfOffset(s.raw, target.to) } : null, auto);
   $("history-note").hidden = !s.note;
   setText($("history-note"), s.note ?? "");
 
@@ -506,6 +516,7 @@ function render(): void {
     fhMarker.title = marker === "typing" ? "The driver is typing this file" : marker === "unfinished" ? "An interruption left this file unfinished" : "";
   }
   $("follow-btn").setAttribute("aria-pressed", String(state.follow));
+  $("follow-scroll-btn").setAttribute("aria-pressed", String(state.followScroll));
 
   // The edit's chapter card (with its countdown ring) and the file-switch interstitial.
   const cardEl = $("edit-card");
@@ -783,7 +794,7 @@ function openFile(path: string): void {
   if (path === player.view().doc?.path) {
     state.viewPath = null;
   } else {
-    state.follow = false;
+    setFollowFile(false);
     state.viewPath = path;
     send({ type: "open_file", path });
   }
@@ -1079,7 +1090,7 @@ function handle(msg: ServerMessage): void {
       state.workspace = msg.session.workspace;
       state.opened = [];
       state.viewPath = null;
-      state.follow = true;
+      setFollowFile(true);
       state.disk.clear();
       state.chips = [];
       state.pendingSel = null;
@@ -1175,11 +1186,27 @@ function wireControls(): void {
   });
 
   $("follow-btn").innerHTML = icon("map-pin", 13);
-  $("follow-btn").append("Follow");
+  $("follow-btn").append("Follow file");
   $("follow-btn").onclick = () => {
-    state.follow = !state.follow;
+    setFollowFile(!state.follow);
     if (state.follow) state.viewPath = null;
     scheduleRender();
+  };
+  $("follow-scroll-btn").innerHTML = icon("arrows-up-down", 13);
+  $("follow-scroll-btn").append("Follow scroll");
+  $("follow-scroll-btn").onclick = () => {
+    setFollowScroll(!state.followScroll);
+    // Back on: jump to where the driver is.
+    if (state.followScroll) editor.revealDriver();
+    scheduleRender();
+  };
+  // Scrolling by hand while playing turns Follow scroll off (paused, nothing scrolls anyway).
+  editor.onUserScroll = () => {
+    const next = afterUserScroll({ followScroll: state.followScroll, paused: player.view().paused });
+    if (next !== state.followScroll) {
+      setFollowScroll(next);
+      scheduleRender();
+    }
   };
   $("open-file-btn").innerHTML = icon("magnifying-glass", 13);
   $("open-file-btn").append(`Open file… ${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘P" : "Ctrl+P"}`);
@@ -1402,6 +1429,16 @@ function wireControls(): void {
     editor.obscuredBottom = h > 0 ? Math.ceil(h) + 14 : 0;
     $("editor-area").style.setProperty("--sub-h", `${editor.obscuredBottom}px`);
   }).observe($("subtitles"));
+}
+
+function setFollowFile(on: boolean): void {
+  state.follow = on;
+  localStorage.setItem(FOLLOW_FILE_KEY, String(on));
+}
+
+function setFollowScroll(on: boolean): void {
+  state.followScroll = on;
+  localStorage.setItem(FOLLOW_SCROLL_KEY, String(on));
 }
 
 function renderChangeBar(): void {

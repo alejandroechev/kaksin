@@ -86,17 +86,44 @@ input[type="range"] {
 /* file header (one prominent file instead of tabs) */
 .file-header {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  padding: 0 8px 0 12px;
+  flex-direction: column;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
   position: relative;
   flex-shrink: 0;
   font-size: 12.5px;
+}
+.fh-row1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 10px 2px 12px;
   white-space: nowrap;
-  overflow: visible;
+  min-width: 0;
+  overflow: hidden;
+}
+.fh-row1 > * {
+  min-width: 0;
+}
+.fh-row1 .fh-marker,
+.fh-row1 .fh-dim {
+  flex-shrink: 0;
+}
+.fh-row1 .fh-path {
+  flex-shrink: 0;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fh-row1 .chg-counts {
+  flex-shrink: 4;
+}
+.hdr-sep {
+  width: 1px;
+  align-self: stretch;
+  background: var(--border);
+  margin: 2px 2px;
 }
 .fh-path {
   color: var(--text);
@@ -151,17 +178,21 @@ input[type="range"] {
 .change-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 10px 4px 12px;
-  background: #141522;
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
+  gap: 6px;
+  padding: 3px 8px 5px 12px;
   font-size: 12px;
   flex-wrap: wrap;
+  row-gap: 4px;
 }
 .chg-counts {
   color: var(--muted);
-  margin-right: auto;
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#follow-scroll-btn[aria-pressed="true"] {
+  color: var(--nav);
+  border-color: rgba(137, 180, 250, 0.5);
 }
 .change-bar select {
   padding: 2px 6px;
@@ -1826,4 +1857,23 @@ input[type="range"] {
   border-radius: 4px;
   background: rgba(166, 227, 161, 0.15);
   color: #a6e3a1;
+}
+
+/* phones: the player's timeline gets its own row; the status label shrinks */
+@media (max-width: 560px) {
+  .player {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .player .timeline {
+    order: 10;
+    flex-basis: 100%;
+    margin: 4px 2px;
+  }
+  .player-status {
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }

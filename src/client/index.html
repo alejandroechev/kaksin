@@ -12,31 +12,36 @@
       <div id="main" class="main" data-narrow="false">
         <section id="stage" class="stage">
           <header id="file-header" class="file-header">
-            <span id="fh-marker" class="fh-marker"></span>
-            <span id="fh-path" class="fh-path mono"></span>
-            <span id="fh-edit" class="fh-dim"></span>
-            <span id="fh-title" class="fh-title"></span>
-            <span class="fh-spacer"></span>
-            <button id="follow-btn" class="hdr-btn" type="button" aria-pressed="true" title="Follow the driver's file"></button>
-            <button id="open-file-btn" class="hdr-btn" type="button" title="Open a file (⌘P / Ctrl+P)"></button>
-            <button id="sessions-btn" class="hdr-btn" type="button" aria-expanded="false" title="Switch session · New session"></button>
+            <div id="fh-row1" class="fh-row1">
+              <span id="fh-marker" class="fh-marker"></span>
+              <span id="fh-path" class="fh-path mono"></span>
+              <span id="fh-edit" class="fh-dim"></span>
+              <span id="fh-title" class="fh-title"></span>
+              <span class="fh-spacer"></span>
+              <span id="chg-counts" class="chg-counts mono"></span>
+            </div>
+            <div id="change-bar" class="change-bar" data-keep-focus>
+              <button id="follow-btn" class="hdr-btn" type="button" aria-pressed="true" title="Follow file: show the file the driver is working on"></button>
+              <button id="follow-scroll-btn" class="hdr-btn" type="button" aria-pressed="true" title="Follow scroll: keep the driver's caret in view (scrolling by hand turns it off)"></button>
+              <span class="hdr-sep" aria-hidden="true"></span>
+              <span class="seg" role="group" aria-label="Change view">
+                <button type="button" class="seg-btn" data-view="marks" aria-pressed="true">Marks</button>
+                <button type="button" class="seg-btn" data-view="diff" aria-pressed="false">Inline diff</button>
+                <button type="button" class="seg-btn" data-view="off" aria-pressed="false">Off</button>
+              </span>
+              <select id="chg-baseline" aria-label="Changes since">
+                <option value="session">Since session start</option>
+                <option value="message">Since your last message</option>
+                <option value="edit">This edit</option>
+              </select>
+              <button id="chg-prev" class="hdr-btn" type="button" title="Previous change (Option+↑)" aria-label="Previous change"></button>
+              <button id="chg-next" class="hdr-btn" type="button" title="Next change (Option+↓)"></button>
+              <span class="fh-spacer"></span>
+              <button id="open-file-btn" class="hdr-btn" type="button" title="Open a file (⌘P / Ctrl+P)"></button>
+              <button id="sessions-btn" class="hdr-btn" type="button" aria-expanded="false" title="Switch session · New session"></button>
+            </div>
             <div id="menu" class="menu" data-keep-focus hidden></div>
           </header>
-          <div id="change-bar" class="change-bar" data-keep-focus>
-            <span id="chg-counts" class="chg-counts mono"></span>
-            <span class="seg" role="group" aria-label="Change view">
-              <button type="button" class="seg-btn" data-view="marks" aria-pressed="true">Marks</button>
-              <button type="button" class="seg-btn" data-view="diff" aria-pressed="false">Inline diff</button>
-              <button type="button" class="seg-btn" data-view="off" aria-pressed="false">Off</button>
-            </span>
-            <select id="chg-baseline" aria-label="Changes since">
-              <option value="session">Since session start</option>
-              <option value="message">Since your last message</option>
-              <option value="edit">This edit</option>
-            </select>
-            <button id="chg-prev" class="hdr-btn" type="button" title="Previous change (Option+↑)" aria-label="Previous change"></button>
-            <button id="chg-next" class="hdr-btn" type="button" title="Next change (Option+↓)"></button>
-          </div>
           <div id="editor-area" class="editor-area">
             <div id="topline" class="topline" hidden></div>
             <div id="editor"></div>

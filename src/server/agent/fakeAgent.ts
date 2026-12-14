@@ -32,6 +32,9 @@ test("15 is FizzBuzz", () => {
 });
 `;
 
+/** A long file (for scrolling): 140 numbered constants. */
+export const FAKE_LONG = Array.from({ length: 140 }, (_, i) => `const line${i + 1} = ${i + 1};`).join("\n") + "\n";
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** The latest FakeAgent, so the E2E tests can check what the driver received. */
@@ -213,6 +216,11 @@ export class FakeAgent implements DriverAgent {
           title: "Rename n to count",
         }),
       );
+      return;
+    }
+    // "write a long file" types a 140-line file (so the editor has something to scroll).
+    if (/\blong file\b/i.test(words)) {
+      await this.step("type_code", () => this.tools.typeCode({ path: "long.js", code: FAKE_LONG, explanation: "A long file of constants.", title: "A long file" }));
       return;
     }
     // "remove the runner" deletes the main block again: lines removed.

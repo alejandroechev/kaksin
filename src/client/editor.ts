@@ -3,8 +3,9 @@ import { Decoration, EditorView, WidgetType, lineNumbers, highlightActiveLineGut
 import { syntaxHighlighting, defaultHighlightStyle, bracketMatching, foldGutter } from "@codemirror/language";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { minimalEdit } from "./minimalEdit";
-import { changeMarks, setChangeMarks, setFlashLine, setTargetLines, setTypingLine, type ChangeView } from "./changeMarks";
+import { changeMarks, targetLines, setChangeMarks, setFlashLine, setTargetLines, setTypingLine, type ChangeView } from "./changeMarks";
 import type { ChangeHunk } from "../shared/changes";
+import { scrollOnShow } from "./view";
 import { javascript } from "@codemirror/lang-javascript";
 import { python } from "@codemirror/lang-python";
 import { markdown } from "@codemirror/lang-markdown";
@@ -118,12 +119,24 @@ export class CodeEditor {
   path: string | null = null;
   obscuredBottom = 0;
   onSelect: ((sel: EditorSelection) => void) | undefined;
+  /** I scrolled the editor by hand (wheel, touch, the scrollbar, scrolling keys); never a programmatic scroll. */
+  onUserScroll: (() => void) | undefined;
+  /** Each file's last scroll position, restored when it comes back into view without following. */
+  private readonly scrolls = new Map<string, number>();
 
   constructor(parent: HTMLElement) {
     this.view = new EditorView({
       parent,
       state: EditorState.create({ doc: "", extensions: this.extensions([]) }),
     });
+    const scroller = this.view.scrollDOM;
+    const user = () => this.onUserScroll?.();
+    scroller.addEventListener("wheel", user, { passive: true });
+    scroller.addEventListener("touchmove", user, { passive: true });
+    // The scrollbar: a press on the scroller itself, not on its content.
+    scroller.addEventListener("pointerdown", (e) => e.target === scroller && user());
+    this.view.dom.addEventListener("keydown", (e) => ["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown"].includes(e.key) && user());
+    scroller.addEventListener("scroll", () => this.path && this.scrolls.set(this.path, scroller.scrollTop), { passive: true });
   }
 
   private extensions(lang: Extension): Extension[] {
@@ -178,14 +191,14 @@ export class CodeEditor {
    * The next edit's target (offsets, LF), outlined; the editor glides to it (the
    * "camera"). Null clears the outline.
    */
-  setTarget(range: { from: number; to: number } | null): void {
+  setTarget(range: { from: number; to: number } | null, autoScroll = true): void {
     const doc = this.view.state.doc;
     const lines = range ? { from: doc.lineAt(Math.min(range.from, doc.length)).number, to: doc.lineAt(Math.min(Math.max(range.from, range.to - 1), doc.length)).number } : null;
     const key = lines ? `${this.path}:${lines.from}-${lines.to}` : "";
     if (key === this.targetKey) return;
     this.targetKey = key;
     this.view.dispatch({ effects: setTargetLines.of(lines) });
-    if (lines) this.glideTo(lines.from, lines.to);
+    if (lines && autoScroll) this.glideTo(lines.from, lines.to);
   }
 
   /** Scrolls smoothly so lines `from`–`to` sit in the middle of what the subtitles leave visible. */
@@ -200,6 +213,14 @@ export class CodeEditor {
     if (Math.abs(scroller.scrollTop - top) < 4) return;
     if (typeof scroller.scrollTo === "function") scroller.scrollTo({ top, behavior: "smooth" });
     else scroller.scrollTop = top;
+  }
+
+  /** Follow scroll turned on: jump to the driver — its outlined target, else its caret. */
+  revealDriver(): void {
+    const target = targetLines(this.view.state);
+    if (target) return this.glideTo(target.from, target.to);
+    const caret = this.view.state.field(agentMarks).caret;
+    if (caret !== null) this.view.dispatch({ effects: EditorView.scrollIntoView(Math.min(caret, this.view.state.doc.length), { y: "center" }) });
   }
 
   /** Jumps (smoothly) to a line and flashes it. */
@@ -222,12 +243,24 @@ export class CodeEditor {
   }
 
   /** Shows `content` (LF) for `path`: a new state for another file, else a minimal edit; then the marks. */
-  render(path: string | null, content: string, caret: number | null, highlight: { from: number; to: number } | null): void {
+  /**
+   * Shows `content` (LF) for `path`: a new state for another file, else a minimal edit;
+   * then the marks. Only with `autoScroll` does it scroll (to the caret or highlight); a
+   * file coming into view otherwise keeps where I left it (or the top).
+   */
+  render(path: string | null, content: string, caret: number | null, highlight: { from: number; to: number } | null, autoScroll = true): void {
     if (path !== this.path) {
       this.path = path;
       this.marksKey = "";
       this.targetKey = "";
       this.view.setState(EditorState.create({ doc: content, extensions: this.extensions(path ? languageFor(path) : []) }));
+      const at = path ? scrollOnShow(path, this.scrolls, autoScroll) : 0;
+      if (at !== "driver") {
+        const scroller = this.view.scrollDOM;
+        scroller.scrollTop = at;
+        // Once laid out (a new state measures first).
+        this.view.requestMeasure({ read: () => null, write: () => (scroller.scrollTop = at) });
+      }
     } else {
       const edit = minimalEdit(this.text, content);
       if (edit) this.view.dispatch({ changes: { from: edit.start, to: edit.end, insert: edit.text } });
@@ -236,12 +269,20 @@ export class CodeEditor {
     const marks = this.view.state.field(agentMarks);
     const c = caret === null ? null : Math.min(caret, len);
     const h = highlight ? { from: Math.min(highlight.from, len), to: Math.min(highlight.to, len) } : null;
-    if (marks.caret === c && marks.highlight?.from === h?.from && marks.highlight?.to === h?.to) return;
-    const effects: StateEffect<unknown>[] = [setCaret.of(c), setHighlight.of(h)];
-    if (h) effects.push(EditorView.scrollIntoView(h.from, { y: "center" }));
-    else if (c !== null) effects.push(EditorView.scrollIntoView(c, { y: "nearest", yMargin: 24 }));
-    this.view.dispatch({ effects });
+    const effects: StateEffect<unknown>[] = [];
+    // The typed text maps the caret along with it, so "unchanged" marks can still mean a new place to scroll to.
+    if (marks.caret !== c || marks.highlight?.from !== h?.from || marks.highlight?.to !== h?.to) effects.push(setCaret.of(c), setHighlight.of(h));
+    const scrollTo = autoScroll ? (h ? `h${h.from}` : c !== null ? `c${c}` : null) : null;
+    if (scrollTo !== null && scrollTo !== this.scrolledTo) {
+      if (h) effects.push(EditorView.scrollIntoView(h.from, { y: "center" }));
+      else effects.push(EditorView.scrollIntoView(c!, { y: "nearest", yMargin: 24 }));
+    }
+    this.scrolledTo = scrollTo;
+    if (effects.length) this.view.dispatch({ effects });
   }
+
+  /** Where the editor last scrolled to follow the driver (so it scrolls again only when that moves). */
+  private scrolledTo: string | null = null;
 
   /** The 1-based lines visible above the subtitles. */
   visibleLines(): { start: number; end: number } {

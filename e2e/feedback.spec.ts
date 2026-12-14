@@ -6,7 +6,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { test, expect, type Page } from "@playwright/test";
 import { installSpeechMocks } from "./speechMocks";
-import { FAKE_TEST } from "../src/server/agent/fakeAgent";
+import { FAKE_LONG, FAKE_TEST } from "../src/server/agent/fakeAgent";
 
 const WS_ROOT = path.resolve(".test-workspaces/e2e");
 const SHOTS = path.resolve("docs/screenshots");
@@ -425,4 +425,133 @@ test("change marks show while the driver is still typing, with the line being ty
   await expect(page.locator(".pp-gutter-typing")).toHaveCount(0, { timeout: 10_000 });
   await expect(page.locator(".pp-gutter-add").first()).toBeVisible();
   await page.locator('.rail-btn[data-pane="changes"]').click();
+});
+
+const scrollTop = (page: Page) => page.locator(".cm-scroller").evaluate((el) => el.scrollTop);
+/** Scrolls the editor by hand (the mouse wheel over it). */
+async function wheelEditor(page: Page, dy: number) {
+  const box = (await page.locator(".cm-scroller").boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 3);
+  await page.mouse.wheel(0, dy);
+}
+
+test("scrolling: while paused nothing scrolls the editor — not seeks, ↺, the timeline or the Changes pane", async ({ page }) => {
+  test.setTimeout(240_000);
+  const ws = await freshWorkspace("pausedscroll");
+  await startSession(page, ws, { cps: 80 });
+  await scriptedToIdle(page);
+  await send(page, "write a long file");
+  await expect.poll(() => readDisk(path.join(ws, "long.js")), { timeout: 60_000 }).toBe(FAKE_LONG);
+  await expect(status(page)).toHaveText("1× · Idle", { timeout: 20_000 });
+  await expect(page.locator("#fh-path")).toHaveText("long.js");
+  await expect(page.locator("#pane")).toHaveAttribute("data-pane", "changes");
+
+  // Paused at live: scroll to the top by hand; it stays there.
+  await page.keyboard.press("Alt+Space");
+  await expect(status(page)).toHaveText("Paused");
+  await wheelEditor(page, -100_000);
+  await expect.poll(() => scrollTop(page)).toBe(0);
+  await page.waitForTimeout(800);
+  expect(await scrollTop(page)).toBe(0);
+  await expect(page.locator("#follow-scroll-btn")).toHaveAttribute("aria-pressed", "true");
+
+  // Seeks while paused: ↺ (start of this edit), into the middle of its chapter, ⌥←, a Changes row.
+  await page.keyboard.press("Alt+ArrowLeft");
+  await expect(page.locator("#behind-chip")).toBeVisible();
+  await page.waitForTimeout(600);
+  expect(await scrollTop(page)).toBe(0);
+  const v = await playerView(page);
+  const last = v.chapters.at(-1)!;
+  const bar = (await page.locator("#timeline").boundingBox())!;
+  const mid = last.t + (v.live - last.t) * 0.8;
+  await page.locator("#timeline").click({ position: { x: (mid / v.live) * bar.width, y: 4 } });
+  await expect.poll(async () => (await editorText(page)).split("\n").length).toBeGreaterThan(60);
+  await page.waitForTimeout(600);
+  expect(await scrollTop(page)).toBe(0);
+  await page.locator("#pp-restart").click();
+  await page.waitForTimeout(600);
+  expect(await scrollTop(page)).toBe(0);
+  await page.locator(".edit-row", { hasText: "A long file" }).click();
+  await page.waitForTimeout(600);
+  expect(await scrollTop(page)).toBe(0);
+
+  // Scrolled down by hand while paused: a seek keeps that position too.
+  await page.locator("#timeline").click({ position: { x: (mid / v.live) * bar.width, y: 4 } });
+  await expect.poll(async () => (await editorText(page)).split("\n").length).toBeGreaterThan(60);
+  expect(await scrollTop(page)).toBe(0);
+  await wheelEditor(page, 600);
+  await expect.poll(() => scrollTop(page)).toBeGreaterThan(100);
+  const there = await scrollTop(page);
+  await page.locator("#timeline").click({ position: { x: ((mid + 300) / v.live) * bar.width, y: 4 } });
+  await page.waitForTimeout(600);
+  expect(await scrollTop(page)).toBe(there);
+  await page.keyboard.press("Alt+KeyL");
+  await page.waitForTimeout(600);
+  expect(await scrollTop(page)).toBe(there);
+});
+
+test("Follow scroll: on, the editor scrolls with the driver; a hand scroll while it plays turns it off; on again jumps back", async ({ page }) => {
+  test.setTimeout(240_000);
+  const ws = await freshWorkspace("followscroll");
+  await startSession(page, ws, { cps: 80 });
+  await scriptedToIdle(page);
+  await expect(page.locator("#follow-btn")).toContainText("Follow file");
+  await expect(page.locator("#follow-scroll-btn")).toHaveAttribute("aria-pressed", "true");
+  await page.locator("#speed").evaluate((el) => {
+    (el as HTMLInputElement).value = "25";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await send(page, "write a long file");
+  // Following: as it types past the screen, the editor scrolls down with it.
+  await expect.poll(() => scrollTop(page), { timeout: 60_000 }).toBeGreaterThan(200);
+  // A hand scroll while it plays: Follow scroll turns off and nothing pulls the view back.
+  await wheelEditor(page, -100_000);
+  await expect(page.locator("#follow-scroll-btn")).toHaveAttribute("aria-pressed", "false");
+  // (A follow scroll already queued for that frame may land after the wheel: scroll up once more.)
+  await wheelEditor(page, -100_000);
+  await expect.poll(() => scrollTop(page)).toBe(0);
+  const lines = (await editorText(page)).split("\n").length;
+  await expect.poll(async () => (await editorText(page)).split("\n").length, { timeout: 20_000 }).toBeGreaterThan(lines + 5);
+  expect(await scrollTop(page)).toBe(0);
+  // It's remembered across a reload.
+  await page.reload();
+  await expect(page.locator("#follow-scroll-btn")).toHaveAttribute("aria-pressed", "false");
+  // On again: the editor jumps to the driver.
+  await page.locator("#follow-scroll-btn").click();
+  await expect(page.locator("#follow-scroll-btn")).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => scrollTop(page), { timeout: 10_000 }).toBeGreaterThan(200);
+  // Back to the default typing speed for the next sessions.
+  await page.locator("#speed").evaluate((el) => {
+    (el as HTMLInputElement).value = "80";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+});
+
+test("the header has two rows: the file and its edit, then the toggles and actions; it wraps on a phone", async ({ page }) => {
+  const ws = await freshWorkspace("header");
+  await startSession(page, ws, { cps: 80 });
+  await scriptedToIdle(page);
+  const row1 = (await page.locator("#fh-row1").boundingBox())!;
+  const row2 = (await page.locator("#change-bar").boundingBox())!;
+  expect(row2.y).toBeGreaterThanOrEqual(row1.y + row1.height - 1);
+  for (const id of ["#follow-btn", "#follow-scroll-btn", "#chg-baseline", "#chg-prev", "#chg-next", "#open-file-btn", "#sessions-btn"]) {
+    const b = (await page.locator(id).boundingBox())!;
+    expect(b.y).toBeGreaterThanOrEqual(row2.y - 1);
+  }
+  for (const id of ["#follow-btn", "#follow-scroll-btn", "#chg-next", "#open-file-btn", "#sessions-btn"]) await expect(page.locator(`${id} svg`)).toHaveCount(1);
+  await page.screenshot({ path: path.join(SHOTS, "19-header.png"), clip: { x: 0, y: 0, width: 1440, height: 120 } });
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expect(page.locator("#main")).toHaveAttribute("data-narrow", "true");
+  await page.locator('.rail-btn[data-pane="changes"]').click();
+  await expect(page.locator("#pane")).toBeHidden();
+  const wide = await page.evaluate(() =>
+    ["#file-header", "#fh-row1", "#change-bar", "#player", "#ask-form"].filter((id) => {
+      const el = document.querySelector(id) as HTMLElement;
+      return el.scrollWidth > el.clientWidth + 1;
+    }),
+  );
+  await page.screenshot({ path: path.join(SHOTS, "20-phone.png") });
+  expect(wide).toEqual([]);
+  await expect(page.locator("#chg-next")).toBeInViewport();
+  await expect(page.locator("#sessions-btn")).toBeVisible();
 });

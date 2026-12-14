@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  afterUserScroll,
+  autoScrolls,
+  readToggle,
+  scrollOnShow,
   askRows,
   baseSpeed,
   cardHeading,
@@ -239,5 +243,33 @@ describe("the line being typed", () => {
     expect(typingLine("a\nbc\nd", 4, "typing", true)).toBeNull();
     expect(typingLine("a\nbc\nd", null, "typing", false)).toBeNull();
     expect(typingLine("a\nbc\nd", 4, "idle", false)).toBeNull();
+  });
+});
+
+describe("scrolling with the driver", () => {
+  it("auto-scrolls only when Follow scroll is on and the player is playing (no pending rewind)", () => {
+    expect(autoScrolls({ followScroll: true, paused: false, pending: false })).toBe(true);
+    expect(autoScrolls({ followScroll: true, paused: true, pending: false })).toBe(false);
+    expect(autoScrolls({ followScroll: false, paused: false, pending: false })).toBe(false);
+    expect(autoScrolls({ followScroll: true, paused: false, pending: true })).toBe(false);
+  });
+
+  it("a hand scroll while playing turns Follow scroll off; while paused it leaves it as it was", () => {
+    expect(afterUserScroll({ followScroll: true, paused: false })).toBe(false);
+    expect(afterUserScroll({ followScroll: true, paused: true })).toBe(true);
+    expect(afterUserScroll({ followScroll: false, paused: false })).toBe(false);
+  });
+
+  it("a file coming into view: follow the driver when auto-scrolling, else that file's last scroll (or the top)", () => {
+    const saved = new Map([["a.js", 420]]);
+    expect(scrollOnShow("a.js", saved, true)).toBe("driver");
+    expect(scrollOnShow("a.js", saved, false)).toBe(420);
+    expect(scrollOnShow("b.js", saved, false)).toBe(0);
+  });
+
+  it("reads the persisted toggles (on unless turned off)", () => {
+    expect(readToggle(null)).toBe(true);
+    expect(readToggle("false")).toBe(false);
+    expect(readToggle("true")).toBe(true);
   });
 });
