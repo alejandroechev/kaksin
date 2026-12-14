@@ -62,3 +62,22 @@ describe("next / previous change", () => {
     expect(nextChange([], 1)).toBeNull();
   });
 });
+
+describe("change marks stay cheap while typing", () => {
+  it("diffs a 2,000-line file changed at the top, the bottom and mid-file within a few ms", () => {
+    const base = Array.from({ length: 2000 }, (_, i) => (i % 10 === 0 ? "}" : `const v${i} = ${i};`)).join("\n");
+    const lines = base.split("\n");
+    lines[0] = "// changed header";
+    lines[1999] = "// changed footer";
+    lines.splice(1000, 0, "const typing = 'half");
+    const now = lines.join("\n");
+    expect(changeHunks(base, now).map((h) => [h.kind, h.start, h.end])).toEqual([
+      ["mod", 1, 1],
+      ["add", 1001, 1001],
+      ["mod", 2001, 2001],
+    ]);
+    const t0 = performance.now();
+    for (let i = 0; i < 20; i++) changeHunks(base, `${now}${i}`);
+    expect((performance.now() - t0) / 20).toBeLessThan(5);
+  });
+});

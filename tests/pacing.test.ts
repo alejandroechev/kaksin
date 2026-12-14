@@ -140,3 +140,48 @@ describe("gatedSleep", () => {
     expect(done).toBe(true);
   });
 });
+
+describe("whole code points and CRLF pairs", () => {
+  const isSplit = (text: string, at: number) =>
+    at > 0 && at < text.length && ((/[\uD800-\uDBFF]/.test(text[at - 1]!) && /[\uDC00-\uDFFF]/.test(text[at]!)) || (text[at - 1] === "\r" && text[at] === "\n"));
+
+  it("typeOut never ends a chunk inside a surrogate pair or a CRLF", async () => {
+    const text = "a😀b\r\nc😁\r\n😀";
+    const ends: number[] = [];
+    await typeOut(text, { speed: () => 10, clock: new InstantClock(), gate: new PauseGate(), rng: fixed, onChunk: (c, at) => ends.push(at + c.length) });
+    expect(ends.at(-1)).toBe(text.length);
+    for (const e of ends) expect(isSplit(text, e)).toBe(false);
+  });
+
+  it("an aborted typeOut stops on a boundary", async () => {
+    const text = "😀".repeat(20);
+    const clock = new ManualClock();
+    const ac = new AbortController();
+    let typed = "";
+    const p = typeOut(text, { speed: () => 10, clock, gate: new PauseGate(), rng: fixed, signal: ac.signal, onChunk: (c) => (typed += c) });
+    await clock.advance(350);
+    ac.abort();
+    const n = await p;
+    expect(isSplit(text, n)).toBe(false);
+    expect(typed).toBe(text.slice(0, n));
+  });
+
+  it("backspaceOut erases whole code points and CRLF pairs (given the text it erases)", async () => {
+    const text = "x😀\r\ny😁\r\n😀\r\n";
+    let remaining = text.length;
+    const cuts: number[] = [];
+    await backspaceOut(text.length, {
+      text,
+      speed: () => 10,
+      clock: new InstantClock(),
+      gate: new PauseGate(),
+      maxMs: 100_000,
+      onDelete: (n) => {
+        remaining -= n;
+        cuts.push(remaining);
+      },
+    });
+    expect(remaining).toBe(0);
+    for (const c of cuts) expect(isSplit(text, c)).toBe(false);
+  });
+});

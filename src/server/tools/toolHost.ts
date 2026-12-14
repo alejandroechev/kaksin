@@ -501,9 +501,25 @@ export class ToolHost {
     const p: EditProgress = { complete: hunks.length === 0, done: 0, typed: 0, erased: 0, last: null };
     for (const h of hunks) {
       if (run.signal.aborted) break;
+      if (h.atomic) {
+        // Too big to diff: replaced in one step at live, so an interruption never leaves it half-erased.
+        const applied = await this.atLive("step", run.signal, () => {
+          live.delete(h.at, h.at + h.del);
+          ui.broadcast({ type: "editor_delete", path: rel, from: h.at, to: h.at + h.del });
+          live.insert(h.at, h.ins);
+          ui.broadcast({ type: "editor_insert", path: rel, at: h.at, text: h.ins });
+        });
+        if (!applied) break;
+        p.erased += h.del;
+        p.typed += h.ins.length;
+        p.last = { hunk: h, erased: h.del, typed: h.ins.length };
+        p.done++;
+        continue;
+      }
       let end = h.at + h.del;
       const erased = await backspaceOut(h.del, {
         ...opts,
+        text: live.current.slice(h.at, h.at + h.del),
         onDelete: (n) => {
           live.delete(end - n, end);
           ui.broadcast({ type: "editor_delete", path: rel, from: end - n, to: end });
@@ -528,6 +544,22 @@ export class ToolHost {
     }
     p.complete = p.done === hunks.length;
     return p;
+  }
+
+  /**
+   * Runs the rest of an edit whose card is up: a failure (e.g. a write error) still ends
+   * it — the editor is rolled back, so neither the card nor the half-typed text stays.
+   */
+  private async finishing(rel: string, live: LiveEdit, rest: () => Promise<string>): Promise<string> {
+    try {
+      return await rest();
+    } catch (e) {
+      await this.atLive("step", undefined, () => {
+        this.deps.ui.broadcast({ type: "editor_rollback", path: rel, content: live.rollback() });
+        this.setWork(null);
+      });
+      throw e;
+    }
   }
 
   private async typeCodeImpl(args: TypeCodeArgs): Promise<string> {
@@ -557,32 +589,34 @@ export class ToolHost {
         const { ui } = this.deps;
         const begun = await this.beginEdit(run, { rel, base, original: before, card, explanation: args.explanation ?? "", note: `✎ typing ${rel}${mode === "append" ? " (append)" : ""}` });
         if (!begun) return "not started";
-        const p = await this.animate(run, live, rel, hunks);
-        if (!run.signal.aborted) {
-          ui.setStatus("speaking");
-          await begun.speaking;
-        }
-        const interrupted = run.signal.aborted || !p.complete;
-        // An interruption keeps what was typed so far: it is saved and the driver finishes it.
-        // A Stop, and an unfinished edit with nothing done, roll back without writing.
-        if (interrupted && (run.cancelReason !== undefined || (!p.complete && !(run.utterance !== undefined && p.typed + p.erased > 0)))) {
-          ui.broadcast({ type: "editor_rollback", path: rel, content: live.rollback() });
-          this.setWork(null);
-          return "rolled back";
-        }
-        const outcome = await this.commit(run, abs, rel, live, before, () => this.setWork(null, rel, !p.complete));
-        if (outcome !== "committed") {
-          if (outcome === "conflict" && interrupted) progress = `The edit was NOT saved: ${conflictOnDisk(rel)}`;
-          return outcome === "conflict" && !interrupted ? `ERROR: ${conflictOnDisk(rel)}` : "not saved";
-        }
-        const remaining = appendRemainder(p, hunks, live.current);
-        progress = p.complete
-          ? `The edit to ${rel} was fully typed and saved.`
-          : remaining !== null
-            ? `The edit to ${rel} was PARTLY applied and saved: ${code.length - remaining.length} of ${code.length} characters were typed. The code NOT yet typed is:\n<<<REMAINING\n${remaining}\nREMAINING>>>\nTo finish it, call type_code on ${rel} with mode "append" and that remaining code.`
-            : `The edit to ${rel} was PARTLY applied and saved: ${p.done} of ${hunks.length} changes were made. To finish it, call type_code on ${rel} again (mode "overwrite") with the full code; only the remaining differences will be typed:\n<<<FULL\n${code}\nFULL>>>`;
-        run.committed = progress;
-        return p.complete ? `typed ${code.length} chars into ${rel}` : "partly applied";
+        return this.finishing(rel, live, async () => {
+          const p = await this.animate(run, live, rel, hunks);
+          if (!run.signal.aborted) {
+            ui.setStatus("speaking");
+            await begun.speaking;
+          }
+          const interrupted = run.signal.aborted || !p.complete;
+          // An interruption keeps what was typed so far: it is saved and the driver finishes it.
+          // A Stop, and an unfinished edit with nothing done, roll back without writing.
+          if (interrupted && (run.cancelReason !== undefined || (!p.complete && !(run.utterance !== undefined && p.typed + p.erased > 0)))) {
+            ui.broadcast({ type: "editor_rollback", path: rel, content: live.rollback() });
+            this.setWork(null);
+            return "rolled back";
+          }
+          const outcome = await this.commit(run, abs, rel, live, before, () => this.setWork(null, rel, !p.complete));
+          if (outcome !== "committed") {
+            if (outcome === "conflict" && interrupted) progress = `The edit was NOT saved: ${conflictOnDisk(rel)}`;
+            return outcome === "conflict" && !interrupted ? `ERROR: ${conflictOnDisk(rel)}` : "not saved";
+          }
+          const remaining = appendRemainder(p, hunks, live.current);
+          progress = p.complete
+            ? `The edit to ${rel} was fully typed and saved.`
+            : remaining !== null
+              ? `The edit to ${rel} was PARTLY applied and saved: ${code.length - remaining.length} of ${code.length} characters were typed. The code NOT yet typed is:\n<<<REMAINING\n${remaining}\nREMAINING>>>\nTo finish it, call type_code on ${rel} with mode "append" and that remaining code.`
+              : `The edit to ${rel} was PARTLY applied and saved: ${p.done} of ${hunks.length} changes were made. To finish it, call type_code on ${rel} again (mode "overwrite") with the full code; only the remaining differences will be typed:\n<<<FULL\n${code}\nFULL>>>`;
+          run.committed = progress;
+          return p.complete ? `typed ${code.length} chars into ${rel}` : "partly applied";
+        });
       },
     );
   }
@@ -615,38 +649,40 @@ export class ToolHost {
         const card = editCard({ ...args, path: rel }, "replace", original, hunks.length ? hunks : [{ at: from, del: find.length, ins: "" }], { from: find, to: replace }, find.length + replace.length);
         const begun = await this.beginEdit(run, { rel, base: original, card, explanation: args.explanation ?? "", note: `✎ editing ${rel}` });
         if (!begun) return "not started";
-        const p = await this.animate(run, live, rel, hunks);
-        if (!run.signal.aborted) {
-          ui.setStatus("speaking");
-          await begun.speaking;
-        }
-        const interrupted = run.signal.aborted || !p.complete;
-        // A Stop rolls back even a complete edit; an interruption after it completed (during narration) keeps it.
-        if (run.cancelReason !== undefined && interrupted) {
-          ui.broadcast({ type: "editor_rollback", path: rel, content: live.rollback() });
-          this.setWork(null);
-          return "rolled back";
-        }
-        // The edited spot: what the replacement covers now (the hunks all lie inside it).
-        const region = live.current.slice(from, from + find.length + (live.current.length - original.length));
-        if (!p.complete) {
-          const keep = run.utterance !== undefined && p.typed + p.erased > 0 && region.length > 0;
-          if (!keep) {
+        return this.finishing(rel, live, async () => {
+          const p = await this.animate(run, live, rel, hunks);
+          if (!run.signal.aborted) {
+            ui.setStatus("speaking");
+            await begun.speaking;
+          }
+          const interrupted = run.signal.aborted || !p.complete;
+          // A Stop rolls back even a complete edit; an interruption after it completed (during narration) keeps it.
+          if (run.cancelReason !== undefined && interrupted) {
             ui.broadcast({ type: "editor_rollback", path: rel, content: live.rollback() });
             this.setWork(null);
             return "rolled back";
           }
-        }
-        const outcome = await this.commit(run, abs, rel, live, before, () => this.setWork(null, rel, !p.complete));
-        if (outcome !== "committed") {
-          if (outcome === "conflict" && interrupted) progress = `The edit was NOT saved: ${conflictOnDisk(rel)}`;
-          return outcome === "conflict" && !interrupted ? `ERROR: ${conflictOnDisk(rel)}` : "not saved";
-        }
-        progress = p.complete
-          ? `The edit to ${rel} was fully applied and saved.`
-          : `The edit to ${rel} was PARTLY applied and saved: ${p.done} of ${hunks.length} changes were made (${p.erased} characters of the old snippet were erased and ${p.typed} characters of the new code were typed). That spot in the file now reads exactly:\n<<<PARTIAL\n${region}\nPARTIAL>>>\nTo finish it, call replace_code on ${rel} with find set to exactly that text and replace set to the full new code:\n<<<REPLACE\n${replace}\nREPLACE>>>`;
-        run.committed = progress;
-        return p.complete ? `replaced ${find.length} chars with ${replace.length} chars in ${rel}` : "partly applied";
+          // The edited spot: what the replacement covers now (the hunks all lie inside it).
+          const region = live.current.slice(from, from + find.length + (live.current.length - original.length));
+          if (!p.complete) {
+            const keep = run.utterance !== undefined && p.typed + p.erased > 0 && region.length > 0;
+            if (!keep) {
+              ui.broadcast({ type: "editor_rollback", path: rel, content: live.rollback() });
+              this.setWork(null);
+              return "rolled back";
+            }
+          }
+          const outcome = await this.commit(run, abs, rel, live, before, () => this.setWork(null, rel, !p.complete));
+          if (outcome !== "committed") {
+            if (outcome === "conflict" && interrupted) progress = `The edit was NOT saved: ${conflictOnDisk(rel)}`;
+            return outcome === "conflict" && !interrupted ? `ERROR: ${conflictOnDisk(rel)}` : "not saved";
+          }
+          progress = p.complete
+            ? `The edit to ${rel} was fully applied and saved.`
+            : `The edit to ${rel} was PARTLY applied and saved: ${p.done} of ${hunks.length} changes were made (${p.erased} characters of the old snippet were erased and ${p.typed} characters of the new code were typed). That spot in the file now reads exactly:\n<<<PARTIAL\n${region}\nPARTIAL>>>\nTo finish it, call replace_code on ${rel} with find set to exactly that text and replace set to the full new code:\n<<<REPLACE\n${replace}\nREPLACE>>>`;
+          run.committed = progress;
+          return p.complete ? `replaced ${find.length} chars with ${replace.length} chars in ${rel}` : "partly applied";
+        });
       },
     );
   }

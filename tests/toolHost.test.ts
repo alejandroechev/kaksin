@@ -741,3 +741,75 @@ describe("ToolHost.reasoning", () => {
     expect(t.ui.of("reasoning")).toEqual([{ type: "reasoning", text: "Deciding how to cover the edge cases…" }]);
   });
 });
+
+describe("ToolHost: interruptions never cut a code point or a CRLF", () => {
+  const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+  it("a partly typed emoji line is saved whole, and the retry completes it exactly", async () => {
+    const t = setup({ speed: 10 });
+    const code = "😀\r\n".repeat(30);
+    const p = t.host.typeCode({ path: "e.txt", code, explanation: "" });
+    await settle();
+    await t.clock.advance(900);
+    await settle();
+    t.router.onUtterance("wait");
+    const result = await t.run(p);
+    const saved = await fs.readFile(path.join(ws, "e.txt"), "utf8");
+    expect(saved).not.toMatch(/\uFFFD/);
+    expect(code.startsWith(saved)).toBe(true);
+    expect(saved.endsWith("\r")).toBe(false);
+    const remaining = /<<<REMAINING\n([\s\S]*)\nREMAINING>>>/.exec(result)![1]!;
+    expect(lone.test(remaining)).toBe(false);
+    await t.run(t.host.typeCode({ path: "e.txt", code: remaining, explanation: "", mode: "append" }));
+    expect(await fs.readFile(path.join(ws, "e.txt"), "utf8")).toBe(code);
+  });
+
+  it("a partly erased emoji run is saved whole, and the retry completes it exactly", async () => {
+    const find = "😀😁\r\n".repeat(40);
+    await fs.writeFile(path.join(ws, "e.txt"), `A\n${find}Z\n`);
+    const t = setup({ speed: 10 });
+    const p = t.host.replaceCode({ path: "e.txt", find, replace: "x\n", explanation: "" });
+    await settle();
+    await t.clock.advance(400);
+    await settle();
+    t.router.onUtterance("wait");
+    const result = await t.run(p);
+    const saved = await fs.readFile(path.join(ws, "e.txt"), "utf8");
+    expect(saved).not.toMatch(/\uFFFD/);
+    expect(saved).not.toMatch(/\r(?!\n)/);
+    const region = /<<<PARTIAL\n([\s\S]*)\nPARTIAL>>>/.exec(result)![1]!;
+    expect(lone.test(region)).toBe(false);
+    await t.run(t.host.replaceCode({ path: "e.txt", find: region, replace: "x\n", explanation: "" }));
+    expect(await fs.readFile(path.join(ws, "e.txt"), "utf8")).toBe("A\nx\nZ\n");
+  });
+});
+
+describe("ToolHost: an edit too big to diff is applied in one step", () => {
+  it("is never saved half-erased: an interruption leaves the old file or the whole new one", async () => {
+    const before = "x\n".repeat(2100);
+    const code = "y\n".repeat(2100);
+    await fs.writeFile(path.join(ws, "big.txt"), before);
+    const t = setup({ speed: 10 });
+    const p = t.host.typeCode({ path: "big.txt", code, explanation: "" });
+    await settle();
+    await t.clock.advance(300);
+    await settle();
+    t.router.onUtterance("wait");
+    await t.run(p);
+    expect([before, code]).toContain(await fs.readFile(path.join(ws, "big.txt"), "utf8"));
+    expect(t.ui.of("edit_card")[0]!.card).toMatchObject({ fromLine: 1, toLine: 2100 });
+  });
+});
+
+describe("ToolHost: an edit that fails after its card ends it", () => {
+  it("rolls the editor back (a terminal phase), so the card doesn't stay up", async () => {
+    await fs.mkdir(path.join(ws, "dir.js"));
+    const t = setup({ speed: 0 });
+    const result = await t.run(t.host.typeCode({ path: "dir.js", code: "x", explanation: "" }));
+    expect(result).toMatch(/^ERROR/);
+    const kinds = t.ui.messages.map((m) => m.type);
+    expect(kinds.indexOf("edit_card")).toBeGreaterThanOrEqual(0);
+    expect(kinds.lastIndexOf("editor_rollback")).toBeGreaterThan(kinds.indexOf("edit_card"));
+    expect(t.ui.of("work_files").at(-1)).toMatchObject({ editing: null });
+  });
+});

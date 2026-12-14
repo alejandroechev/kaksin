@@ -6,6 +6,14 @@ export const MIN_TICK_MS = 30;
 
 export type Rng = () => number;
 
+/** `at` falls inside a surrogate pair or a CRLF: text must not be cut there. */
+export function splitsUnit(text: string, at: number): boolean {
+  if (at <= 0 || at >= text.length) return false;
+  const before = text.charCodeAt(at - 1);
+  const after = text.charCodeAt(at);
+  return (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) || (before === 13 && after === 10);
+}
+
 /**
  * Delay (ms) to wait before typing `ch`, given the previously typed char.
  * Adds natural jitter (±25%) plus pauses after newlines and punctuation.
@@ -50,6 +58,8 @@ export async function typeOut(text: string, opts: TypeOutOptions): Promise<numbe
     while (j < text.length && (j === i || delay < MIN_TICK_MS)) {
       delay += charDelay(j > 0 ? text[j - 1] : undefined, speed, rng);
       j++;
+      // A chunk never ends inside a code point or a CRLF (an interruption could save half of one).
+      if (splitsUnit(text, j)) j++;
       if (text[j - 1] === "\n") break;
     }
     await opts.clock.sleep(delay, opts.signal);
@@ -61,10 +71,13 @@ export async function typeOut(text: string, opts: TypeOutOptions): Promise<numbe
   return i;
 }
 
-/** Visibly delete `length` chars (fast backspace), capped at ~maxMs total. */
+/**
+ * Visibly delete `length` chars (fast backspace), capped at ~maxMs total. Given the
+ * `text` being erased, each step erases whole code points and CRLF pairs.
+ */
 export async function backspaceOut(
   length: number,
-  opts: Omit<TypeOutOptions, "onChunk" | "rng"> & { onDelete: (count: number) => void; maxMs?: number },
+  opts: Omit<TypeOutOptions, "onChunk" | "rng"> & { onDelete: (count: number) => void; maxMs?: number; text?: string },
 ): Promise<number> {
   if (length === 0) return 0;
   const speed = opts.speed();
@@ -86,7 +99,8 @@ export async function backspaceOut(
     await opts.clock.sleep(stepDelay, opts.signal);
     if (opts.signal?.aborted) return deleted;
     // Checked right before deleting: a pause during the sleep holds this step.
-    const n = Math.min(perStep, length - deleted);
+    let n = Math.min(perStep, length - deleted);
+    if (opts.text !== undefined && splitsUnit(opts.text, length - deleted - n)) n++;
     if (!act(opts.gate, () => opts.onDelete(n))) continue;
     deleted += n;
   }

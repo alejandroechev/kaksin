@@ -35,7 +35,7 @@ describe("diffLines", () => {
   it("falls back to one block for very large inputs (bounded work)", () => {
     const a = Array.from({ length: 3000 }, (_, i) => `a${i}`);
     const b = Array.from({ length: 3000 }, (_, i) => `b${i}`);
-    expect(diffLines(a, b, 1000)).toEqual([{ aStart: 0, aEnd: 3000, bStart: 0, bEnd: 3000 }]);
+    expect(diffLines(a, b, 1000)).toEqual([{ aStart: 0, aEnd: 3000, bStart: 0, bEnd: 3000, big: true }]);
   });
 });
 
@@ -107,6 +107,8 @@ describe("editScript", () => {
       const from = make();
       const to = rnd() < 0.5 ? make() : from.replace(/b/g, "bb").replace("return", "yield");
       expect(applyHunks(from, editScript(from, to))).toBe(to);
+      // A tiny budget exercises the anchors and the atomic fallback.
+      expect(applyHunks(from, editScript(from, to, 50))).toBe(to);
     }
   });
 
@@ -144,5 +146,35 @@ describe("edit summaries", () => {
       { k: "+", text: "x" },
       { k: "+", text: "y" },
     ]);
+  });
+});
+
+describe("large files", () => {
+  it("anchors on unchanged unique lines past the budget: a header and footer change stay small", () => {
+    const body = Array.from({ length: 2500 }, (_, i) => `  line ${i} = compute(${i});\n`).join("");
+    const from = `// header v1\n${body}// footer v1\n`;
+    const to = `// header v2\n// (two lines now)\n${body}// footer v2\n`;
+    const hunks = editScript(from, to);
+    expect(applyHunks(from, hunks)).toBe(to);
+    const { typed, erased } = hunkStats(hunks);
+    expect(typed + erased).toBeLessThan(40);
+    expect(hunks.some((h) => h.atomic)).toBe(false);
+  });
+
+  it("a region still beyond the budget (no anchors) is one atomic hunk", () => {
+    const from = "x\n".repeat(30);
+    const to = "y\n".repeat(30);
+    const hunks = editScript(from, to, 100);
+    expect(hunks).toHaveLength(1);
+    expect(hunks[0]!.atomic).toBe(true);
+    expect(applyHunks(from, hunks)).toBe(to);
+  });
+
+  it("finds the line range of 30,000 hunks in one pass", () => {
+    const text = "abc\n".repeat(30_000);
+    const hunks = Array.from({ length: 30_000 }, (_, i) => ({ at: (29_999 - i) * 4, del: 1, ins: "A" }));
+    const t0 = performance.now();
+    expect(lineRange(text, hunks)).toEqual({ fromLine: 1, toLine: 30_000, from: 0, to: 119_997 });
+    expect(performance.now() - t0).toBeLessThan(200);
   });
 });
