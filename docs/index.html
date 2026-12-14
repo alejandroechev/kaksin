@@ -7,7 +7,7 @@
 <meta name="description" content="Pair programming where an AI (any API key, a local model, or GitHub Copilot / Claude / OpenAI agent SDKs) types at human pace and explains out loud, while you navigate — with a DVR to rewind what you missed.">
 <meta property="og:title" content="PairPilot — the AI drives, you navigate">
 <meta property="og:description" content="An AI pair programmer that types at human pace, narrates out loud, and waits whenever you look back.">
-<meta property="og:image" content="https://alejandroechev.github.io/pairpilot/screenshots/02-typing-with-subtitles.png">
+<meta property="og:image" content="https://alejandroechev.github.io/pairpilot/screenshots/15-chapters-changes.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M32 4 60 32 32 60 4 32Z' fill='%237c5cff'/%3E%3C/svg%3E">
 <style>
 :root{--bg:#0f1117;--panel:#171a23;--panel2:#1d2130;--line:#2a2f3f;--fg:#e6e8ef;--dim:#9aa0b4;--accent:#7c5cff;--accent2:#89b4fa;--green:#a6e3a1;--yellow:#f9e2af}
@@ -100,26 +100,26 @@ footer .wrap{display:flex;gap:16px;flex-wrap:wrap;justify-content:space-between}
 
 <header class="hero"><div class="wrap">
   <h1>The AI <span>drives</span>.<br>You navigate.</h1>
-  <p class="lead">PairPilot is pair programming with an AI at the keyboard: paste any API key or run a local model, or let GitHub Copilot, the Claude Agent SDK or the OpenAI Agents SDK drive. It types code at human pace, explains each step out loud, and stops the moment you start typing a question. Missed something? Rewind it like a video. The agent waits while you look back.</p>
+  <p class="lead">PairPilot is pair programming with an AI at the keyboard: paste any API key or run a local model, or let GitHub Copilot, the Claude Agent SDK or the OpenAI Agents SDK drive. It types code at human pace, announces every edit as a chapter and explains it out loud before typing, and stops the moment you start typing a question. Its changes stay marked in the editor. Missed something? Jump back to the start of an edit and watch it again. The agent waits while you look back.</p>
   <div class="cta">
     <a class="btn primary" href="#start">Get started</a>
     <a class="btn" href="https://github.com/alejandroechev/pairpilot">
       <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
       View on GitHub</a>
   </div>
-  <div class="shot"><img src="screenshots/02-typing-with-subtitles.png" alt="PairPilot: the agent typing FizzBuzz with its explanation as a subtitle over the code"></div>
+  <div class="shot"><img src="screenshots/15-chapters-changes.png" alt="PairPilot: the agent's edits as chapters on the timeline and in the Changes pane, with its changes marked in the editor"></div>
 </div></header>
 
 <section id="how"><div class="wrap">
   <h2>How it works</h2>
   <p class="sub">Most AI coding tools dump a finished diff on you. PairPilot keeps the human in the loop the way real pairing does: you watch the code being written, hear the reasoning, and steer while it happens.</p>
   <div class="grid">
-    <div class="card"><h3><svg fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M17.25 6.75 22.5 12l-5.25 5.25m-10.5 0L1.5 12l5.25-5.25m7.5-3-4.5 16.5"/></svg>Types at human pace</h3><p>The agent writes each change character by character into a shared editor, in small steps you can actually follow.</p></div>
-    <div class="card"><h3><svg fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M19.114 5.636a9 9 0 0 1 0 12.728M16.463 8.288a5.25 5.25 0 0 1 0 7.424M6.75 8.25l4.72-4.72a.75.75 0 0 1 1.28.53v15.88a.75.75 0 0 1-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.009 9.009 0 0 1 2.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75Z"/></svg>Explains out loud</h3><p>It narrates what it's doing and why, through your browser's voice, with subtitles over the code. They still show when you mute it.</p></div>
+    <div class="card"><h3><svg fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M17.25 6.75 22.5 12l-5.25 5.25m-10.5 0L1.5 12l5.25-5.25m7.5-3-4.5 16.5"/></svg>Every edit is a chapter</h3><p>A card announces each edit ("Edit 3 · fizzbuzz.js · lines 4–5 · Handle 15 first"), the editor glides to those lines, the agent explains it, then types only what actually changes, at human pace.</p></div>
+    <div class="card"><h3><svg fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M19.114 5.636a9 9 0 0 1 0 12.728M16.463 8.288a5.25 5.25 0 0 1 0 7.424M6.75 8.25l4.72-4.72a.75.75 0 0 1 1.28.53v15.88a.75.75 0 0 1-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.009 9.009 0 0 1 2.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75Z"/></svg>Explains out loud, first</h3><p>It narrates what it's about to do and why before it types, through your browser's voice (Premium voices first, with a voice lab to compare), with subtitles over the code.</p></div>
     <div class="card"><h3><svg fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M8.625 12a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0H8.25m4.125 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0H12m4.125 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0h-.375M21 12c0 4.556-4.03 8.25-9 8.25a9.764 9.764 0 0 1-2.555-.337A5.972 5.972 0 0 1 5.41 20.97a5.969 5.969 0 0 1-.474-.065 4.48 4.48 0 0 0 .978-2.025c.09-.457-.133-.901-.467-1.226C3.93 16.178 3 14.189 3 12c0-4.556 4.03-8.25 9-8.25s9 3.694 9 8.25Z"/></svg>Interrupt any time</h3><p>Your first keystroke (or dictated word) pauses it. Press Enter: it keeps what it typed so far, answers you, then finishes the step.</p></div>
-    <div class="card"><h3><svg fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M21 16.811c0 .864-.933 1.406-1.683.977l-7.108-4.061a1.125 1.125 0 0 1 0-1.954l7.108-4.061A1.125 1.125 0 0 1 21 8.689v8.122ZM11.25 16.811c0 .864-.933 1.406-1.683.977l-7.108-4.061a1.125 1.125 0 0 1 0-1.954l7.108-4.061a1.125 1.125 0 0 1 1.683.977v8.122Z"/></svg>Rewind what you missed</h3><p>A DVR-style player records the whole session. Step back a sentence, scrub at 2×–8×, or click a marker. The agent waits while you look back.</p></div>
+    <div class="card"><h3><svg fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M21 16.811c0 .864-.933 1.406-1.683.977l-7.108-4.061a1.125 1.125 0 0 1 0-1.954l7.108-4.061A1.125 1.125 0 0 1 21 8.689v8.122ZM11.25 16.811c0 .864-.933 1.406-1.683.977l-7.108-4.061a1.125 1.125 0 0 1 0-1.954l7.108-4.061a1.125 1.125 0 0 1 1.683.977v8.122Z"/></svg>Rewind what you missed</h3><p>A DVR-style player records the whole session as chapters. Go back to the start of an edit, play at 0.5×–4×, or jump from the Changes pane. The agent waits while you look back.</p></div>
     <div class="card"><h3><svg fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M15.042 21.672 13.684 16.6m0 0-2.51 2.225.569-9.47 5.227 7.917-3.286-.672ZM12 2.25V4.5m5.834.166-1.591 1.591M20.25 10.5H18M7.757 14.743l-1.59 1.59M6 10.5H3.75m4.007-4.243-1.59-1.59"/></svg>Point at code</h3><p>Select lines and they ride along with your next message as chips, even from an earlier version you rewound to.</p></div>
-    <div class="card"><h3><svg fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z"/></svg>Every change is visible</h3><p>The agent can only change files by typing them in front of you. Commands that would write files are refused before they run.</p></div>
+    <div class="card"><h3><svg fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z"/></svg>Every change is visible</h3><p>The agent can only change files by typing them in front of you, and the editor keeps them marked: gutter bars, removed lines on hover, an inline diff. Commands that would write files are refused before they run.</p></div>
     <div class="card"><h3><svg fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 12h16.5m-16.5 3.75h16.5M3.75 19.5h16.5M5.625 4.5h12.75a1.875 1.875 0 0 1 0 3.75H5.625a1.875 1.875 0 0 1 0-3.75Z"/></svg>Sessions you can come back to</h3><p>Every session is saved. Resume one tomorrow and the driver picks up the same conversation. Run several at once, each in its own tab: only the tab you're looking at speaks.</p></div>
   </div>
 </div></section>
@@ -176,15 +176,23 @@ footer .wrap{display:flex;gap:16px;flex-wrap:wrap;justify-content:space-between}
 
 <section id="tour"><div class="wrap">
   <h2>A quick tour</h2>
-  <p class="sub">The screen shows only the present: the code, the subtitles, the player and your ask box. Chat history, tool output and settings stay in panes on the right until you want them.</p>
+  <p class="sub">The screen shows the present and how it got there: one file with the agent's changes marked, the subtitles, a chapter timeline and your ask box. The Changes pane lists every edit; chat history, tool output and settings stay in panes on the right until you want them.</p>
   <div class="gallery">
+    <figure><img src="screenshots/11-edit-card.png" alt="An edit's chapter card over the editor while the agent explains it, before typing" loading="lazy"><figcaption><b>Every edit is a chapter.</b> Its card, the lines it will change outlined, the explanation first, a short countdown, then typing.</figcaption></figure>
+    <figure><img src="screenshots/12-file-switch.png" alt="The interstitial when the next edit is in another file" loading="lazy"><figcaption><b>Another file.</b> A short interstitial says where the agent goes next, and why.</figcaption></figure>
+    <figure><img src="screenshots/13-change-marks.png" alt="Change marks: a removed block's marker with the removed lines on hover" loading="lazy"><figcaption><b>Change marks.</b> Green added, amber modified, red where lines went (hover to see them), a ruler, and next / previous change.</figcaption></figure>
+    <figure><img src="screenshots/14-inline-diff.png" alt="The inline diff: replaced lines struck through above the new ones" loading="lazy"><figcaption><b>Inline diff.</b> What was there before, struck through, since the session started, your last message or this edit.</figcaption></figure>
+    <figure><img src="screenshots/15-chapters-changes.png" alt="Chapter segments on the timeline with a hover card, and the Changes pane grouped by file" loading="lazy"><figcaption><b>Chapters and Changes.</b> Hover a timeline segment for its card; click an edit in the Changes pane to watch it again.</figcaption></figure>
+    <figure><img src="screenshots/16-thinking.png" alt="The thinking card over the dimmed editor" loading="lazy"><figcaption><b>Thinking.</b> A card with a timer, what the agent just did, and its reasoning summary when the model streams one.</figcaption></figure>
+    <figure><img src="screenshots/17-ask-box.png" alt="The ask box with selection chips above a multi-line text box" loading="lazy"><figcaption><b>The ask box.</b> Grows to 8 lines (Shift+Enter for a new line); selection chips sit on their own row above it.</figcaption></figure>
+    <figure><img src="screenshots/18-voice-lab.png" alt="The voice lab in Settings: Premium and Enhanced voices first, with Play and Use" loading="lazy"><figcaption><b>Voice lab.</b> Premium and Enhanced voices first. On macOS use Chrome: Safari hides them.</figcaption></figure>
     <figure><img src="screenshots/10-sessions-home.png" alt="Sessions home: recent sessions with status badges and Resume, Open in new tab, Rename, End and Delete" loading="lazy"><figcaption><b>Sessions.</b> Your recent sessions and their status — Running, Waiting for you, Idle, Ended. Resume one, or open it in a new tab.</figcaption></figure>
     <figure><img src="screenshots/01-start.png" alt="Start screen" loading="lazy"><figcaption><b>Start.</b> Check the agent, say what to build, pick a workspace folder.</figcaption></figure>
-    <figure><img src="screenshots/03-rewound-timeline.png" alt="Rewound, with timeline markers" loading="lazy"><figcaption><b>Rewound.</b> The editor shows the code as it was. Markers on the timeline show edits, commands and your messages.</figcaption></figure>
+    <figure><img src="screenshots/03-rewound-timeline.png" alt="Rewound, with timeline markers" loading="lazy"><figcaption><b>Rewound.</b> The editor shows the code as it was, mid-edit. Markers on the timeline show commands and your messages.</figcaption></figure>
     <figure><img src="screenshots/04-selection-chips.png" alt="Selection chips in the ask box" loading="lazy"><figcaption><b>Selection chips.</b> Selected lines go with your question, including a past version ("0:06 ago").</figcaption></figure>
     <figure><img src="screenshots/06-pane-tools.png" alt="Tools pane" loading="lazy"><figcaption><b>Tools pane.</b> Terminal output and every tool call the agent made, with results.</figcaption></figure>
     <figure><img src="screenshots/05-pane-chat.png" alt="Chat pane" loading="lazy"><figcaption><b>Chat pane.</b> The full conversation, including warnings.</figcaption></figure>
-    <figure><img src="screenshots/07-pane-settings.png" alt="Settings pane" loading="lazy"><figcaption><b>Settings.</b> Voice, speech rate, mute, base typing speed, the driver, model and dictation.</figcaption></figure>
+    <figure><img src="screenshots/07-pane-settings.png" alt="Settings pane" loading="lazy"><figcaption><b>Settings.</b> Voice and the voice lab, speech rate, mute, base typing speed, the pause between edits, narrate-first, the driver, model and dictation.</figcaption></figure>
   </div>
 </div></section>
 
@@ -220,8 +228,8 @@ npm start</pre>
     <li><b>Say what to build.</b><span>For example "Build FizzBuzz in JavaScript with a node:test test, then run it". Leave the workspace empty to get a fresh folder under <code>~/PairPilotWorkspace</code>.</span></li>
     <li><b>Press Start pairing and listen.</b><span>The agent greets you, then types, explains and runs commands in small steps. It asks you at decision points.</span></li>
     <li><b>Start typing to cut in.</b><span>Your first keystroke pauses it. Press Enter to send your question; it answers, then carries on. Clear the box to resume without asking.</span></li>
-    <li><b>Rewind anything you missed.</b><span>Press <kbd>Option</kbd>+<kbd>←</kbd> to step back, then <kbd>Option</kbd>+<kbd>L</kbd> to return to live. The agent waits while you look.</span></li>
-    <li><b>Point at code.</b><span>Select lines in the editor: a chip appears in the ask box and goes with your next message.</span></li>
+    <li><b>Rewind anything you missed.</b><span>Press <kbd>Option</kbd>+<kbd>←</kbd> to go back to the start of the edit (twice: the one before), or click an edit in the Changes pane; <kbd>Option</kbd>+<kbd>L</kbd> returns to live. The agent waits while you look.</span></li>
+    <li><b>Point at code.</b><span>Select lines in the editor: a chip appears above the ask box and goes with your next message.</span></li>
   </ol>
 </div></section>
 
@@ -237,6 +245,7 @@ npm start</pre>
         <tr><td>Press Enter while it works</td><td>Interrupts. The code typed so far is kept, it answers you, then finishes</td></tr>
         <tr><td>Press Enter when it asked you something</td><td>Sends your answer</td></tr>
         <tr><td>Press Enter when it's idle</td><td>Starts a new turn in the same session</td></tr>
+        <tr><td>Press Shift+Enter</td><td>Starts a new line (the box grows to 8 lines)</td></tr>
         <tr><td>Clear the box</td><td>Resumes without sending</td></tr>
         <tr><td>Hold the mic button</td><td>Dictates into the box (Chrome). Releasing sends it</td></tr>
       </table>
@@ -245,12 +254,15 @@ npm start</pre>
       <h3 style="margin-top:0">Player shortcuts</h3>
       <table>
         <tr><th>Keys</th><th>Action</th></tr>
-        <tr><td><kbd>Option</kbd>+<kbd>←</kbd> / <kbd>→</kbd></td><td>Step back / forward one beat (hold to scrub)</td></tr>
-        <tr><td><kbd>Option</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd> / <kbd>→</kbd></td><td>2× → 4× → 8×, in reverse / forward</td></tr>
         <tr><td><kbd>Option</kbd>+<kbd>Space</kbd></td><td>Play / pause</td></tr>
+        <tr><td><kbd>Option</kbd>+<kbd>−</kbd> / <kbd>=</kbd></td><td>Slower / faster (0.5× … 4×)</td></tr>
+        <tr><td><kbd>Option</kbd>+<kbd>←</kbd></td><td>Start of this edit (twice: the edit before)</td></tr>
+        <tr><td><kbd>Option</kbd>+<kbd>→</kbd></td><td>Next edit</td></tr>
         <tr><td><kbd>Option</kbd>+<kbd>L</kbd></td><td>Back to live</td></tr>
+        <tr><td><kbd>Option</kbd>+<kbd>↓</kbd> / <kbd>↑</kbd></td><td>Next / previous change in the file</td></tr>
+        <tr><td><kbd>⌘</kbd>+<kbd>P</kbd></td><td>Open file…</td></tr>
       </table>
-      <p style="color:var(--dim);font-size:14px;margin-top:10px">Use <kbd>Alt</kbd> on Windows and Linux. The shortcuts work even while you're typing in the ask box. A beat is one sentence, edit or command. Speech plays only at 1× forward; faster or in reverse, you get subtitles only.</p>
+      <p style="color:var(--dim);font-size:14px;margin-top:10px">Use <kbd>Alt</kbd> and <kbd>Ctrl</kbd> on Windows and Linux. The shortcuts work even while you're typing in the ask box. The speed applies to replays and to the live agent; the voice follows up to 1.5×, and above that you get subtitles only.</p>
     </div>
   </div>
   <p style="margin-top:28px">The full guide, covering subtitles, selection chips, panes, environment variables and the architecture, is in the <a href="https://github.com/alejandroechev/pairpilot#readme">README</a>.</p>
@@ -261,7 +273,7 @@ npm start</pre>
   <p class="sub">PairPilot is built so that nothing happens behind your back.</p>
   <div class="grid">
     <div class="card"><h3>Changes are typed, not scripted</h3><p>Files change only through the agent's typing tools. <code>run_command</code> refuses file-writing commands (<code>rm</code>, <code>mv</code>, <code>sed -i</code>, <code>&gt;</code> redirections, …) without running them. Any file a command changes anyway is flagged with a warning.</p></div>
-    <div class="card"><h3>Rewind holds the agent</h3><p>While you're paused or behind live, nothing new happens: no command starts, no file is written, and no result goes back to the agent. That includes its own file reads.</p></div>
+    <div class="card"><h3>Rewind holds the agent</h3><p>While you're paused or behind live, nothing new happens: no command starts, no file is written, no edit's card or countdown begins, and no result goes back to the agent. That includes its own file reads.</p></div>
     <div class="card"><h3>Read-only built-ins</h3><p>Besides its own tools, the agent can only <code>view</code>, <code>glob</code> and <code>grep</code> (Claude: <code>Read</code>, <code>Glob</code>, <code>Grep</code>), on every backend. Paths are confined to the workspace folder.</p></div>
     <div class="card"><h3>Not a sandbox</h3><p>Commands run on your machine with a 120 s timeout. You hear each one before it runs and can interrupt. Use a disposable folder for experiments.</p></div>
   </div>
