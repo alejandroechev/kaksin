@@ -447,7 +447,10 @@ export class ToolHost {
     const { pauseMs, narrateFirst } = this.editPacing();
     const prev = this.lastEditPath;
     if (prev !== null && prev !== e.rel && pauseMs > 0) {
-      const shown = await this.atLive("step", run.signal, () => ui.broadcast({ type: "file_switch", from: prev, to: e.rel, newFile: e.card.op === "create", why: e.card.why }));
+      const shown = await this.atLive("step", run.signal, () => {
+        ui.broadcast({ type: "file_switch", from: prev, to: e.rel, newFile: e.card.op === "create", why: e.card.why });
+        ui.setStatus("typing");
+      });
       if (!shown) return null;
       await gatedSleep(clock, gate, pauseMs, run.signal);
       if (run.signal.aborted) {

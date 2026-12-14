@@ -520,7 +520,7 @@ function render(): void {
   }
 
   // Thinking: a centred card over the dimmed editor, with a timer.
-  const thinking = thinkingCard({ status: state.status, behind: v.behind, since: state.thinkingSince, now: performance.now(), lastAction: state.lastAction, reasoning: state.reasoning });
+  const thinking = overlay ? null : thinkingCard({ status: state.status, behind: v.behind, since: state.thinkingSince, now: performance.now(), lastAction: state.lastAction, reasoning: state.reasoning });
   $("thinking-card").hidden = !thinking;
   $("topline").hidden = !thinking;
   $("editor-area").classList.toggle("thinking", !!thinking);
