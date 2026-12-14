@@ -117,8 +117,8 @@ test("two sessions run at once in two tabs, isolated: typing or rewinding in one
   expect(idB).not.toBe(idA);
   await expect(b).toHaveTitle(/^Session two: FizzBuzz again · Running — PairPilot$/);
   await expect(a).toHaveTitle(/^Session one: FizzBuzz · Running — PairPilot$/);
-  await expect(b.locator('.tab[data-path="fizzbuzz.js"]')).toHaveAttribute("data-marker", "typing", { timeout: 20_000 });
-  await expect(a.locator('.tab[data-path="fizzbuzz.js"]')).toHaveAttribute("data-marker", "typing", { timeout: 20_000 });
+  await expect(b.locator("#fh-marker")).toHaveAttribute("data-marker", "typing", { timeout: 20_000 });
+  await expect(a.locator("#fh-marker")).toHaveAttribute("data-marker", "typing", { timeout: 20_000 });
 
   // Typing in A's ask box pauses A only.
   await a.locator("#ask-input").fill("wait");
@@ -130,12 +130,14 @@ test("two sessions run at once in two tabs, isolated: typing or rewinding in one
 
   // Rewinding B holds B only.
   await b.locator("#ask-input").focus();
+  await b.keyboard.press("Alt+Space");
   await b.keyboard.press("Alt+ArrowLeft");
   await expect(b.locator("#behind-chip")).toBeVisible();
   const behind = (await b.evaluate(() => (window as unknown as { __pairpilot: { view(): { live: number } } }).__pairpilot.view().live)) as number;
   expect(await grows(a)).toBe(true);
   await b.keyboard.press("Alt+KeyL");
   await expect(b.locator("#behind-chip")).toBeHidden();
+  await expect(b.locator("#player-status")).not.toHaveText("Paused");
   expect(behind).toBeGreaterThan(0);
 
   // B loses focus: it stops speaking (subtitles only); A keeps its voice.
@@ -178,7 +180,7 @@ test("two sessions run at once in two tabs, isolated: typing or rewinding in one
   await b.close();
 });
 
-test("a server restart: both sessions still listed (Ended) and resumable — transcript, tabs and the conversation continue", async ({ context }) => {
+test("a server restart: both sessions still listed (Ended) and resumable — transcript, files and the conversation continue", async ({ context }) => {
   await stopServer();
   const files = await fs.readdir(path.join(HOME, ".pairpilot", "sessions"));
   expect(files.filter((f) => f.endsWith(".json")).length).toBe(2);
@@ -196,9 +198,12 @@ test("a server restart: both sessions still listed (Ended) and resumable — tra
   await expect(page).toHaveURL(/\/s\/[\w-]+$/);
   await expect(page).toHaveTitle(/^FizzBuzz kata · Ended — PairPilot$/);
   await expect(page.locator("#resumed-note")).toHaveText("Resumed — earlier history is in Chat");
-  // The files come back as tabs; the timeline starts empty.
-  await expect(page.locator('.tab[data-path="fizzbuzz.js"]')).toBeVisible();
+  // Its file comes back in the editor (the others in the quick switcher); the timeline starts empty.
+  await expect(page.locator("#fh-path")).toHaveText("fizzbuzz.js");
   await expect.poll(() => editorText(page)).toContain("require.main === module");
+  await page.keyboard.press("ControlOrMeta+KeyP");
+  await expect(page.locator('.qo-item[data-path="fizzbuzz.js"]')).toBeVisible();
+  await page.keyboard.press("Escape");
   await page.locator("#resumed-note").click();
   await expect(page.locator("#pane")).toHaveAttribute("data-pane", "chat");
   await expect(page.locator("#transcript")).toContainText("Hi! I'll drive.");
@@ -210,8 +215,8 @@ test("a server restart: both sessions still listed (Ended) and resumable — tra
   await expect(page.locator("#transcript")).toContainText("Resumed with fake-driver");
   await expect(page).toHaveTitle(/^FizzBuzz kata · (Idle|Running) — PairPilot$/);
 
-  // The switcher in the ⋯ menu lists the other session.
-  await page.locator("#menu-btn").click();
+  // The Sessions menu in the header lists the other session.
+  await page.locator("#sessions-btn").click();
   await expect(page.locator(".switch-session.current")).toContainText("FizzBuzz kata (this one)");
   await page.locator(".switch-session:not(.current)", { hasText: "Session two" }).click();
   await expect(page).toHaveTitle(/^Session two: FizzBuzz again · Ended — PairPilot$/);
@@ -219,7 +224,7 @@ test("a server restart: both sessions still listed (Ended) and resumable — tra
 
   // Delete (with a confirmation); the workspace stays on disk.
   const ws2 = (await page.locator("#workspace-path").getAttribute("title"))!;
-  await page.locator("#menu-btn").click();
+  await page.locator("#sessions-btn").click();
   await page.locator("#all-sessions").click();
   await expect(page.locator("#home")).toBeVisible();
   await row(page, "Session two").locator(".s-delete").click();

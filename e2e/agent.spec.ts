@@ -51,7 +51,7 @@ async function newSessionScreen(page: Page) {
   await expect(page.locator("#home:visible, #start-screen:visible, #ask-input:visible").first()).toBeVisible();
   if (await page.locator("#home").isVisible()) await page.locator("#home-new").click();
   else if (await page.locator("#start-screen").isHidden()) {
-    await page.locator("#menu-btn").click();
+    await page.locator("#sessions-btn").click();
     await page.locator("#new-session").click();
   }
   await expect(page.locator("#start-screen")).toBeVisible();

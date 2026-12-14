@@ -3,7 +3,7 @@
  * - SpeechRecognition: driven from tests via window.__speech.say(text)
  * - speechSynthesis: "speaks" each utterance for a short time, then fires end
  */
-export function installSpeechMocks(opts: { msPerChar?: number; removeRecognition?: boolean } = {}): void {
+export function installSpeechMocks(opts: { msPerChar?: number; removeRecognition?: boolean; voices?: Array<{ name: string; lang: string; voiceURI?: string; localService?: boolean }> } = {}): void {
   type Res = { isFinal: boolean; 0: { transcript: string }; length: number };
   type Utt = { text: string; rate: number; voice: unknown; lang: string; onstart?: (e: unknown) => void; onend?: (e: unknown) => void; onerror?: (e: unknown) => void };
   const msPerChar = opts.msPerChar ?? 8;
@@ -36,6 +36,8 @@ export function installSpeechMocks(opts: { msPerChar?: number; removeRecognition
     active: null as FakeRecognition | null,
     starts: 0,
     spoken: [] as string[],
+    /** Every utterance with its voice and rate. */
+    utterances: [] as Array<{ text: string; voice: string | null; rate: number }>,
     cancels: 0,
     /** Simulate the navigator saying `text` (interim, then final). */
     say(text: string, final = true) {
@@ -61,10 +63,11 @@ export function installSpeechMocks(opts: { msPerChar?: number; removeRecognition
     _q: [] as Utt[],
     _cur: null as Utt | null,
     _timer: 0 as unknown as ReturnType<typeof setTimeout>,
-    getVoices: () => [
-      { name: "Samantha", lang: "en-US", default: true, localService: true, voiceURI: "Samantha" },
-      { name: "Daniel", lang: "en-GB", default: false, localService: true, voiceURI: "Daniel" },
-    ],
+    getVoices: () =>
+      (opts.voices ?? [
+        { name: "Samantha", lang: "en-US", localService: true, voiceURI: "Samantha" },
+        { name: "Daniel", lang: "en-GB", localService: true, voiceURI: "Daniel" },
+      ]).map((v, i) => ({ default: i === 0, localService: true, voiceURI: v.name, ...v })),
     speak(u: Utt) {
       synth._q.push(u);
       if (!synth._cur) synth._next();
@@ -79,6 +82,7 @@ export function installSpeechMocks(opts: { msPerChar?: number; removeRecognition
       synth.speaking = true;
       synth._cur = u;
       speech.spoken.push(u.text);
+      speech.utterances.push({ text: u.text, voice: (u.voice as { name?: string } | null)?.name ?? null, rate: u.rate });
       setTimeout(() => u.onstart?.({}), 5);
       const finish = () => {
         if (synth._cur !== u) return;

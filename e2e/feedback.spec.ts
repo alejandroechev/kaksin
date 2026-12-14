@@ -1,0 +1,388 @@
+/**
+ * Feedback round 1: edit transitions, change marks, chapters and the Changes pane,
+ * minimal retyping, the controls' speeds, the thinking card, the ask box and voices.
+ */
+import fs from "node:fs/promises";
+import path from "node:path";
+import { test, expect, type Page } from "@playwright/test";
+import { installSpeechMocks } from "./speechMocks";
+import { FAKE_TEST } from "../src/server/agent/fakeAgent";
+
+const WS_ROOT = path.resolve(".test-workspaces/e2e");
+const SHOTS = path.resolve("docs/screenshots");
+
+type View = { behind: boolean; position: number; live: number; paused: boolean; chapters: Array<{ t: number; n: number; card: { title: string } }> };
+type Hooks = { __pairpilot: { editorText(): string; view(): View; changes(): Array<{ kind: string; start: number }> } };
+const editorText = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__pairpilot.editorText());
+const playerView = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__pairpilot.view());
+const spoken = (page: Page) => page.evaluate(() => (window as unknown as { __speech: { spoken: string[] } }).__speech.spoken);
+const utterances = (page: Page) => page.evaluate(() => (window as unknown as { __speech: { utterances: Array<{ text: string; voice: string | null; rate: number }> } }).__speech.utterances);
+const readDisk = (file: string) => fs.readFile(file, "utf8").catch(() => null);
+const status = (page: Page) => page.locator("#player-status");
+const ask = (page: Page) => page.locator("#ask-input");
+
+async function freshWorkspace(name: string): Promise<string> {
+  const dir = path.join(WS_ROOT, `${name}-${Date.now()}`);
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(path.join(dir, "package.json"), '{ "type": "commonjs" }\n');
+  return dir;
+}
+
+type Voice = { name: string; lang: string; voiceURI?: string };
+async function startSession(page: Page, workspace: string, opts: { cps?: number; msPerChar?: number; voices?: Voice[] } = {}) {
+  await page.addInitScript(installSpeechMocks, { msPerChar: opts.msPerChar ?? 8, ...(opts.voices ? { voices: opts.voices } : {}) });
+  await page.goto("/");
+  await expect(page.locator("#home:visible, #start-screen:visible").first()).toBeVisible();
+  if (await page.locator("#home").isVisible()) await page.locator("#home-new").click();
+  await expect(page.locator("#start-screen")).toBeVisible();
+  await page.locator("#task").fill("Build FizzBuzz in JavaScript and run it");
+  await page.locator("#speed").evaluate((el, v) => {
+    const input = el as HTMLInputElement;
+    input.value = String(v);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }, opts.cps ?? 60);
+  await page.locator("#workspace-input").fill(workspace);
+  await page.locator("#start-btn").click();
+  await expect(page.locator("#start-screen")).toBeHidden();
+}
+
+async function send(page: Page, text: string) {
+  await ask(page).fill(text);
+  await ask(page).press("Enter");
+}
+
+/** The scripted session up to idle: FizzBuzz written, the runner added and run. */
+async function scriptedToIdle(page: Page) {
+  await expect(page.locator("#subtitle")).toHaveAttribute("data-role", "question", { timeout: 40_000 });
+  await send(page, "yes add the runner");
+  await expect(status(page)).toHaveText("1× · Idle", { timeout: 40_000 });
+}
+
+/** Frames the server sent this page (for counting what was typed). */
+function recordFrames(page: Page): Array<{ type: string; [k: string]: unknown }> {
+  const frames: Array<{ type: string; [k: string]: unknown }> = [];
+  page.on("websocket", (ws) => ws.on("framereceived", (f) => typeof f.payload === "string" && frames.push(JSON.parse(f.payload))));
+  return frames;
+}
+
+test.describe.configure({ mode: "serial" });
+
+test("edit transitions: the card, the narration in full before typing, the countdown, and the file-switch interstitial", async ({ page }) => {
+  const ws = await freshWorkspace("transitions");
+  await startSession(page, ws, { cps: 60, msPerChar: 12 });
+
+  // The card slides in; the narration plays in full while nothing is typed yet.
+  const card = page.locator("#edit-card");
+  await expect(card).toHaveClass(/show/, { timeout: 20_000 });
+  await expect(page.locator("#ec-heading")).toHaveText("Edit 1 of 1 · fizzbuzz.js · new file");
+  await expect(page.locator("#ec-title")).toHaveText("Write fizzbuzz");
+  await expect(page.locator("#fh-title")).toHaveText("· Write fizzbuzz");
+  await expect.poll(async () => (await spoken(page)).includes("I'm writing the fizzbuzz function.")).toBe(true);
+  expect(await editorText(page)).toBe("");
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: path.join(SHOTS, "11-edit-card.png") });
+  // Then the countdown ring runs, still before any typing.
+  await expect(card).toHaveAttribute("data-counting", "true", { timeout: 15_000 });
+  expect(await spoken(page)).toContain("It loops from one to n and checks fifteen first, so FizzBuzz wins over Fizz and Buzz.");
+  expect(await editorText(page)).toBe("");
+  // Typing starts and the card goes away.
+  await expect.poll(async () => (await editorText(page)).length, { timeout: 15_000 }).toBeGreaterThan(0);
+  await expect(card).not.toHaveClass(/show/);
+
+  await scriptedToIdle(page);
+  // The next edit is in another file: the interstitial, then its card.
+  await send(page, "please add a test");
+  const sw = page.locator("#file-switch");
+  await expect(sw).toHaveClass(/show/, { timeout: 15_000 });
+  await expect(page.locator("#fs-from")).toHaveText("fizzbuzz.js");
+  await expect(page.locator("#fs-to")).toHaveText("→ fizzbuzz.test.js · new file");
+  await expect(page.locator("#fs-why")).toHaveText("“Now a small test so we can prove it works.”");
+  await page.waitForTimeout(350);
+  await page.screenshot({ path: path.join(SHOTS, "12-file-switch.png") });
+  await expect(page.locator("#ec-heading")).toHaveText("Edit 3 of 3 · fizzbuzz.test.js · new file", { timeout: 10_000 });
+  await expect.poll(() => readDisk(path.join(ws, "fizzbuzz.test.js")), { timeout: 30_000 }).toBe(FAKE_TEST);
+
+  // Rewinding replays the beats: the start of this edit shows its card again.
+  await page.keyboard.press("Alt+Space");
+  await page.keyboard.press("Alt+ArrowLeft");
+  await expect(page.locator("#behind-chip")).toBeVisible();
+  await expect(card).toHaveClass(/show/);
+  await expect(page.locator("#ec-title")).toHaveText("A first test");
+  await page.keyboard.press("Alt+KeyL");
+
+  // Settings: no pause between edits and narration during typing.
+  await page.locator('.rail-btn[data-pane="settings"]').click();
+  await page.locator("#edit-pause").evaluate((el) => {
+    (el as HTMLInputElement).value = "0";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await expect(page.locator("#edit-pause-label")).toHaveText("0.0 s");
+  await page.locator("#narrate-btn").click();
+  await expect(page.locator("#narrate-btn")).toHaveAttribute("aria-pressed", "false");
+  await expect(status(page)).toHaveText("1× · Idle", { timeout: 20_000 });
+  await send(page, "rename n");
+  // The narration now runs while it types: the code changes under the subtitle.
+  await expect
+    .poll(async () => (await page.locator("#subtitle").textContent())?.includes("Renaming n to count") && (await editorText(page)).includes("count"), { timeout: 20_000, intervals: [50] })
+    .toBe(true);
+  await expect(card).not.toHaveAttribute("data-counting", "true");
+  // Back to the defaults (new sessions take the latest settings).
+  await page.locator("#edit-pause").evaluate((el) => {
+    (el as HTMLInputElement).value = "1.2";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await page.locator("#narrate-btn").click();
+  await expect(page.locator("#narrate-btn")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("change marks: added, modified and removed lines against a chosen baseline; inline diff; next change; the ruler", async ({ page }) => {
+  const ws = await freshWorkspace("marks");
+  await startSession(page, ws, { cps: 80 });
+  await scriptedToIdle(page);
+  await page.locator('.rail-btn[data-pane="changes"]').click();
+  await expect(page.locator("#pane")).toBeHidden();
+
+  // Since the session started, the new file is all added.
+  await expect(page.locator("#chg-counts")).toHaveText(/^\+\d+ −0 ~0 since session start$/);
+  await expect(page.locator(".pp-gutter-add").first()).toBeVisible();
+  await expect(page.locator(".ruler-tick.add")).toHaveCount(1);
+
+  await send(page, "rename n");
+  await expect.poll(() => readDisk(path.join(ws, "fizzbuzz.js")), { timeout: 20_000 }).toContain("function fizzbuzz(count)");
+  await expect(status(page)).toHaveText("1× · Idle", { timeout: 20_000 });
+  // This edit only: two modified lines (amber bars, a faint tint).
+  await page.locator("#chg-baseline").selectOption("edit");
+  await expect(page.locator("#chg-counts")).toHaveText("+0 −0 ~2 in this edit");
+  await expect(page.locator(".cm-line.pp-chg-mod")).toHaveCount(2);
+  await expect(page.locator(".pp-gutter-mod")).toHaveCount(2);
+  // Since my last message: the same two lines.
+  await page.locator("#chg-baseline").selectOption("message");
+  await expect(page.locator("#chg-counts")).toHaveText("+0 −0 ~2 since your last message");
+  // The inline diff shows the old lines struck through, between the current ones.
+  await page.locator('.seg-btn[data-view="diff"]').click();
+  await expect(page.locator(".pp-diff-del-line")).toHaveText(["function fizzbuzz(n) {", "  for (let i = 1; i <= n; i++) {"]);
+  await page.screenshot({ path: path.join(SHOTS, "14-inline-diff.png") });
+  await page.locator('.seg-btn[data-view="off"]').click();
+  await expect(page.locator(".pp-gutter-mark")).toHaveCount(0);
+  await expect(page.locator(".pp-diff-del-line")).toHaveCount(0);
+  await page.locator('.seg-btn[data-view="marks"]').click();
+
+  // A removal: a red marker whose hover shows the removed text.
+  await send(page, "remove the runner");
+  await expect.poll(() => readDisk(path.join(ws, "fizzbuzz.js")), { timeout: 20_000 }).not.toContain("require.main");
+  await expect(status(page)).toHaveText("1× · Idle", { timeout: 20_000 });
+  await page.locator("#chg-baseline").selectOption("edit");
+  const del = page.locator(".pp-gutter-del");
+  await expect(del).toHaveCount(1);
+  await del.hover();
+  await expect(page.locator(".pp-del-tip")).toBeVisible();
+  await expect(page.locator(".pp-del-tip")).toContainText("if (require.main === module) {");
+  await expect(page.locator(".ruler-tick.del")).toHaveCount(1);
+  await page.screenshot({ path: path.join(SHOTS, "13-change-marks.png") });
+  await page.locator('.seg-btn[data-view="diff"]').click();
+  await expect(page.locator(".pp-diff-del-line").filter({ hasText: "console.log(fizzbuzz(15)" })).toHaveCount(1);
+  await page.locator('.seg-btn[data-view="marks"]').click();
+
+  // Since the session started, then next / previous change (Option+↓ / ↑ and the button).
+  await page.locator("#chg-baseline").selectOption("session");
+  await ask(page).focus();
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect(page.locator(".cm-line.pp-flash")).toHaveCount(1);
+  await page.locator("#chg-next").click();
+  await expect(page.locator(".cm-line.pp-flash")).toHaveCount(1);
+
+  // A reload keeps the baseline (the server remembers each file before its first edit).
+  await page.reload();
+  await page.keyboard.press("ControlOrMeta+KeyP");
+  await page.locator("#qo-input").fill("fizzbuzz.js");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#fh-path")).toHaveText("fizzbuzz.js");
+  await expect(page.locator("#chg-counts")).toHaveText(/^\+\d+ −0 ~0 since session start$/);
+  await expect(page.locator(".pp-gutter-add").first()).toBeVisible();
+});
+
+test("chapters on the timeline and the Changes pane; one file header with the edit and its title", async ({ page }) => {
+  const ws = await freshWorkspace("chapters");
+  await startSession(page, ws, { cps: 80 });
+  await scriptedToIdle(page);
+  await send(page, "please add a test");
+  await expect.poll(() => readDisk(path.join(ws, "fizzbuzz.test.js")), { timeout: 30_000 }).toBe(FAKE_TEST);
+  await expect(status(page)).toHaveText("1× · Idle", { timeout: 20_000 });
+
+  // The timeline: a lead-in, then one segment per edit; hovering one shows its chapter card.
+  await expect(page.locator(".tl-seg[data-index]")).toHaveCount(4);
+  await page.locator('.tl-seg[data-index="1"]').hover();
+  const tip = page.locator("#chap-tip");
+  await expect(tip).toBeVisible();
+  await expect(tip).toContainText("edit 2");
+  await expect(tip).toContainText("Add a runner");
+  await expect(tip).toContainText("fizzbuzz.js");
+  await expect(tip.locator(".ct-preview")).toContainText("+ if (require.main === module) {");
+
+  // The Changes pane: grouped by file with +/− totals; the current edit highlighted with its diff.
+  await expect(page.locator("#pane")).toHaveAttribute("data-pane", "changes");
+  await expect(page.locator("#changes-head")).toHaveText("3 edits · 2 files");
+  await expect(page.locator(".fgroup")).toHaveCount(2);
+  await expect(page.locator('.fgroup[data-path="fizzbuzz.js"] .edit-row')).toHaveText([/1\. Write fizzbuzz/, /2\. Add a runner/]);
+  await expect(page.locator('.fgroup[data-path="fizzbuzz.js"] .fg-cnt')).toHaveText(/^\+1\d −0$/);
+  await expect(page.locator(".edit-row.cur")).toContainText("3. A first test");
+  await expect(page.locator(".edit-row.cur .er-peek")).toContainText('+ const test = require("node:test");');
+  await page.screenshot({ path: path.join(SHOTS, "15-chapters-changes.png") });
+  await page.locator(".tl-seg").first().hover();
+
+  // Clicking an edit seeks there (paused): behind live, the header names the edit and its title.
+  await page.keyboard.press("Alt+Space");
+  await page.locator(".edit-row", { hasText: "1. Write fizzbuzz" }).click();
+  await expect(page.locator("#behind-chip")).toBeVisible();
+  await expect(page.locator("#fh-path")).toHaveText("fizzbuzz.js");
+  await expect(page.locator("#fh-edit")).toHaveText("· edit 1 of 3");
+  await expect(page.locator("#fh-title")).toHaveText("· Write fizzbuzz");
+  await expect(page.locator(".edit-row.cur")).toContainText("1. Write fizzbuzz");
+  await page.keyboard.press("Alt+KeyL");
+  // A file group collapses.
+  await page.locator('.fgroup[data-path="fizzbuzz.js"] > summary').click();
+  await expect(page.locator('.fgroup[data-path="fizzbuzz.js"] .edit-row').first()).toBeHidden();
+
+  // The sessions switcher and New session are in the header.
+  await page.locator("#sessions-btn").click();
+  await expect(page.locator(".switch-session.current")).toBeVisible();
+  await expect(page.locator("#new-session")).toBeVisible();
+  await page.keyboard.press("Escape");
+});
+
+test("a replacement types only what differs: the unchanged lines never move, and the file ends identical", async ({ page }) => {
+  const frames = recordFrames(page);
+  const ws = await freshWorkspace("minimal");
+  await startSession(page, ws, { cps: 60 });
+  await scriptedToIdle(page);
+  const before = (await readDisk(path.join(ws, "fizzbuzz.js")))!;
+  const from = frames.length;
+  await send(page, "rename n");
+  await expect.poll(() => readDisk(path.join(ws, "fizzbuzz.js")), { timeout: 20_000 }).toContain("function fizzbuzz(count)");
+  const edit = frames.slice(from);
+  const typed = edit.filter((f) => f.type === "editor_insert").map((f) => f.text as string).join("");
+  const erased = edit.filter((f) => f.type === "editor_delete").reduce((n, f) => n + (f.to as number) - (f.from as number), 0);
+  expect(typed).toBe("countcount");
+  expect(erased).toBe(2);
+  const card = edit.find((f) => f.type === "edit_card")!.card as { typeChars: number; eraseChars: number; fullChars: number; fromLine: number; toLine: number };
+  expect(card).toMatchObject({ typeChars: 10, eraseChars: 2, fromLine: 1, toLine: 3 });
+  expect(card.fullChars).toBeGreaterThan(100);
+  expect(await readDisk(path.join(ws, "fizzbuzz.js"))).toBe(before.replace("function fizzbuzz(n) {", "function fizzbuzz(count) {").replace("i <= n;", "i <= count;"));
+});
+
+test("speeds: the voice follows up to 1.5×; above that the driver goes on with subtitles only", async ({ page }) => {
+  const ws = await freshWorkspace("speeds");
+  await startSession(page, ws, { cps: 80 });
+  await scriptedToIdle(page);
+  await page.locator("#pp-faster").click();
+  await page.locator("#pp-faster").click();
+  await expect(page.locator("#pp-speed")).toHaveText("1.5×");
+  await send(page, "hello there");
+  await expect(page.locator("#transcript")).toContainText("You said: hello there.", { timeout: 15_000 });
+  await expect.poll(async () => (await utterances(page)).find((u) => u.text.startsWith("You said: hello there"))?.rate).toBe(1.5);
+  await expect(status(page)).toHaveText("1.5× · Idle", { timeout: 15_000 });
+  await page.keyboard.press("Alt+Equal");
+  await expect(page.locator("#pp-speed")).toHaveText("2×");
+  await send(page, "hello again");
+  await expect(page.locator("#transcript")).toContainText("You said: hello again.", { timeout: 15_000 });
+  await expect(status(page)).toHaveText("2× · Idle", { timeout: 15_000 });
+  expect((await spoken(page)).some((s) => s.startsWith("You said: hello again"))).toBe(false);
+  // The speed is the session's: it survives a reload.
+  await page.reload();
+  await expect(page.locator("#pp-speed")).toHaveText("2×");
+  await page.locator("#pp-slower").click();
+  await page.locator("#pp-slower").click();
+  await page.locator("#pp-slower").click();
+  await expect(page.locator("#pp-speed")).toHaveText("1×");
+});
+
+test("thinking: a centred card over the dimmed editor, with a timer, the last action and the reasoning summary", async ({ page }) => {
+  const ws = await freshWorkspace("thinking");
+  await startSession(page, ws, { cps: 80 });
+  await scriptedToIdle(page);
+  await send(page, "think about the edge cases");
+  const card = page.locator("#thinking-card");
+  await expect(card).toBeVisible({ timeout: 5_000 });
+  await expect(card).toContainText("Thinking");
+  await expect(page.locator("#tc-time")).toHaveText(/^0:0\d$/);
+  await expect(page.locator("#tc-reasoning")).toHaveText("“Deciding how to cover the edge cases…”");
+  await expect(page.locator("#tc-after")).toHaveText(/^after: /);
+  await expect(page.locator("#editor-area")).toHaveClass(/thinking/);
+  await expect(page.locator("#topline")).toBeVisible();
+  await page.screenshot({ path: path.join(SHOTS, "16-thinking.png") });
+  await expect(page.locator("#transcript")).toContainText("I thought about it", { timeout: 15_000 });
+  await expect(card).toBeHidden();
+});
+
+test("the ask box grows from 3 to 8 lines, Shift+Enter adds a line, chips sit on their own row above it", async ({ page }) => {
+  const ws = await freshWorkspace("askbox");
+  await startSession(page, ws, { cps: 80 });
+  await scriptedToIdle(page);
+  const box = ask(page);
+  await expect(box).toHaveAttribute("rows", "3");
+  const h3 = (await box.boundingBox())!.height;
+  await box.focus();
+  await page.keyboard.type("first line");
+  for (let i = 2; i <= 6; i++) {
+    await page.keyboard.press("Shift+Enter");
+    await page.keyboard.type(`line ${i}`);
+  }
+  await expect(box).toHaveValue("first line\nline 2\nline 3\nline 4\nline 5\nline 6");
+  await expect(box).toHaveAttribute("rows", "6");
+  expect((await box.boundingBox())!.height).toBeGreaterThan(h3 + 40);
+  for (let i = 7; i <= 11; i++) {
+    await page.keyboard.press("Shift+Enter");
+    await page.keyboard.type(`line ${i}`);
+  }
+  await expect(box).toHaveAttribute("rows", "8");
+  // Selections become chips on a row above the text box.
+  await page.locator(".cm-line").nth(1).dblclick();
+  await expect(page.locator(".sel-chip")).toHaveCount(1);
+  await page.locator(".cm-line").nth(3).dblclick();
+  await expect(page.locator(".sel-chip")).toHaveCount(2);
+  const chip = (await page.locator(".sel-chip").first().boundingBox())!;
+  const ta = (await box.boundingBox())!;
+  expect(chip.y + chip.height).toBeLessThanOrEqual(ta.y);
+  await page.screenshot({ path: path.join(SHOTS, "17-ask-box.png") });
+  await box.press("Enter");
+  await expect(box).toHaveValue("");
+  await expect(box).toHaveAttribute("rows", "3");
+  await expect(page.locator(".sel-chip")).toHaveCount(0);
+  await page.locator('.rail-btn[data-pane="chat"]').click();
+  await expect(page.locator(".msg.navigator").last()).toContainText("line 11");
+});
+
+test("voices: Premium and Enhanced first, a voice lab to compare them, and the choice remembered", async ({ page }) => {
+  const voices: Voice[] = [
+    { name: "Samantha", lang: "en-US" },
+    { name: "Daniel", lang: "en-GB" },
+    { name: "Zoe (Enhanced)", lang: "en-US" },
+    { name: "Evan", lang: "en-US", voiceURI: "com.apple.voice.premium.en-US.Evan" },
+    { name: "Ava (Premium)", lang: "en-US" },
+    { name: "Bad News", lang: "en-US" },
+  ];
+  const ws = await freshWorkspace("voices");
+  await startSession(page, ws, { cps: 80, voices });
+  await scriptedToIdle(page);
+  await page.locator('.rail-btn[data-pane="settings"]').click();
+  await expect(page.locator("#voice-select option")).toHaveText(["Ava · Premium (en-US)", "Evan · Premium (en-US)", "Zoe · Enhanced (en-US)", "Daniel (en-GB)", "Samantha (en-US)"]);
+  await expect(page.locator("#voice-select")).toHaveValue("Ava (Premium)");
+
+  // The voice lab plays the sample in each voice.
+  await page.locator("#voice-lab > summary").click();
+  await expect(page.locator(".lab-voice")).toHaveCount(5);
+  await expect(page.locator('.lab-voice[data-voice="Zoe (Enhanced)"] .badge-q')).toHaveText("Enhanced");
+  await page.locator("#lab-text").fill("Testing this voice.");
+  await page.locator('.lab-voice[data-voice="Zoe (Enhanced)"] .lab-play').click();
+  await expect.poll(async () => (await utterances(page)).at(-1)).toMatchObject({ text: "Testing this voice.", voice: "Zoe (Enhanced)" });
+  await page.screenshot({ path: path.join(SHOTS, "18-voice-lab.png") });
+  await page.locator('.lab-voice[data-voice="Zoe (Enhanced)"] .lab-use').click();
+  await expect(page.locator("#voice-select")).toHaveValue("Zoe (Enhanced)");
+
+  // The choice is remembered and the driver speaks with it.
+  await page.reload();
+  if (await page.locator("#pane-settings").isHidden()) await page.locator('.rail-btn[data-pane="settings"]').click();
+  await expect(page.locator("#voice-select")).toHaveValue("Zoe (Enhanced)");
+  await send(page, "hello voice");
+  await expect.poll(async () => (await utterances(page)).find((u) => u.text.startsWith("You said: hello voice"))?.voice, { timeout: 15_000 }).toBe("Zoe (Enhanced)");
+});
