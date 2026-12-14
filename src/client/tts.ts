@@ -54,9 +54,25 @@ export class Speaker {
     return this.supported ? window.speechSynthesis.getVoices() : [];
   }
 
+  /** Faster than the voice can follow (above 1.5×): subtitles only. */
+  private get silenced(): boolean {
+    return voiceRate(this.rate, this.speed) === null;
+  }
+
+  /**
+   * The player's speed. Crossing above 1.5× silences the voice at once: the sentence
+   * playing (or parked) and those queued are cut and reported done, so the driver goes on.
+   */
+  setSpeed(speed: number): void {
+    this.speed = speed;
+    if (!this.silenced) return;
+    this.cancelReplay();
+    for (const id of this.cancel()) this.cb.onDone(id);
+  }
+
   speak(id: string, text: string): void {
     const sentences = splitSentences(text);
-    if (!this.supported || sentences.length === 0) {
+    if (!this.supported || sentences.length === 0 || this.silenced) {
       this.cb.onDone(id);
       return;
     }
@@ -139,9 +155,9 @@ export class Speaker {
     return true;
   }
 
-  /** Stops a voice-lab sample. */
+  /** Stops a voice-lab sample (the live voice is parked while one plays). */
   stopSample(): void {
-    if (this.supported && this.parked) window.speechSynthesis.cancel();
+    if (this.supported) window.speechSynthesis.cancel();
   }
 
   private next(): void {
@@ -158,7 +174,8 @@ export class Speaker {
     const item = this.current;
     if (!item || this.parked) return;
     const sentence = item.sentences[item.index];
-    if (sentence === undefined) {
+    // Above 1.5× (set while it was parked, say) nothing more is spoken.
+    if (sentence === undefined || this.silenced) {
       this.finishCurrent(true);
       this.next();
       return;

@@ -6,7 +6,7 @@
  * holds its gate at once and answers `rewind_ready` only when no save or command
  * is in flight, so disk never changes while I look at the past. DOM-free.
  */
-import { Playback, Timeline, nextChapter, restartTarget, stepSpeed, type Chapter, type CommandState, type FileVersion, type Overlay, type Subtitle, type TimelineDoc, type TimelineMarker } from "../shared/timeline";
+import { Playback, Timeline, applyEditorEvent, nextChapter, restartTarget, stepSpeed, type Chapter, type CommandState, type FileVersion, type EditorInput, type Overlay, type Subtitle, type TimelineDoc, type TimelineMarker } from "../shared/timeline";
 import { chipLabel, lineCount, withContext, type SelectionChip, type ViewingContext } from "../shared/context";
 import { MAX_VOICE_SPEED, type AgentStatus, type ServerMessage } from "../shared/protocol";
 
@@ -74,6 +74,26 @@ interface PendingNav {
   actions: Array<() => void>;
 }
 
+type EditorFrame = Extract<ServerMessage, { type: "editor_open" | "editor_insert" | "editor_delete" | "editor_highlight" | "editor_saved" | "editor_rollback" }>;
+
+/** A server editor frame as a timeline event. */
+function editorInput(msg: EditorFrame): EditorInput {
+  switch (msg.type) {
+    case "editor_open":
+      return msg.original === undefined ? { kind: "open", path: msg.path, content: msg.content } : { kind: "open", path: msg.path, content: msg.content, original: msg.original };
+    case "editor_insert":
+      return { kind: "insert", path: msg.path, at: msg.at, text: msg.text };
+    case "editor_delete":
+      return { kind: "delete", path: msg.path, from: msg.from, to: msg.to };
+    case "editor_highlight":
+      return { kind: "highlight", path: msg.path, from: msg.from, to: msg.to };
+    case "editor_saved":
+      return { kind: "saved", path: msg.path, content: msg.content };
+    case "editor_rollback":
+      return { kind: "rollback", path: msg.path, content: msg.content };
+  }
+}
+
 export class Player {
   private timeline: Timeline;
   private readonly playback = new Playback();
@@ -91,6 +111,8 @@ export class Player {
   private chipSeq = 0;
   private markersCache: { length: number; markers: TimelineMarker[] } = { length: -1, markers: [] };
   private lastRestart: { at: number; index: number } | null = null;
+  /** The voice lab holds the driver while a sample plays (not a pause of mine). */
+  private labHeld = false;
 
   constructor(private readonly deps: PlayerDeps) {
     this.timeline = new Timeline(deps.clock);
@@ -139,32 +161,17 @@ export class Player {
         this.applyGate();
         break;
       case "editor_open":
-        tl.record(msg.original === undefined ? { kind: "open", path: msg.path, content: msg.content } : { kind: "open", path: msg.path, content: msg.content, original: msg.original });
-        this.liveDoc = { path: msg.path, content: msg.content, caret: msg.content.length, highlight: null };
-        break;
       case "editor_insert":
-        tl.record({ kind: "insert", path: msg.path, at: msg.at, text: msg.text });
-        if (this.liveDoc?.path === msg.path) {
-          const c = this.liveDoc.content;
-          this.liveDoc = { ...this.liveDoc, content: c.slice(0, msg.at) + msg.text + c.slice(msg.at), caret: msg.at + msg.text.length, highlight: null };
-        }
-        break;
       case "editor_delete":
-        tl.record({ kind: "delete", path: msg.path, from: msg.from, to: msg.to });
-        if (this.liveDoc?.path === msg.path) {
-          const c = this.liveDoc.content;
-          this.liveDoc = { ...this.liveDoc, content: c.slice(0, msg.from) + c.slice(msg.to), caret: msg.from };
-        }
-        break;
       case "editor_highlight":
-        tl.record({ kind: "highlight", path: msg.path, from: msg.from, to: msg.to });
-        if (this.liveDoc?.path === msg.path) this.liveDoc = { ...this.liveDoc, highlight: { from: msg.from, to: msg.to } };
-        break;
       case "editor_saved":
-      case "editor_rollback":
-        tl.record({ kind: msg.type === "editor_saved" ? "saved" : "rollback", path: msg.path, content: msg.content });
-        this.liveDoc = { path: msg.path, content: msg.content, caret: null, highlight: null };
+      case "editor_rollback": {
+        const input = editorInput(msg);
+        tl.record(input);
+        // The live document goes through the same reducer as a replay.
+        this.liveDoc = applyEditorEvent(this.liveDoc, input);
         break;
+      }
       case "sentence_start":
         tl.record({ kind: "sentence", text: msg.text });
         break;
@@ -261,6 +268,14 @@ export class Player {
   }
 
   // ---- the player's controls ----
+
+  /** The voice lab's own hold: the driver waits while a sample plays; my pause is untouched. */
+  labHold(on: boolean): void {
+    if (this.labHeld === on) return;
+    this.labHeld = on;
+    this.applyGate();
+    this.deps.onChange();
+  }
 
   /** ⏯ and Option+Space. */
   playPause(): void {
@@ -435,7 +450,7 @@ export class Player {
    * clock stands still. A rewound, playing player ticks.
    */
   private applyGate(): void {
-    const hold = this.userPaused || this.playback.behind || this.pendingNav !== null;
+    const hold = this.userPaused || this.playback.behind || this.pendingNav !== null || this.labHeld;
     if (hold !== this.held) {
       this.held = hold;
       if (hold) this.deps.liveVoice.park();

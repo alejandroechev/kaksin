@@ -386,3 +386,24 @@ test("voices: Premium and Enhanced first, a voice lab to compare them, and the c
   await send(page, "hello voice");
   await expect.poll(async () => (await utterances(page)).find((u) => u.text.startsWith("You said: hello voice"))?.voice, { timeout: 15_000 }).toBe("Zoe (Enhanced)");
 });
+
+test("two tabs on one session: the speed one sets is the speed the other shows and steps from", async ({ page, context }) => {
+  const ws = await freshWorkspace("twotabs");
+  await startSession(page, ws, { cps: 80 });
+  await scriptedToIdle(page);
+  const other = await context.newPage();
+  await other.addInitScript(installSpeechMocks, { msPerChar: 8 });
+  await other.goto(page.url());
+  await expect(other.locator("#pp-speed")).toHaveText("1×");
+  for (let i = 0; i < 3; i++) await page.locator("#pp-faster").click();
+  await expect(page.locator("#pp-speed")).toHaveText("2×");
+  await expect(other.locator("#pp-speed")).toHaveText("2×");
+  await other.locator("#pp-faster").click();
+  await expect(other.locator("#pp-speed")).toHaveText("3×");
+  await expect(page.locator("#pp-speed")).toHaveText("3×");
+  // Back to 1× (new sessions take the latest settings).
+  for (let i = 0; i < 4; i++) await other.locator("#pp-slower").click();
+  await expect(other.locator("#pp-speed")).toHaveText("1×");
+  await expect(page.locator("#pp-speed")).toHaveText("1×");
+  await other.close();
+});

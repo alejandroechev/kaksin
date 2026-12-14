@@ -3,6 +3,7 @@ import { CodeEditor, type EditorSelection } from "./editor";
 import { Speaker } from "./tts";
 import { Listener } from "./stt";
 import { Player } from "./player";
+import { VoiceLab } from "./voiceLab";
 import { icon } from "./icons";
 import { AgentSetup } from "./agentSetup";
 import { SessionsHome } from "./sessionsHome";
@@ -23,6 +24,7 @@ import {
   playerKey,
   playerStatus,
   quickOpenMatches,
+  RateSync,
   readPane,
   resumedTabs,
   thinkingCard,
@@ -157,6 +159,7 @@ const realClock = {
     }),
 };
 
+const rateSync = new RateSync();
 const player = new Player({
   clock: realClock,
   hold: (hold, rewind) => send(rewind === undefined ? { type: "hold", hold } : { type: "hold", hold, rewind }),
@@ -168,7 +171,8 @@ const player = new Player({
   liveVoice: { park: () => speaker.park(), unpark: () => speaker.unpark() },
   replay: { speak: (t) => !state.muted && speaker.replay(t), cancel: () => speaker.cancelReplay() },
   onSpeed: (speed) => {
-    speaker.speed = speed;
+    speaker.setSpeed(speed);
+    rateSync.sent(speed);
     send({ type: "settings", rate: speed });
   },
   onChange: () => scheduleRender(),
@@ -463,11 +467,12 @@ function render(): void {
   setText($("history-note"), s.note ?? "");
 
   // The agent's changes: marks (or the inline diff), the ruler, and the counts.
-  const hunks = currentHunks(v, s);
+  // Marks off: no diff at all.
+  const hunks = state.changeView === "off" ? [] : currentHunks(v, s);
   state.hunks = hunks;
   editor.setChanges(hunks, state.changeView);
   const counts = changeCounts(hunks);
-  setText($("chg-counts"), hunks.length ? `+${counts.added} −${counts.removed} ~${counts.modified} ${BASELINE_LABELS[state.baseline]}` : `No changes ${BASELINE_LABELS[state.baseline]}`);
+  setText($("chg-counts"), state.changeView === "off" ? "Change marks off" : hunks.length ? `+${counts.added} −${counts.removed} ~${counts.modified} ${BASELINE_LABELS[state.baseline]}` : `No changes ${BASELINE_LABELS[state.baseline]}`);
   $("change-bar").dataset.empty = String(hunks.length === 0);
   const rulerKey = state.changeView === "off" ? "" : JSON.stringify([hunks.map((h) => [h.kind, h.start, h.end]), editor.lineCount]);
   if (rulerKey !== lastRulerKey) {
@@ -944,8 +949,8 @@ function renderModels(): void {
   }
 }
 
-/** The server's settings; `initial` (on hello) also takes the session's player speed (later echoes of my own changes are ignored). */
-function applySettings(settings: Extract<ServerMessage, { type: "settings" }>["settings"], initial = false): void {
+/** The server's settings (on hello, and each change from any tab of this session). */
+function applySettings(settings: Extract<ServerMessage, { type: "settings" }>["settings"]): void {
   state.speed = baseSpeed(settings.speed);
   $<HTMLInputElement>("speed").value = String(state.speed);
   setText($("speed-label"), `${state.speed} chars/s`);
@@ -955,9 +960,11 @@ function applySettings(settings: Extract<ServerMessage, { type: "settings" }>["s
   $<HTMLInputElement>("edit-pause").value = String(pause);
   setText($("edit-pause-label"), `${pause.toFixed(1)} s`);
   renderNarrate(settings.narrateFirst !== false);
-  if (initial && typeof settings.rate === "number") {
-    speaker.speed = settings.rate;
-    player.setSpeed(settings.rate, { quiet: true });
+  // The server-confirmed speed (mine echoed, or another tab's), set quietly: no echo back.
+  const rate = typeof settings.rate === "number" ? rateSync.received(settings.rate) : null;
+  if (rate !== null) {
+    speaker.setSpeed(rate);
+    player.setSpeed(rate, { quiet: true });
   }
 }
 
@@ -988,7 +995,7 @@ function handle(msg: ServerMessage): void {
       if (!state.models.length) state.models = [{ id: msg.defaultModel, name: msg.defaultModel }];
       renderModels();
       $("workspace-input").setAttribute("placeholder", `${msg.defaultWorkspace} (new folder)`);
-      applySettings(msg.settings, true);
+      applySettings(msg.settings);
       player.seedBaselines(msg.baselines);
       transcriptEl.replaceChildren();
       msg.transcript.forEach(addTranscript);
@@ -1442,14 +1449,17 @@ function wireVoices(): void {
   $("lab-stop").onclick = () => stopSample();
 }
 
-/** The lab paused the driver for a sample: it resumes when the sample ends. */
-let labPaused = false;
+/** The voice lab: its samples hold the driver (its own hold) until they end. */
+const lab = new VoiceLab<SpeechSynthesisVoice>({
+  supported: speaker.supported,
+  speak: (text, voice, rate, onEnd) => speaker.sample(text, voice, rate, onEnd),
+  cancel: () => speaker.stopSample(),
+  hold: (on) => player.labHold(on),
+  setTimer: (fn, ms) => window.setTimeout(fn, ms),
+  clearTimer: (t) => window.clearTimeout(t as number),
+});
 function stopSample(): void {
-  speaker.stopSample();
-  if (labPaused) {
-    labPaused = false;
-    player.resume();
-  }
+  lab.stop();
 }
 
 function renderVoiceLab(): void {
@@ -1482,18 +1492,7 @@ function renderVoiceLab(): void {
       play.type = "button";
       play.className = "chip-btn lab-play";
       play.textContent = "Play";
-      play.onclick = () => {
-        if (!player.view().paused) {
-          player.pause();
-          labPaused = true;
-        }
-        speaker.sample($<HTMLTextAreaElement>("lab-text").value, v, Number($<HTMLInputElement>("lab-rate").value), () => {
-          if (labPaused) {
-            labPaused = false;
-            player.resume();
-          }
-        });
-      };
+      play.onclick = () => lab.play($<HTMLTextAreaElement>("lab-text").value, v, Number($<HTMLInputElement>("lab-rate").value));
       const use = document.createElement("button");
       use.type = "button";
       use.className = "chip-btn lab-use";

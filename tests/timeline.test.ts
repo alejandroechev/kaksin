@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Playback, Timeline, formatClock, formatSpeed, nextChapter, restartTarget, stepSpeed } from "../src/shared/timeline";
+import { Playback, Timeline, applyEditorEvent, formatClock, formatSpeed, nextChapter, restartTarget, stepSpeed } from "../src/shared/timeline";
 import type { EditCard } from "../src/shared/protocol";
 import { ManualClock } from "./fakeClock";
 
@@ -103,7 +103,7 @@ describe("Timeline files", () => {
     await at(40);
     tl.record({ kind: "rollback", path: "b.js", content: "abcdef" });
     expect(tl.docAt(10)).toEqual({ path: "b.js", content: "abcdef", caret: 6, highlight: { from: 1, to: 3 } });
-    expect(tl.docAt(20)).toEqual({ path: "b.js", content: "abdef", caret: 2, highlight: { from: 1, to: 3 } });
+    expect(tl.docAt(20)).toEqual({ path: "b.js", content: "abdef", caret: 2, highlight: null });
     expect(tl.docAt(30)?.path).toBe("c.js");
     expect(tl.fileAt("b.js", 30)).toBe("abdef");
     expect(tl.fileAt("b.js", 40)).toBe("abcdef");
@@ -346,5 +346,33 @@ describe("edge cases", () => {
     // An open without a recorded original (replace_code opens the file as it is) is its own baseline.
     tl.record({ kind: "open", path: "r.js", content: "R" });
     expect(tl.versionAt("r.js", 0)).toEqual({ state: "known", content: "R" });
+  });
+});
+
+describe("baselines and the shared editor reducer", () => {
+  it("a server-provided baseline survives the first local open after a reload (null too)", () => {
+    const { tl } = setup();
+    tl.seedBaseline("a.js", "BEFORE THE SESSION");
+    tl.seedBaseline("new.js", null);
+    tl.record({ kind: "open", path: "a.js", content: "edited already", original: "edited already" });
+    tl.record({ kind: "open", path: "new.js", content: "x", original: "x" });
+    expect(tl.baseline("a.js")).toBe("BEFORE THE SESSION");
+    expect(tl.baseline("new.js")).toBeNull();
+  });
+
+  it("live and replayed documents come from the same reducer", () => {
+    let doc = applyEditorEvent(null, { kind: "open", path: "a.js", content: "abcdef" });
+    doc = applyEditorEvent(doc, { kind: "highlight", path: "a.js", from: 1, to: 4 });
+    doc = applyEditorEvent(doc, { kind: "delete", path: "a.js", from: 1, to: 4 });
+    expect(doc).toEqual({ path: "a.js", content: "aef", caret: 1, highlight: null });
+  });
+
+  it("a rollback ends an edit's card (an interruption during the narration)", () => {
+    const { tl } = setup();
+    tl.record({ kind: "open", path: "a.js", content: "" });
+    tl.record({ kind: "card", card: card("a.js", "Start") });
+    tl.record({ kind: "sentence", text: "Narrating." });
+    tl.record({ kind: "rollback", path: "a.js", content: "" });
+    expect(tl.overlayAt(0)).toBeNull();
   });
 });

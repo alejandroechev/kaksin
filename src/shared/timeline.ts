@@ -37,6 +37,7 @@ export type TimelineInput =
 export type TimelineEvent = TimelineInput & { t: number };
 
 type EditorEvent = Extract<TimelineEvent, { path: string }>;
+export type EditorInput = Extract<TimelineInput, { path: string }>;
 
 export interface TimelineDoc {
   path: string;
@@ -155,7 +156,8 @@ export class Timeline {
       let list = this.byPath.get(e.path);
       if (!list) {
         this.byPath.set(e.path, (list = []));
-        if (e.kind === "open") this.baselines.set(e.path, e.original !== undefined ? e.original : e.content);
+        // A baseline the server sent after a reload (null too: created this session) wins.
+        if (e.kind === "open" && !this.baselines.has(e.path)) this.baselines.set(e.path, e.original !== undefined ? e.original : e.content);
       }
       list.push(e);
     } else if (e.kind === "card") this.chapterList.push({ n: this.chapterList.length + 1, t: e.t, card: e.card });
@@ -325,7 +327,16 @@ export class Timeline {
   }
 }
 
-function applyEditor(doc: TimelineDoc, e: EditorEvent): TimelineDoc {
+/**
+ * An editor frame applied to a document: one reducer for the live document and for
+ * replays. A frame for another file leaves the document as it is.
+ */
+export function applyEditorEvent(doc: TimelineDoc | null, e: EditorInput): TimelineDoc | null {
+  if (e.kind === "open" || e.kind === "saved" || e.kind === "rollback") return applyEditor({ path: e.path, content: "", caret: null, highlight: null }, e);
+  return doc && doc.path === e.path ? applyEditor(doc, e) : doc;
+}
+
+function applyEditor(doc: TimelineDoc, e: EditorInput): TimelineDoc {
   const c = doc.content;
   switch (e.kind) {
     case "open":
@@ -336,7 +347,8 @@ function applyEditor(doc: TimelineDoc, e: EditorEvent): TimelineDoc {
     case "insert":
       return { ...doc, content: c.slice(0, e.at) + e.text + c.slice(e.at), caret: e.at + e.text.length, highlight: null };
     case "delete":
-      return { ...doc, content: c.slice(0, e.from) + c.slice(e.to), caret: e.from };
+      // Erasing ends a highlight, as typing does (live and in replays alike).
+      return { ...doc, content: c.slice(0, e.from) + c.slice(e.to), caret: e.from, highlight: null };
     case "highlight":
       return { ...doc, highlight: { from: e.from, to: e.to } };
   }

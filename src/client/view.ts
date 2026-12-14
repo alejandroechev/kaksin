@@ -227,3 +227,27 @@ export function resumedTabs(files: readonly string[], unfinished: readonly strin
   const ok = (f: string) => !NOT_A_TAB.test(f) && !f.startsWith("node_modules/");
   return [...new Set([...unfinished.filter(ok), ...files.filter(ok)])].slice(0, max);
 }
+
+/**
+ * The player's speed shared by a session's tabs: the server broadcasts every change.
+ * My own changes come back as echoes, in order; they are skipped (my latest local
+ * speed stands, so quick clicks never step from a stale one). Anything else is another
+ * tab's change, or the server's latest: applied.
+ */
+export class RateSync {
+  private pending: number[] = [];
+
+  sent(rate: number): void {
+    this.pending.push(rate);
+  }
+
+  /** The speed to apply from a broadcast, or null (an echo of mine). */
+  received(rate: number): number | null {
+    if (this.pending[0] === rate) {
+      this.pending.shift();
+      return null;
+    }
+    this.pending = [];
+    return rate;
+  }
+}

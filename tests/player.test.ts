@@ -317,3 +317,20 @@ describe("Player: files at the playhead", () => {
     expect(s.p.chip("b.js", 1, 1, "x", true).current).toBe(true);
   });
 });
+
+describe("Player: the voice lab's own hold", () => {
+  it("holds the driver without pausing the player, and releasing it leaves my pause alone", async () => {
+    const s = await scripted();
+    s.feed({ type: "status", status: "typing" });
+    s.p.labHold(true);
+    expect(s.lastHold()).toEqual({ hold: true });
+    expect(s.p.view().paused).toBe(false);
+    s.p.labHold(false);
+    expect(s.lastHold()).toEqual({ hold: false });
+    s.p.pause();
+    s.p.labHold(true);
+    s.p.labHold(false);
+    expect(s.lastHold()).toEqual({ hold: true });
+    expect(s.p.view().paused).toBe(true);
+  });
+});

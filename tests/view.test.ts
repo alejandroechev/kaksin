@@ -14,6 +14,7 @@ import {
   playerKey,
   playerStatus,
   quickOpenMatches,
+  RateSync,
   readPane,
   resumedTabs,
   thinkingCard,
@@ -213,5 +214,19 @@ describe("the ask box", () => {
     expect(askRows(1)).toBe(3);
     expect(askRows(5)).toBe(5);
     expect(askRows(40)).toBe(8);
+  });
+});
+
+describe("the player's speed across tabs", () => {
+  it("applies another tab's speed, and skips the echoes of mine (so quick clicks never step from a stale speed)", () => {
+    const sync = new RateSync();
+    sync.sent(1.25);
+    sync.sent(1.5);
+    expect(sync.received(1.25)).toBeNull();
+    expect(sync.received(1.5)).toBeNull();
+    expect(sync.received(3)).toBe(3);
+    sync.sent(2);
+    expect(sync.received(4)).toBe(4);
+    expect(sync.received(2)).toBe(2);
   });
 });
