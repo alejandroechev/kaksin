@@ -30,7 +30,8 @@
     "test": "vitest run",
     "e2e": "vite build && playwright test",
     "smoke:real": "tsx scripts/smoke-real.ts",
-    "smoke:resume": "tsx scripts/smoke-resume.ts"
+    "smoke:resume": "tsx scripts/smoke-resume.ts",
+    "smoke:wheel": "tsx scripts/smoke-wheel.ts"
   },
   "type": "module",
   "dependencies": {
