@@ -263,7 +263,7 @@ npm start</pre>
         <tr><td><kbd>Option</kbd>+<kbd>→</kbd></td><td>Next edit</td></tr>
         <tr><td><kbd>Option</kbd>+<kbd>L</kbd></td><td>Back to live</td></tr>
         <tr><td><kbd>Option</kbd>+<kbd>↓</kbd> / <kbd>↑</kbd></td><td>Next / previous change in the file</td></tr>
-        <tr><td><kbd>Option</kbd>+<kbd>W</kbd></td><td>Take the wheel (or hand it back)</td></tr>
+        <tr><td><kbd>Option</kbd>+<kbd>H</kbd></td><td>Take the wheel (or hand it back)</td></tr>
         <tr><td><kbd>⌘</kbd>+<kbd>Enter</kbd></td><td>At the wheel: hand back with your note</td></tr>
         <tr><td><kbd>⌘</kbd>+<kbd>P</kbd></td><td>Open file…</td></tr>
       </table>
@@ -280,7 +280,7 @@ npm start</pre>
     <div class="card"><h3>Changes are typed, not scripted</h3><p>Files change only through the agent's typing tools. <code>run_command</code> refuses file-writing commands (<code>rm</code>, <code>mv</code>, <code>sed -i</code>, <code>&gt;</code> redirections, …) without running them. Any file a command changes anyway is flagged with a warning.</p></div>
     <div class="card"><h3>Rewind (and the wheel) hold the agent</h3><p>While you're paused or behind live, nothing new happens: no command starts, no file is written, no edit's card or countdown begins, and no result goes back to the agent. That includes its own file reads.</p></div>
     <div class="card"><h3>Read-only built-ins</h3><p>Besides its own tools, the agent can only <code>view</code>, <code>glob</code> and <code>grep</code> (Claude: <code>Read</code>, <code>Glob</code>, <code>Grep</code>), on every backend. Paths are confined to the workspace folder.</p></div>
-    <div class="card"><h3>Not a sandbox</h3><p>Commands run on your machine with a 120 s timeout. You hear each one before it runs and can interrupt. Use a disposable folder for experiments.</p></div>
+    <div class="card"><h3>Not a sandbox</h3><p>Commands run on your machine with a 120 s timeout. You hear each one before it runs and can interrupt. Use a disposable folder for experiments. Only PairPilot's own page on <code>localhost</code> can drive it: a local token, and other sites and host names are refused.</p></div>
   </div>
 </div></section>
 
