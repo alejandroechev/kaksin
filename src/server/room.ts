@@ -183,8 +183,12 @@ export class Room implements UiPort {
 
   // ---- browsers ----
 
-  attach(ws: WebSocket): void {
+  attach(ws: WebSocket, tabId?: string): void {
     this.clients.add(ws);
+    if (tabId) {
+      this.tabIds.set(ws, tabId);
+      this.wheel.reconnected(tabId);
+    }
     this.send(ws, {
       type: "hello",
       status: this.status,
@@ -193,7 +197,8 @@ export class Room implements UiPort {
       transcript: this.transcriptLog.slice(-300),
       files: this.files,
       work: this.work,
-      liveDoc: this.work.editing ? this.liveDoc : null,
+      // The file being typed, or — while the navigator drives — the one they saved last (a reload reopens it).
+      liveDoc: this.work.editing || this.wheel.holds ? this.liveDoc : null,
       defaultWorkspace: this.deps.defaultWorkspace,
       defaultModel: this.deps.defaultModel(),
       agentKind: this.deps.agent.kind,
@@ -202,7 +207,7 @@ export class Room implements UiPort {
       resumed: this.resumedFromStore && !this.live,
       baselines: Object.fromEntries(this.baselines),
     });
-    this.send(ws, { type: "wheel", state: this.wheel.state, mine: false });
+    this.send(ws, { type: "wheel", state: this.wheel.state, mine: this.wheel.owner !== null && this.tabIds.get(ws) === this.wheel.owner });
   }
 
   /** A browser left (closed, or moved to another session): it can't hold the driver any more. */
@@ -425,6 +430,7 @@ export class Room implements UiPort {
         if (!this.baselines.has(msg.path)) this.baselines.set(msg.path, msg.original !== undefined ? msg.original : msg.content);
         this.liveDoc = { path: msg.path, content: msg.content };
         break;
+      case "wheel_saved":
       case "editor_rollback":
       case "editor_saved":
         this.liveDoc = { path: msg.path, content: msg.content };

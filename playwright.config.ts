@@ -41,6 +41,8 @@ export default defineConfig({
         PAIRPILOT_DETECT_LOCAL: "0",
         // Each test leaves a session behind (some waiting for an answer): don't hit the limit.
         PAIRPILOT_MAX_RUNNING: "50",
+        // A driving tab that closes gets the wheel handed back for it after this long.
+        PAIRPILOT_WHEEL_GRACE_MS: "3000",
       },
     },
     {

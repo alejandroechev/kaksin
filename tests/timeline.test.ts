@@ -381,3 +381,45 @@ describe("baselines and the shared editor reducer", () => {
     expect(tl.overlayAt(0)).toBeNull();
   });
 });
+
+describe("navigator chapters (the navigator at the wheel)", () => {
+  it("one chapter per file per drive, updated as they save; its own author; the file follows the saves", async () => {
+    const { tl, at } = setup();
+    tl.record({ kind: "open", path: "a.js", content: "", original: null });
+    tl.record({ kind: "card", card: card("a.js", "Agent writes a") });
+    tl.record({ kind: "saved", path: "a.js", content: "one\ntwo\n" });
+    await at(1000);
+    tl.record({ kind: "nav", path: "a.js", content: "one\nTWO\n", original: "one\ntwo\n", created: false, drive: 1 });
+    await at(1500);
+    tl.record({ kind: "nav", path: "a.js", content: "one\nTWO\nthree\n", original: "one\ntwo\n", created: false, drive: 1 });
+    tl.record({ kind: "nav", path: "notes.md", content: "hi\n", original: null, created: true, drive: 1 });
+    await at(3000);
+    tl.record({ kind: "nav", path: "a.js", content: "ONE\nTWO\nthree\n", original: "one\nTWO\nthree\n", created: false, drive: 2 });
+    const ch = tl.chapters();
+    expect(ch.map((c) => [c.n, c.t, c.author, c.card.path, c.card.title])).toEqual([
+      [1, 0, "agent", "a.js", "Agent writes a"],
+      [2, 1000, "navigator", "a.js", "You edited a.js"],
+      [3, 1500, "navigator", "notes.md", "You created notes.md"],
+      [4, 3000, "navigator", "a.js", "You edited a.js"],
+    ]);
+    expect(ch[1]!.card).toMatchObject({ added: 2, removed: 1, op: "overwrite", fromLine: 2, toLine: 3 });
+    expect(ch[2]!.card).toMatchObject({ added: 1, removed: 0, op: "create" });
+    expect(tl.docAt(1600, "a.js")?.content).toBe("one\nTWO\nthree\n");
+    expect(tl.baseline("notes.md")).toBeNull();
+    expect(tl.overlayAt(1600)).toBeNull();
+  });
+
+  it("knows each version of a file and who wrote it", async () => {
+    const { tl, at } = setup();
+    tl.record({ kind: "open", path: "a.js", content: "", original: "base\n" });
+    tl.record({ kind: "saved", path: "a.js", content: "base\nagent\n" });
+    await at(100);
+    tl.record({ kind: "nav", path: "a.js", content: "base\nagent\nyou\n", original: "base\nagent\n", created: false, drive: 1 });
+    expect(tl.versions("a.js", 100)).toEqual([
+      { content: "base\n", author: null },
+      { content: "base\nagent\n", author: "agent" },
+      { content: "base\nagent\nyou\n", author: "navigator" },
+    ]);
+    expect(tl.versions("a.js", 50)).toHaveLength(2);
+  });
+});

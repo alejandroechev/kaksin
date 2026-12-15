@@ -252,3 +252,33 @@ describe("Taking the wheel", () => {
     expect(f.agents[1]!.prompts[0]).toMatch(/The navigator drove and changed: Files:\n- c\.js \(created, \+1\)[\s\S]*what changed\?/);
   });
 });
+
+describe("a tab's id in its connection", () => {
+  it("a reconnecting driver is told the wheel is theirs from its first message", async () => {
+    const f = factory();
+    const hub = new Hub({ factory: f, workspaceRoot: ROOT });
+    const { room, ws, agent } = await started(hub, f);
+    agent.hooks.onTurnEnd();
+    ws.msg({ type: "wheel", action: "take" });
+    await waitFor(() => ws.wheel()?.state === "navigator");
+    const again = new FakeSocket();
+    hub.attach(again as unknown as WebSocket, room.id, "tab-a");
+    expect(again.of("wheel")).toEqual([{ type: "wheel", state: "navigator", mine: true }]);
+  });
+});
+
+describe("a reload while driving", () => {
+  it("reopens the file the navigator saved last", async () => {
+    const f = factory();
+    const hub = new Hub({ factory: f, workspaceRoot: ROOT });
+    const { room, ws, agent } = await started(hub, f);
+    agent.hooks.onTurnEnd();
+    ws.msg({ type: "wheel", action: "take" });
+    await waitFor(() => ws.wheel()?.state === "navigator");
+    ws.msg({ type: "wheel_save", path: "d.js", content: "d\n", expected: null });
+    await waitFor(() => ws.of("wheel_saved").length === 1);
+    const again = new FakeSocket();
+    hub.attach(again as unknown as WebSocket, room.id, "tab-a");
+    expect(again.of("hello")[0]!.liveDoc).toEqual({ path: "d.js", content: "d\n" });
+  });
+});

@@ -135,8 +135,9 @@ export class Hub {
   }
 
   /** A browser connects to session `sessionId` (/s/<id>), or to the sessions home. */
-  attach(ws: WebSocket, sessionId?: string): void {
+  attach(ws: WebSocket, sessionId?: string, tabId?: string): void {
     const room = sessionId ? this.rooms.get(sessionId) : undefined;
+    if (tabId && tabId.length <= 100) this.tabOf.set(ws, tabId);
     // The list first: the page knows whether to show the sessions home when hello arrives.
     this.send(ws, { type: "sessions", sessions: this.sessions() });
     if (room) this.join(ws, room);
@@ -166,10 +167,8 @@ export class Hub {
     this.lobby.delete(ws);
     this.roomOf.get(ws)?.detach(ws);
     this.roomOf.set(ws, room);
-    room.attach(ws);
-    // A tab that said who it is (on the start screen, say) keeps that id in the session it joins.
-    const tab = this.tabOf.get(ws);
-    if (tab) void room.handle({ type: "client", id: tab }, ws);
+    // A tab that said who it is (in its connection, or on the start screen) keeps that id in the session it joins.
+    room.attach(ws, this.tabOf.get(ws));
   }
 
   private lobbyHello(): ServerMessage {

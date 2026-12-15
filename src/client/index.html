@@ -37,6 +37,7 @@
               <button id="chg-prev" class="hdr-btn" type="button" title="Previous change (Option+↑)" aria-label="Previous change"></button>
               <button id="chg-next" class="hdr-btn" type="button" title="Next change (Option+↓)"></button>
               <span class="fh-spacer"></span>
+              <button id="wheel-btn" class="hdr-btn wheel-btn" type="button" title="Take the wheel: you edit, the agent waits (Option+W)"></button>
               <button id="open-file-btn" class="hdr-btn" type="button" title="Open a file (⌘P / Ctrl+P)"></button>
               <button id="sessions-btn" class="hdr-btn" type="button" aria-expanded="false" title="Switch session · New session"></button>
             </div>
@@ -44,6 +45,13 @@
           </header>
           <div id="editor-area" class="editor-area">
             <div id="topline" class="topline" hidden></div>
+            <div id="wheel-banner" class="wheel-banner" data-keep-focus hidden>
+              <span id="wheel-text"></span>
+              <span id="wheel-saved" class="wheel-saved mono" aria-live="polite"></span>
+              <span class="fh-spacer"></span>
+              <button id="wheel-now-btn" class="hdr-btn" type="button" hidden title="End the agent's step now and take the wheel">Take it now</button>
+              <button id="wheel-back-btn" class="hdr-btn primary" type="button" hidden title="Hand back to the agent (⌘/Ctrl+Enter)">Hand back</button>
+            </div>
             <div id="editor"></div>
             <div id="ruler" class="ruler" aria-label="Changes in this file"></div>
             <div id="history-note" class="history-note" hidden></div>

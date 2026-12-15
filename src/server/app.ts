@@ -78,8 +78,9 @@ export async function startApp(opts: AppOptions): Promise<RunningApp> {
   const wss = new WebSocketServer({ server, path: "/ws" });
   // /ws?session=<id>: a session's page; /ws: the sessions home and the start screen.
   wss.on("connection", (ws, req) => {
-    const id = new URL(req.url ?? "/ws", "http://localhost").searchParams.get("session") ?? undefined;
-    hub.attach(ws, isSessionId(id) ? id : id ? "unknown" : undefined);
+    const params = new URL(req.url ?? "/ws", "http://localhost").searchParams;
+    const id = params.get("session") ?? undefined;
+    hub.attach(ws, isSessionId(id) ? id : id ? "unknown" : undefined, params.get("tab") ?? undefined);
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);

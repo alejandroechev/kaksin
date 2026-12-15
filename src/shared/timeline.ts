@@ -7,6 +7,8 @@
  */
 
 import { PLAY_SPEEDS, type EditCard } from "./protocol";
+import { miniDiff } from "./editScript";
+import { changeHunks, type Author } from "./changes";
 
 /** Just a time source. */
 export interface Clock {
@@ -32,7 +34,9 @@ export type TimelineInput =
   | { kind: "switch"; from: string; to: string; newFile: boolean; why: string }
   | { kind: "card"; card: EditCard }
   | { kind: "countdown"; ms: number }
-  | { kind: "go" };
+  | { kind: "go" }
+  /** The navigator saved a file at the wheel (`drive` counts their turns at the wheel). */
+  | { kind: "nav"; path: string; content: string; original: string | null; created: boolean; drive: number };
 
 export type TimelineEvent = TimelineInput & { t: number };
 
@@ -74,11 +78,12 @@ export interface TimelineMarker {
   label: string;
 }
 
-/** One edit as a chapter: from its card to the next one. `n` is 1-based. */
+/** One edit as a chapter: from its card to the next one. `n` is 1-based. A navigator chapter is one file they changed at the wheel. */
 export interface Chapter {
   n: number;
   t: number;
   card: EditCard;
+  author: "agent" | "navigator";
 }
 
 /** What covers the editor at a moment: the file-switch interstitial, or an edit's card (and its countdown). */
@@ -87,8 +92,33 @@ export type Overlay =
   | { kind: "card"; chapter: Chapter; countdown: { elapsed: number; ms: number } | null }
   | null;
 
-const EDITOR_KINDS = new Set(["open", "saved", "rollback", "insert", "delete", "highlight"]);
-const SNAPSHOT_KINDS = new Set(["open", "saved", "rollback"]);
+const EDITOR_KINDS = new Set(["open", "saved", "rollback", "insert", "delete", "highlight", "nav"]);
+const SNAPSHOT_KINDS = new Set(["open", "saved", "rollback", "nav"]);
+
+/** A navigator chapter's card: the file they changed this drive, as a diff of their saves. */
+export function navigatorCard(path: string, original: string | null, content: string): EditCard {
+  const name = path.split("/").pop() ?? path;
+  const { added, removed, lines } = miniDiff(original ?? "", content);
+  const hunks = changeHunks(original, content).filter((h) => h.kind !== "del" || h.start > 0);
+  const first = hunks[0];
+  const last = hunks[hunks.length - 1];
+  return {
+    path,
+    title: `You ${original === null ? "created" : "edited"} ${name}`,
+    titled: false,
+    why: "",
+    op: original === null ? "create" : "overwrite",
+    fromLine: original === null || !first ? 0 : Math.max(1, first.start),
+    toLine: original === null || !last ? 0 : Math.max(1, last.end),
+    target: null,
+    added,
+    removed,
+    preview: lines,
+    typeChars: 0,
+    eraseChars: 0,
+    fullChars: 0,
+  };
+}
 
 function isEditor(e: TimelineEvent): e is EditorEvent {
   return EDITOR_KINDS.has(e.kind);
@@ -122,6 +152,8 @@ export class Timeline {
   /** Each file as it was before the agent first touched it (null: it did not exist). */
   private readonly baselines = new Map<string, string | null>();
   private readonly chapterList: Chapter[] = [];
+  /** Navigator chapters by drive and file (updated as they save). */
+  private readonly navChapters = new Map<string, Chapter>();
 
   constructor(private readonly clock: Clock) {
     this.origin = clock.now();
@@ -158,9 +190,20 @@ export class Timeline {
         this.byPath.set(e.path, (list = []));
         // A baseline the server sent after a reload (null too: created this session) wins.
         if (e.kind === "open" && !this.baselines.has(e.path)) this.baselines.set(e.path, e.original !== undefined ? e.original : e.content);
+        if (e.kind === "nav" && !this.baselines.has(e.path)) this.baselines.set(e.path, e.original);
       }
       list.push(e);
-    } else if (e.kind === "card") this.chapterList.push({ n: this.chapterList.length + 1, t: e.t, card: e.card });
+      if (e.kind === "nav") {
+        const key = `${e.drive}\u0000${e.path}`;
+        const existing = this.navChapters.get(key);
+        if (existing) existing.card = navigatorCard(e.path, e.original, e.content);
+        else {
+          const chapter: Chapter = { n: this.chapterList.length + 1, t: e.t, card: navigatorCard(e.path, e.original, e.content), author: "navigator" };
+          this.navChapters.set(key, chapter);
+          this.chapterList.push(chapter);
+        }
+      }
+    } else if (e.kind === "card") this.chapterList.push({ n: this.chapterList.length + 1, t: e.t, card: e.card, author: "agent" });
     return e.t;
   }
 
@@ -172,6 +215,23 @@ export class Timeline {
   /** `path` before its first edit: its content, null (it did not exist), or undefined (no history). */
   baseline(path: string): string | null | undefined {
     return this.baselines.get(path);
+  }
+
+  /** `path`'s versions up to `t`, oldest first: its baseline, then each save (by the agent or the navigator). */
+  versions(path: string, t: number): Array<{ content: string | null; author: Author | null }> {
+    const out: Array<{ content: string | null; author: Author | null }> = [];
+    if (this.baselines.has(path)) out.push({ content: this.baselines.get(path)!, author: null });
+    for (const e of this.byPath.get(path) ?? []) {
+      if (e.t > t) break;
+      if (e.kind === "saved" || e.kind === "rollback") out.push({ content: e.content, author: "agent" });
+      else if (e.kind === "nav") out.push({ content: e.content, author: "navigator" });
+    }
+    return out;
+  }
+
+  /** The navigator has saved `path` (its change marks need attributing). */
+  hasNavigatorEdits(path: string): boolean {
+    return (this.byPath.get(path) ?? []).some((e) => e.kind === "nav");
   }
 
   /** The edits, in order: the timeline's chapters. */
@@ -332,7 +392,7 @@ export class Timeline {
  * replays. A frame for another file leaves the document as it is.
  */
 export function applyEditorEvent(doc: TimelineDoc | null, e: EditorInput): TimelineDoc | null {
-  if (e.kind === "open" || e.kind === "saved" || e.kind === "rollback") return applyEditor({ path: e.path, content: "", caret: null, highlight: null }, e);
+  if (e.kind === "open" || e.kind === "saved" || e.kind === "rollback" || e.kind === "nav") return applyEditor({ path: e.path, content: "", caret: null, highlight: null }, e);
   return doc && doc.path === e.path ? applyEditor(doc, e) : doc;
 }
 
@@ -343,6 +403,7 @@ function applyEditor(doc: TimelineDoc, e: EditorInput): TimelineDoc {
       return { path: e.path, content: e.content, caret: e.content.length, highlight: null };
     case "saved":
     case "rollback":
+    case "nav":
       return { path: e.path, content: e.content, caret: null, highlight: null };
     case "insert":
       return { ...doc, content: c.slice(0, e.at) + e.text + c.slice(e.at), caret: e.at + e.text.length, highlight: null };

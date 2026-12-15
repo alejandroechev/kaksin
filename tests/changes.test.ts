@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeHunks, changeCounts, nextChange, prevChange } from "../src/shared/changes";
+import { attributeHunks, changeHunks, changeCounts, lineAuthors, nextChange, prevChange } from "../src/shared/changes";
 
 const BASE = ["function fizzbuzz(n) {", "  const out = [];", '    if (i % 3 === 0) out.push("Fizz");', "  return out;", "}", "", "// debug", "console.log(1);", ""].join("\n");
 
@@ -79,5 +79,29 @@ describe("change marks stay cheap while typing", () => {
     const t0 = performance.now();
     for (let i = 0; i < 20; i++) changeHunks(base, `${now}${i}`);
     expect((performance.now() - t0) / 20).toBeLessThan(5);
+  });
+});
+
+describe("who changed each line", () => {
+  it("attributes added and modified lines to the agent or the navigator (the last to write them)", () => {
+    const versions = [
+      { content: "a\nb\nc\n", author: null },
+      { content: "a\nB\nc\nd\n", author: "agent" as const },
+      { content: "a\nB\nC\nd\ne\n", author: "navigator" as const },
+    ];
+    const current = "a\nB\nC\nd\ne\n";
+    expect(lineAuthors(versions, current, null)).toEqual([null, "agent", "navigator", "agent", "navigator", null]);
+    const hunks = attributeHunks(changeHunks("a\nb\nc\n", current), lineAuthors(versions, current, null));
+    expect(hunks.map((h) => [h.kind, h.start, h.end, h.author ?? "agent"])).toEqual([
+      ["mod", 2, 2, "agent"],
+      ["mod", 3, 3, "navigator"],
+      ["add", 4, 4, "agent"],
+      ["add", 5, 5, "navigator"],
+    ]);
+  });
+
+  it("unsaved edits in the editor belong to whoever is typing", () => {
+    const versions = [{ content: "a\n", author: null }];
+    expect(lineAuthors(versions, "a\nmine\n", "navigator")).toEqual([null, "navigator", null]);
   });
 });

@@ -1877,3 +1877,80 @@ input[type="range"] {
     text-overflow: ellipsis;
   }
 }
+
+/* the navigator at the wheel */
+:root {
+  --driver: #2dd4bf;
+}
+.wheel-btn[data-state="navigator"] {
+  color: #062b27;
+  background: var(--driver);
+  border-color: var(--driver);
+}
+.wheel-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.hdr-btn.primary {
+  background: var(--driver);
+  border-color: var(--driver);
+  color: #062b27;
+  font-weight: 600;
+}
+.wheel-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  background: rgba(45, 212, 191, 0.14);
+  border-bottom: 1px solid rgba(45, 212, 191, 0.45);
+  color: #99f6e4;
+  font-size: 12.5px;
+  z-index: 8;
+}
+.wheel-banner[data-mode="watching"] {
+  background: rgba(137, 180, 250, 0.12);
+  border-color: rgba(137, 180, 250, 0.4);
+  color: var(--nav);
+}
+.wheel-saved {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.editor-area.driving #editor {
+  box-shadow: inset 0 0 0 2px var(--driver);
+}
+.editor-area.driving .cm-content {
+  caret-color: var(--driver);
+}
+.player.wheel-off > :not(.live-time):not(.player-status) {
+  opacity: 0.4;
+  pointer-events: none;
+}
+.pp-gutter-nav {
+  background: var(--driver);
+}
+.pp-chg-nav {
+  background: rgba(45, 212, 191, 0.09);
+}
+.tl-seg[data-author="navigator"] .tl-fill {
+  background: var(--driver);
+}
+.tl-seg[data-author="navigator"] {
+  background: rgba(45, 212, 191, 0.3);
+}
+.edit-row[data-author="navigator"] .er-title {
+  color: var(--driver);
+}
+.author-tag {
+  display: inline-block;
+  font-size: 10.5px;
+  padding: 0 5px;
+  margin-left: 4px;
+  border-radius: 4px;
+  background: rgba(45, 212, 191, 0.18);
+  color: var(--driver);
+}
+.qo-item.qo-create {
+  color: var(--driver);
+}

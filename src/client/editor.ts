@@ -116,6 +116,13 @@ export interface EditorSelection {
 export class CodeEditor {
   readonly view: EditorView;
   private lang = new Compartment();
+  private editability = new Compartment();
+  /** The navigator at the wheel may type here. */
+  private editableOn = false;
+  /** Our own updates (the driver's frames, a file switch): not the navigator's edits. */
+  private applying = false;
+  /** The navigator typed (at the wheel): the whole text, LF. */
+  onUserEdit: ((text: string) => void) | undefined;
   path: string | null = null;
   obscuredBottom = 0;
   onSelect: ((sel: EditorSelection) => void) | undefined;
@@ -148,14 +155,16 @@ export class CodeEditor {
       bracketMatching(),
       syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
       oneDark,
-      EditorState.readOnly.of(true),
-      EditorView.editable.of(false),
+      this.editability.of(this.editabilityExt()),
       EditorView.lineWrapping,
       this.lang.of(lang),
       agentMarks,
       typingLine,
       changeMarks(),
       EditorView.scrollMargins.of(() => ({ bottom: this.obscuredBottom })),
+      EditorView.updateListener.of((u) => {
+        if (u.docChanged && !this.applying) this.onUserEdit?.(u.state.doc.toString());
+      }),
       EditorView.updateListener.of((u) => {
         if (!u.selectionSet || !u.transactions.some((tr) => tr.isUserEvent("select"))) return;
         const r = u.state.selection.main;
@@ -168,6 +177,28 @@ export class CodeEditor {
         this.onSelect?.({ from: r.from, to: r.to, startLine, endLine });
       }),
     ];
+  }
+
+  private editabilityExt(): Extension {
+    return [EditorState.readOnly.of(!this.editableOn), EditorView.editable.of(this.editableOn)];
+  }
+
+  /** The navigator takes (true) or hands back (false) the wheel: the editor becomes editable, or read-only again. */
+  setEditable(on: boolean): void {
+    if (on === this.editableOn) return;
+    this.editableOn = on;
+    this.view.dispatch({ effects: this.editability.reconfigure(this.editabilityExt()) });
+    if (on) this.view.contentDOM.setAttribute("data-driving", "true");
+    else this.view.contentDOM.removeAttribute("data-driving");
+  }
+
+  get editable(): boolean {
+    return this.editableOn;
+  }
+
+  /** Puts the caret in the editor (at the wheel). */
+  focus(): void {
+    this.view.focus();
   }
 
   get text(): string {
@@ -253,7 +284,12 @@ export class CodeEditor {
       this.path = path;
       this.marksKey = "";
       this.targetKey = "";
-      this.view.setState(EditorState.create({ doc: content, extensions: this.extensions(path ? languageFor(path) : []) }));
+      this.applying = true;
+      try {
+        this.view.setState(EditorState.create({ doc: content, extensions: this.extensions(path ? languageFor(path) : []) }));
+      } finally {
+        this.applying = false;
+      }
       const at = path ? scrollOnShow(path, this.scrolls, autoScroll) : 0;
       if (at !== "driver") {
         const scroller = this.view.scrollDOM;
@@ -263,7 +299,14 @@ export class CodeEditor {
       }
     } else {
       const edit = minimalEdit(this.text, content);
-      if (edit) this.view.dispatch({ changes: { from: edit.start, to: edit.end, insert: edit.text } });
+      if (edit) {
+        this.applying = true;
+        try {
+          this.view.dispatch({ changes: { from: edit.start, to: edit.end, insert: edit.text } });
+        } finally {
+          this.applying = false;
+        }
+      }
     }
     const len = this.view.state.doc.length;
     const marks = this.view.state.field(agentMarks);

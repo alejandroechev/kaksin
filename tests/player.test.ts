@@ -334,3 +334,52 @@ describe("Player: the voice lab's own hold", () => {
     expect(s.p.view().paused).toBe(true);
   });
 });
+
+describe("Player: the navigator at the wheel", () => {
+  it("this tab driving: live, controls ignored, the timeline runs; their saves are navigator chapters and the shown file", async () => {
+    const s = await scripted();
+    s.p.pause();
+    s.p.seek(500);
+    s.feed({ type: "rewind_ready", id: s.lastHold()!.rewind! });
+    expect(s.p.view().behind).toBe(true);
+    s.feed({ type: "wheel", state: "navigator", mine: true });
+    let v = s.p.view();
+    expect(v.behind).toBe(false);
+    expect(v.driving).toBe(true);
+    const live = v.live;
+    s.p.seek(100);
+    s.p.restartEdit();
+    s.p.faster();
+    s.p.playPause();
+    s.p.askInput("a note");
+    expect(s.p.view()).toMatchObject({ behind: false, speed: 1, paused: false });
+    await s.at(1000);
+    expect(s.p.view().live).toBeGreaterThan(live);
+    s.feed({ type: "wheel_saved", path: "a.js", content: "const a = 2;\n", original: "const a = 1;\n", created: false, drive: 1 });
+    v = s.p.view();
+    expect(v.chapters.at(-1)).toMatchObject({ author: "navigator", card: { title: "You edited a.js" } });
+    expect(v.doc).toMatchObject({ path: "a.js", content: "const a = 2;\n" });
+    s.feed({ type: "wheel", state: "agent", mine: false });
+    expect(s.p.view().driving).toBe(false);
+    s.p.faster();
+    expect(s.p.speed).toBe(1.25);
+  });
+
+  it("another tab driving: this one may still look back (it holds nothing new)", async () => {
+    const s = await scripted();
+    s.feed({ type: "wheel", state: "navigator", mine: false });
+    expect(s.p.view().driving).toBe(false);
+    s.p.pause();
+    s.p.seek(100);
+    expect(s.lastHold()).toMatchObject({ hold: true });
+  });
+
+  it("taking the wheel while rewound goes live first", async () => {
+    const s = await scripted();
+    s.p.pause();
+    s.p.seek(100);
+    s.feed({ type: "rewind_ready", id: s.lastHold()!.rewind! });
+    s.feed({ type: "wheel", state: "pending", mine: true });
+    expect(s.p.view().behind).toBe(false);
+  });
+});

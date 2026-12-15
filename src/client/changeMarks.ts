@@ -52,7 +52,7 @@ class RemovedLines extends WidgetType {
 
 class ChangeMarker extends GutterMarker {
   constructor(
-    readonly kind: "add" | "mod" | "del" | "del-top" | "typing",
+    readonly kind: "add" | "mod" | "del" | "del-top" | "typing" | "nav",
     readonly removed: readonly string[],
   ) {
     super();
@@ -63,6 +63,8 @@ class ChangeMarker extends GutterMarker {
   override toDOM(): Node {
     const el = document.createElement("span");
     el.className = `pp-gutter-mark pp-gutter-${this.kind}`;
+    if (this.kind === "nav") el.title = "Changed by you";
+    else if (this.kind === "add" || this.kind === "mod") el.title = "Changed by the agent";
     if (this.kind === "del" || this.kind === "del-top") {
       el.tabIndex = 0;
       el.setAttribute("role", "button");
@@ -108,7 +110,7 @@ function decorate(state: EditorState): DecorationSet {
   if (m.view !== "off") {
     for (const h of m.hunks) {
       if (h.kind === "add" || h.kind === "mod") {
-        for (let l = h.start; l <= Math.min(h.end, lines); l++) ranges.push(Decoration.line({ class: `pp-chg-${h.kind}` }).range(lineStart(state, l)));
+        for (let l = h.start; l <= Math.min(h.end, lines); l++) ranges.push(Decoration.line({ class: h.author === "navigator" ? "pp-chg-nav" : `pp-chg-${h.kind}` }).range(lineStart(state, l)));
       }
       if (m.view === "diff" && h.kind === "mod" && h.start <= lines) {
         ranges.push(Decoration.widget({ widget: new RemovedLines(h.removed), block: true, side: -1 }).range(lineStart(state, h.start)));
@@ -145,7 +147,7 @@ const changeGutter = gutter({
         // In the inline diff the removed lines show themselves; the marker stays for hovering.
         if (!at.has(line) || at.get(line)!.kind !== "del") at.set(line, new ChangeMarker(h.start <= 0 ? "del-top" : "del", h.removed));
       } else {
-        for (let l = h.start; l <= Math.min(h.end, lines); l++) if (!at.has(l)) at.set(l, new ChangeMarker(h.kind, h.removed));
+        for (let l = h.start; l <= Math.min(h.end, lines); l++) if (!at.has(l)) at.set(l, new ChangeMarker(h.author === "navigator" ? "nav" : h.kind, h.removed));
       }
     }
     // The line being typed: a stronger, pulsing bar (a deletion marker there stays).

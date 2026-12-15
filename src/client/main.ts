@@ -10,7 +10,10 @@ import { AgentSetup } from "./agentSetup";
 import { SessionsHome } from "./sessionsHome";
 import { audibleNow, firstScreen, tabTitle } from "./sessionsView";
 import { LIST_STATUS_LABELS, listStatus, sessionIdFromPath, type SessionSummary } from "../shared/sessions";
+import type { WheelState } from "../shared/wheel";
 import {
+  createCandidate,
+  wheelUi,
   afterUserScroll,
   autoScrolls,
   readToggle,
@@ -40,7 +43,7 @@ import { clampRate, filterEnglishVoices, findVoice, pickDefaultVoice, sortVoices
 import type { ChangeView } from "./changeMarks";
 import type { PlayerView } from "./player";
 import { chipLabel, type SelectionChip } from "../shared/context";
-import { changeCounts, nextChange, prevChange, type ChangeHunk } from "../shared/changes";
+import { attributeHunks, changeCounts, lineAuthors, nextChange, prevChange, type ChangeHunk } from "../shared/changes";
 import { formatClock, formatSpeed, type TimelineMarker } from "../shared/timeline";
 import { lfOffset, rawSlice, toLf } from "../shared/eol";
 import { DEFAULT_EDIT_PAUSE_MS, type AgentStatus, type ClientMessage, type ModelInfo, type ServerMessage, type TranscriptEntry } from "../shared/protocol";
@@ -111,6 +114,28 @@ const state = {
   hunks: [] as ChangeHunk[],
 };
 
+/** The navigator at the wheel (this tab's view of it). */
+const drive = {
+  state: "agent" as WheelState,
+  /** This tab holds (or is taking) the wheel. */
+  mine: false,
+  /** This tab drives: the editor is editable, the player's controls are off. */
+  on: false,
+  /** The file being edited. */
+  path: null as string | null,
+  /** The working copies (with each file's own line endings). */
+  docs: new Map<string, string>(),
+  /** What each file is on disk, as far as this tab knows (a save is conditional on it; null: doesn't exist). */
+  disk: new Map<string, string | null>(),
+  /** Files asked for (open_file) and not here yet. */
+  loading: new Set<string>(),
+  unsaved: [] as string[],
+  saveTimer: 0,
+  savedAt: 0,
+};
+/** Autosave this long after typing stops. */
+const AUTOSAVE_MS = 500;
+
 // ---------- socket ----------
 let socket: WebSocket | undefined;
 const outbox: ClientMessage[] = [];
@@ -120,10 +145,19 @@ function send(msg: ClientMessage): void {
   else outbox.push(msg);
 }
 
+/** This tab's id, kept across reloads of the tab: the wheel belongs to a tab, so a reload keeps driving. */
+const TAB_KEY = "pairpilot.tab";
+const tabId = (() => {
+  let id = sessionStorage.getItem(TAB_KEY);
+  if (!id) sessionStorage.setItem(TAB_KEY, (id = `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`));
+  return id;
+})();
+
 function connect(): void {
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  const query = state.sessionId ? `?session=${encodeURIComponent(state.sessionId)}` : "";
-  const ws = new WebSocket(`${proto}://${location.host}/ws${query}`);
+  const params = new URLSearchParams({ tab: tabId });
+  if (state.sessionId) params.set("session", state.sessionId);
+  const ws = new WebSocket(`${proto}://${location.host}/ws?${params}`);
   socket = ws;
   ws.onopen = () => {
     send({ type: "settings", muted: state.muted || !speaker.supported });
@@ -305,6 +339,11 @@ interface Shown {
 }
 
 function shown(): Shown {
+  // At the wheel: the file the navigator is editing (their working copy).
+  if (drive.on && drive.path) {
+    const raw = drive.docs.get(drive.path);
+    return { path: drive.path, raw: raw ?? "", caret: null, highlight: null, historical: true, absent: false, note: raw === undefined ? `Opening ${drive.path}…` : null };
+  }
   const v = player.view();
   const agentPath = v.doc?.path ?? null;
   if (state.viewPath === null || state.viewPath === agentPath) {
@@ -349,6 +388,8 @@ function growAsk(): void {
 
 /** A selection is captured as it's made (its text, file and moment); its chip appears once it settles. */
 function onSelect(sel: EditorSelection): void {
+  // At the wheel, selecting is editing, not pointing the agent at code.
+  if (drive.on) return;
   const s = shown();
   if (!s.path || s.absent) return;
   state.pendingSel = player.chip(s.path, sel.startLine, sel.endLine, rawSlice(s.raw, sel.from, sel.to), !s.historical);
@@ -451,8 +492,21 @@ function currentHunks(v: PlayerView, s: Shown): ChangeHunk[] {
   const baseline = baselineFor(s.path, v, s.raw);
   if (baseline === undefined) return [];
   // Typing at live into this file: the in-memory document, throttled (a trailing recompute follows).
-  const typing = !v.behind && state.work.editing === s.path && v.doc?.path === s.path;
-  return liveMarks.compute({ path: s.path, baseline: baseline === null ? null : toLf(baseline), current: toLf(s.raw), typing });
+  const typing = drive.on || (!v.behind && state.work.editing === s.path && v.doc?.path === s.path);
+  const hunks = liveMarks.compute({ path: s.path, baseline: baseline === null ? null : toLf(baseline), current: toLf(s.raw), typing });
+  return attributed(s.path, hunks, v.position);
+}
+
+/** The navigator's lines (at the wheel) marked as theirs; computed again only when the marks or the versions change. */
+let authorMemo: { path: string; hunks: ChangeHunk[]; versions: number; out: ChangeHunk[] } | null = null;
+function attributed(path: string, hunks: ChangeHunk[], at: number): ChangeHunk[] {
+  if (!drive.on && !player.history.hasNavigatorEdits(path)) return hunks;
+  const versions = player.history.versions(path, at);
+  if (authorMemo && authorMemo.path === path && authorMemo.hunks === hunks && authorMemo.versions === versions.length) return authorMemo.out;
+  const current = shown().raw;
+  const out = attributeHunks(hunks, lineAuthors(versions, current, drive.on ? "navigator" : "agent"));
+  authorMemo = { path, hunks, versions: versions.length, out };
+  return out;
 }
 
 function render(): void {
@@ -472,8 +526,9 @@ function render(): void {
   const caret = s.caret === null || carding ? null : lfOffset(s.raw, s.caret);
   const highlight = s.highlight ? { from: lfOffset(s.raw, s.highlight.from), to: lfOffset(s.raw, s.highlight.to) } : null;
   // Only while Follow scroll is on and the player plays does anything scroll the editor (never a paused seek).
-  const auto = autoScrolls({ followScroll: state.followScroll, paused: v.paused, pending: v.pending !== null });
-  editor.render(s.path, toLf(s.raw), caret, highlight, auto);
+  const auto = !drive.on && autoScrolls({ followScroll: state.followScroll, paused: v.paused, pending: v.pending !== null });
+  editor.render(s.path, toLf(s.raw), drive.on ? null : caret, drive.on ? null : highlight, auto);
+  editor.setEditable(drive.on && !!drive.path && drive.docs.has(drive.path));
   const target = carding && overlay.kind === "card" ? overlay.chapter.card.target : null;
   editor.setTarget(target ? { from: lfOffset(s.raw, target.from), to: lfOffset(s.raw, target.to) } : null, auto);
   $("history-note").hidden = !s.note;
@@ -554,7 +609,9 @@ function render(): void {
 
   // Subtitles and tool chips.
   const sub = $("subtitle");
-  sub.hidden = !v.subtitle;
+  // At the wheel the agent is silent: no subtitles.
+  sub.hidden = !v.subtitle || drive.on;
+  $("sub-chips").hidden = drive.on;
   if (v.subtitle) {
     sub.dataset.role = v.subtitle.role;
     setText(sub, v.subtitle.text);
@@ -613,7 +670,9 @@ function render(): void {
   setText($("pp-speed"), formatSpeed(v.speed));
   const label = playerStatus({ paused: v.paused, status: state.status, behind: v.behind, speed: v.speed, pending: v.pending });
   const statusEl = $("player-status");
-  setText(statusEl, label);
+  const wheel = wheelUi(drive.state, drive.mine);
+  setText(statusEl, drive.on ? "You're driving" : drive.state === "pending" && drive.mine ? "Handing over after this step…" : label);
+  renderWheel(wheel);
   statusEl.dataset.status = v.pending ? "pending" : v.paused ? "paused" : v.behind ? "replaying" : state.status;
   const pct = (t: number) => (v.live > 0 ? `${(Math.min(t, v.live) / v.live) * 100}%` : "100%");
   $("tl-playhead").style.left = pct(v.position);
@@ -648,12 +707,14 @@ function renderSegments(v: PlayerView): void {
   const segs = chapterSegments(v.chapters, v.live);
   const box = $("tl-segments");
   if (segs.length !== lastSegCount) {
+    // (A navigator chapter is its own colour.)
     lastSegCount = segs.length;
     box.replaceChildren(
       ...segs.map((seg) => {
         const el = document.createElement("div");
         el.className = "tl-seg";
         el.dataset.index = String(seg.index);
+        if (seg.index >= 0) el.dataset.author = v.chapters[seg.index]!.author;
         if (seg.index >= 0) {
           const ch = v.chapters[seg.index]!;
           el.tabIndex = 0;
@@ -691,7 +752,7 @@ function showChapterTip(index: number, seg: HTMLElement): void {
   const tip = $("chap-tip");
   const head = document.createElement("span");
   head.className = "ct-head mono";
-  head.textContent = `${formatClock(ch.t)} · edit ${ch.n}`;
+  head.textContent = `${formatClock(ch.t)} · edit ${ch.n}${ch.author === "navigator" ? " · You" : ""}`;
   const title = document.createElement("b");
   title.textContent = ch.card.title;
   const file = document.createElement("span");
@@ -721,7 +782,7 @@ function previewLines(lines: ReadonlyArray<{ k: "+" | "-"; text: string }>): HTM
 /** The Changes pane: the edits grouped by file, the current one highlighted with its diff; a click seeks there. */
 function renderChanges(v: PlayerView): void {
   if (state.pane !== "changes") return;
-  const key = JSON.stringify([v.chapters.length, v.chapter, [...state.collapsed]]);
+  const key = JSON.stringify([v.chapters.map((c) => [c.card.added, c.card.removed]), v.chapter, [...state.collapsed]]);
   if (key === lastChangesKey) return;
   lastChangesKey = key;
   const groups = changeGroups(v.chapters);
@@ -755,9 +816,16 @@ function renderChanges(v: PlayerView): void {
         row.type = "button";
         row.className = `edit-row${i === v.chapter ? " cur" : ""}`;
         row.dataset.n = String(ch.n);
+        row.dataset.author = ch.author;
         const t = document.createElement("div");
         t.className = "er-title";
         t.textContent = `${ch.n}. ${ch.card.title}`;
+        if (ch.author === "navigator") {
+          const tag = document.createElement("span");
+          tag.className = "author-tag";
+          tag.textContent = "You";
+          t.append(tag);
+        }
         const meta = document.createElement("div");
         meta.className = "er-meta";
         meta.innerHTML = `${formatClock(ch.t)} · <span class="add">+${ch.card.added}</span> <span class="rem">−${ch.card.removed}</span>`;
@@ -790,6 +858,11 @@ function changeCursor(): number {
 }
 
 function openFile(path: string): void {
+  if (drive.on) {
+    driveTo(path);
+    closeMenu();
+    return;
+  }
   if (!state.opened.includes(path)) state.opened = [...state.opened, path];
   if (path === player.view().doc?.path) {
     state.viewPath = null;
@@ -800,6 +873,155 @@ function openFile(path: string): void {
   }
   closeMenu();
   scheduleRender();
+}
+
+// ---------- the wheel ----------
+
+/** The server says who drives. */
+function wheelChanged(next: WheelState, mine: boolean): void {
+  const was = drive.on;
+  drive.state = next;
+  drive.mine = mine;
+  drive.on = wheelUi(next, mine).driving;
+  if (!was && drive.on) startDriving();
+  else if (was && !drive.on) stopDriving();
+  scheduleRender();
+}
+
+function startDriving(): void {
+  const s = shown();
+  closeQuickOpen();
+  askInput.placeholder = "Note for the agent (sent when you hand back)… · ⌘/Ctrl+Enter hands back";
+  $("send-btn").textContent = "Hand back";
+  if (s.path && !s.absent) driveTo(s.path);
+  else openQuickOpen();
+}
+
+function stopDriving(): void {
+  window.clearTimeout(drive.saveTimer);
+  editor.setEditable(false);
+  drive.docs.clear();
+  drive.disk.clear();
+  drive.loading.clear();
+  drive.unsaved = [];
+  drive.path = null;
+  state.viewPath = null;
+  setFollowFile(true);
+  askInput.placeholder = "Ask or instruct… (typing pauses the driver; Enter sends, Shift+Enter new line)";
+  $("send-btn").textContent = "Send";
+  setText($("wheel-saved"), "");
+}
+
+/** At the wheel: edit `path` (the current one is saved first). */
+function driveTo(path: string): void {
+  saveNow();
+  drive.path = path;
+  if (!drive.docs.has(path) && !drive.loading.has(path)) {
+    drive.loading.add(path);
+    send({ type: "open_file", path });
+  }
+  scheduleRender();
+  if (drive.docs.has(path)) window.setTimeout(() => editor.focus(), 0);
+}
+
+/** At the wheel: a new file (created at once, empty). */
+function createDriven(path: string): void {
+  saveNow();
+  drive.docs.set(path, "");
+  drive.disk.set(path, null);
+  drive.path = path;
+  saveNow(path, true);
+  scheduleRender();
+  window.setTimeout(() => editor.focus(), 0);
+}
+
+/** The navigator typed. */
+function onDriverEdit(text: string): void {
+  if (!drive.on || !drive.path) return;
+  const path = drive.path;
+  const before = drive.docs.get(path) ?? "";
+  // The file keeps its own line endings.
+  drive.docs.set(path, before.includes("\r\n") ? text.replace(/\r?\n/g, "\r\n") : text);
+  if (!drive.unsaved.includes(path)) drive.unsaved.push(path);
+  window.clearTimeout(drive.saveTimer);
+  drive.saveTimer = window.setTimeout(() => saveNow(), AUTOSAVE_MS);
+  scheduleRender();
+}
+
+/** Saves a working copy that differs from disk (conditional on what this tab last saw there). */
+function saveNow(path = drive.path, force = false): void {
+  window.clearTimeout(drive.saveTimer);
+  for (const p of path ? [path, ...drive.unsaved.filter((x) => x !== path)] : [...drive.unsaved]) {
+    const content = drive.docs.get(p);
+    if (content === undefined) continue;
+    const expected = drive.disk.has(p) ? drive.disk.get(p)! : null;
+    if (!force && content === expected) continue;
+    send({ type: "wheel_save", path: p, content, expected });
+    // Saves are applied in order: the next one expects this content.
+    drive.disk.set(p, content);
+  }
+}
+
+function wheelError(path: string, message: string, disk: string | null | undefined): void {
+  setBanner(message, true);
+  if (!drive.on || !path) return;
+  if (disk !== undefined) {
+    // Changed on disk meanwhile: theirs now shows (it wasn't saved over).
+    drive.disk.set(path, disk);
+    if (disk === null) drive.docs.delete(path);
+    else drive.docs.set(path, disk);
+  } else if (drive.disk.get(path) === null || drive.docs.get(path) === "") {
+    drive.docs.delete(path);
+    drive.disk.delete(path);
+    if (drive.path === path) drive.path = null;
+  }
+  drive.unsaved = drive.unsaved.filter((p) => p !== path);
+  scheduleRender();
+}
+
+function takeWheel(): void {
+  // Only at live.
+  if (player.view().behind) player.goLive();
+  send({ type: "wheel", action: "take" });
+}
+
+function handBack(): void {
+  if (!drive.on) return;
+  saveNow();
+  const note = askInput.value.trim();
+  send({ type: "wheel", action: "handback", note });
+  askInput.value = "";
+  growAsk();
+}
+
+function wheelAction(): void {
+  const ui = wheelUi(drive.state, drive.mine);
+  if (ui.action === "take") takeWheel();
+  else if (ui.action === "handback") handBack();
+}
+
+let lastWheelKey = "";
+function renderWheel(ui: ReturnType<typeof wheelUi>): void {
+  const saved = drive.on ? (drive.unsaved.length ? "Saving…" : drive.savedAt ? "Saved" : "") : "";
+  const key = JSON.stringify([drive.state, drive.mine, saved]);
+  $("editor-area").classList.toggle("driving", ui.driving);
+  $("player").classList.toggle("wheel-off", ui.driving);
+  for (const id of ["pp-play", "pp-slower", "pp-faster", "pp-restart", "pp-next"]) $<HTMLButtonElement>(id).disabled = ui.driving;
+  if (key === lastWheelKey) return;
+  lastWheelKey = key;
+  const b = $<HTMLButtonElement>("wheel-btn");
+  b.dataset.state = drive.on ? "navigator" : drive.state;
+  b.disabled = !ui.enabled;
+  b.innerHTML = icon(ui.action === "handback" ? "arrow-uturn-down" : "hand-raised", 13);
+  b.append(ui.button);
+  b.title = ui.action === "handback" ? "Hand back to the agent, with your note (⌘/Ctrl+Enter)" : "Take the wheel: you edit, the agent waits (Option+W)";
+  const banner = $("wheel-banner");
+  banner.hidden = !ui.banner;
+  banner.dataset.mode = ui.driving ? "driving" : "watching";
+  setText($("wheel-text"), ui.banner ?? "");
+  $("wheel-now-btn").hidden = !ui.takeNow;
+  $("wheel-back-btn").hidden = !ui.driving;
+  setText($("wheel-saved"), saved);
 }
 
 function closeMenu(): void {
@@ -829,12 +1051,34 @@ function closeQuickOpen(): void {
   askInput.focus({ preventScroll: true });
 }
 
+/** At the wheel, the switcher can create a file: "Create <path>". */
+function qoCreate(): string | null {
+  if (!drive.on) return null;
+  const files = openableFiles(state.files, [...player.paths(), ...state.opened, ...drive.docs.keys()], state.work.editing, state.work.unfinished).map((f) => f.path);
+  return createCandidate($<HTMLInputElement>("qo-input").value, files);
+}
+
 function renderQuickOpen(): void {
   const matches = qoMatches();
-  qoSelected = Math.max(0, Math.min(qoSelected, matches.length - 1));
+  const create = qoCreate();
+  qoSelected = Math.max(0, Math.min(qoSelected, matches.length - (create ? 0 : 1)));
   const list = $("qo-list");
+  const createRow = () => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = `qo-item qo-create${qoSelected === matches.length ? " selected" : ""}`;
+    b.dataset.create = create!;
+    b.innerHTML = icon("plus", 13);
+    b.append(`Create ${create}`);
+    b.onclick = () => {
+      closeQuickOpen();
+      createDriven(create!);
+    };
+    return b;
+  };
   if (!matches.length) {
-    list.innerHTML = '<div class="qo-empty">No matching files</div>';
+    if (create) list.replaceChildren(createRow());
+    else list.innerHTML = '<div class="qo-empty">No matching files</div>';
     return;
   }
   list.replaceChildren(
@@ -854,6 +1098,7 @@ function renderQuickOpen(): void {
       };
       return b;
     }),
+    ...(create ? [createRow()] : []),
   );
   (list.children[qoSelected] as HTMLElement | undefined)?.scrollIntoView({ block: "nearest" });
 }
@@ -1131,8 +1376,33 @@ function handle(msg: ServerMessage): void {
       state.work = { editing: msg.editing, unfinished: msg.unfinished };
       break;
     case "file_content":
+      if (drive.loading.has(msg.path)) {
+        drive.loading.delete(msg.path);
+        if (msg.content === null) {
+          setBanner(`Could not open ${msg.path}`, true);
+          if (drive.path === msg.path) drive.path = null;
+        } else if (!drive.docs.has(msg.path)) {
+          drive.docs.set(msg.path, msg.content);
+          drive.disk.set(msg.path, msg.content);
+          if (drive.path === msg.path) window.setTimeout(() => editor.focus(), 0);
+        }
+        break;
+      }
       if (msg.content === null) setBanner(`Could not open ${msg.path}`, true);
       else state.disk.set(msg.path, msg.content);
+      break;
+    case "wheel":
+      wheelChanged(msg.state, msg.mine);
+      break;
+    case "wheel_saved":
+      state.disk.set(msg.path, msg.content);
+      if (drive.on && drive.docs.has(msg.path)) {
+        drive.savedAt = performance.now();
+        drive.unsaved = drive.unsaved.filter((p) => p !== msg.path);
+      }
+      break;
+    case "wheel_error":
+      wheelError(msg.path, msg.message, msg.disk);
       break;
     case "term_start":
       termAppend(`$ ${msg.command}\n`, "cmd");
@@ -1208,6 +1478,10 @@ function wireControls(): void {
       scheduleRender();
     }
   };
+  $("wheel-btn").onclick = () => wheelAction();
+  $("wheel-now-btn").onclick = () => send({ type: "wheel", action: "take_now" });
+  $("wheel-back-btn").onclick = () => handBack();
+  editor.onUserEdit = onDriverEdit;
   $("open-file-btn").innerHTML = icon("magnifying-glass", 13);
   $("open-file-btn").append(`Open file… ${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘P" : "Ctrl+P"}`);
   $("open-file-btn").onclick = () => openQuickOpen();
@@ -1236,9 +1510,12 @@ function wireControls(): void {
       renderQuickOpen();
     } else if (e.key === "Enter") {
       e.preventDefault();
-      const path = qoMatches()[qoSelected];
+      const matches = qoMatches();
+      const create = qoCreate();
+      const path = matches[qoSelected];
       closeQuickOpen();
       if (path) openFile(path);
+      else if (create) createDriven(create);
     } else if (e.key === "Escape") {
       e.preventDefault();
       closeQuickOpen();
@@ -1311,16 +1588,27 @@ function wireControls(): void {
   // The ask box is the control: the first keystroke pauses, clearing resumes, Enter sends and resumes.
   askInput.addEventListener("input", () => {
     growAsk();
-    player.askInput(askInput.value);
+    // At the wheel the box writes the hand-back note: typing pauses nothing.
+    if (!drive.on) player.askInput(askInput.value);
   });
   askInput.addEventListener("keydown", (e) => {
-    if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+    if (e.key !== "Enter" || e.isComposing) return;
+    if (drive.on) {
+      // The note: Enter is a new line; ⌘/Ctrl+Enter hands back.
+      if (e.metaKey || e.ctrlKey) {
+        e.preventDefault();
+        handBack();
+      }
+      return;
+    }
+    if (e.shiftKey) return;
     e.preventDefault();
     submitAsk("text");
   });
   $("ask-form").addEventListener("submit", (e) => {
     e.preventDefault();
-    submitAsk("text");
+    if (drive.on) handBack();
+    else submitAsk("text");
   });
   editor.onSelect = onSelect;
 
@@ -1347,10 +1635,20 @@ function wireControls(): void {
         openQuickOpen();
         return;
       }
+      // At the wheel, ⌘/Ctrl+Enter hands back from anywhere (the editor too).
+      if (drive.on && e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.isComposing) {
+        e.preventDefault();
+        e.stopPropagation();
+        handBack();
+        return;
+      }
       const action = playerKey(e);
       if (!action) return;
       e.preventDefault();
       e.stopPropagation();
+      if (action.kind === "wheel") return wheelAction();
+      // At the wheel the player's controls are off (the changes' navigation still works).
+      if (drive.on && action.kind !== "nextChange" && action.kind !== "prevChange") return;
       switch (action.kind) {
         case "playPause":
           return player.playPause();
@@ -1378,6 +1676,8 @@ function wireControls(): void {
     if (onStartScreen()) return;
     const t = e.target as HTMLElement;
     if (t.closest("input, select, textarea, [data-keep-focus]")) return;
+    // At the wheel, the editor keeps the focus: that's where they type.
+    if (drive.on && t.closest("#editor")) return;
     askInput.focus({ preventScroll: true });
   });
 

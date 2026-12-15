@@ -9,6 +9,7 @@
 import { Playback, Timeline, applyEditorEvent, nextChapter, restartTarget, stepSpeed, type Chapter, type CommandState, type FileVersion, type EditorInput, type Overlay, type Subtitle, type TimelineDoc, type TimelineMarker } from "../shared/timeline";
 import { chipLabel, lineCount, withContext, type SelectionChip, type ViewingContext } from "../shared/context";
 import { MAX_VOICE_SPEED, type AgentStatus, type ServerMessage } from "../shared/protocol";
+import type { WheelState } from "../shared/wheel";
 
 export const PLAYBACK_TICK_MS = 50;
 
@@ -57,6 +58,10 @@ export interface PlayerView {
   chapter: number;
   /** The file-switch interstitial or the chapter card covering the editor. */
   overlay: Overlay;
+  /** Who drives, and whether it's this tab. */
+  wheel: { state: WheelState; mine: boolean };
+  /** This tab is at the wheel: the player's controls are off, it stays live. */
+  driving: boolean;
 }
 
 /** "Start of this edit" pressed twice within this long goes to the edit before. */
@@ -111,6 +116,7 @@ export class Player {
   private chipSeq = 0;
   private markersCache: { length: number; markers: TimelineMarker[] } = { length: -1, markers: [] };
   private lastRestart: { at: number; index: number } | null = null;
+  private wheel: { state: WheelState; mine: boolean } = { state: "agent", mine: false };
   /** The voice lab holds the driver while a sample plays (not a pause of mine). */
   private labHeld = false;
 
@@ -202,6 +208,23 @@ export class Player {
       case "edit_go":
         tl.record({ kind: "go" });
         break;
+      case "wheel_saved":
+        tl.record({ kind: "nav", path: msg.path, content: msg.content, original: msg.original, created: msg.created, drive: msg.drive });
+        this.liveDoc = applyEditorEvent(this.liveDoc, { kind: "nav", path: msg.path, content: msg.content, original: msg.original, created: msg.created, drive: msg.drive });
+        break;
+      case "wheel": {
+        this.wheel = { state: msg.state, mine: msg.mine };
+        // Taking the wheel happens at live: the player goes there (and plays) for this tab.
+        if (msg.mine && msg.state !== "agent") {
+          this.pendingNav = null;
+          this.playback.live();
+          this.cancelReplay();
+          this.askHeld = false;
+          this.userPaused = false;
+        }
+        this.applyGate();
+        break;
+      }
       case "rewind_pending":
         if (this.pendingNav?.id === msg.id) this.pendingNav.kind = msg.kind;
         break;
@@ -240,6 +263,8 @@ export class Player {
       doc: this.playback.behind ? this.timeline.docAt(at) : this.liveDoc,
       subtitle: this.timeline.subtitleAt(at),
       command: this.timeline.commandAt(at),
+      wheel: this.wheel,
+      driving: this.driving,
       chapters: this.timeline.chapters(),
       chapter: this.timeline.chapterAt(at),
       overlay: this.timeline.overlayAt(at),
@@ -269,6 +294,11 @@ export class Player {
 
   // ---- the player's controls ----
 
+  /** This tab is at the wheel. */
+  get driving(): boolean {
+    return this.wheel.state === "navigator" && this.wheel.mine;
+  }
+
   /** The voice lab's own hold: the driver waits while a sample plays; my pause is untouched. */
   labHold(on: boolean): void {
     if (this.labHeld === on) return;
@@ -279,6 +309,7 @@ export class Player {
 
   /** ⏯ and Option+Space. */
   playPause(): void {
+    if (this.driving) return;
     if (this.userPaused) this.resume();
     else this.pause();
   }
@@ -303,6 +334,7 @@ export class Player {
 
   /** The speed stepper (−/+ and Option+−/=): replay and the live driver follow it. */
   setSpeed(speed: number, opts: { quiet?: boolean } = {}): void {
+    if (this.driving) return;
     if (speed === this.playback.speed) return;
     this.playback.speed = speed;
     // A voice that can't follow stops; subtitles go on.
@@ -325,6 +357,7 @@ export class Player {
 
   /** Jumps to a timeline time (the timeline, a chapter, a Changes row); playing or paused as it was. */
   seek(t: number): void {
+    if (this.driving) return;
     this.navigate(t < this.timeline.now(), () => {
       this.playback.seek(t, this.timeline.now());
       this.afterSeek();
@@ -333,6 +366,7 @@ export class Player {
 
   /** ↺ and Option+←: back to the start of this edit's chapter; pressed again quickly, the edit before. */
   restartEdit(): void {
+    if (this.driving) return;
     const chapters = this.timeline.chapters();
     const live = this.timeline.now();
     const index = restartTarget(chapters, this.playback.position(live), this.lastRestart, this.deps.clock.now(), RESTART_WINDOW_MS);
@@ -342,6 +376,7 @@ export class Player {
 
   /** ⏭ and Option+→: the next edit's chapter, or live when there is none. */
   nextEdit(): void {
+    if (this.driving) return;
     this.lastRestart = null;
     const chapters = this.timeline.chapters();
     const i = nextChapter(chapters, this.playback.position(this.timeline.now()));
@@ -361,6 +396,7 @@ export class Player {
 
   /** The ask box's value changed: the first keystroke pauses a working driver (or a replay), clearing it resumes. */
   askInput(value: string): void {
+    if (this.driving) return;
     const working = this.status !== "idle" && this.status !== "waiting";
     if (value.length > 0 && !this.askHeld && (working || this.playback.behind) && !this.userPaused) {
       this.askHeld = true;
@@ -457,7 +493,8 @@ export class Player {
       else this.deps.liveVoice.unpark();
       this.deps.hold(hold);
     }
-    if (hold || this.status === "idle") this.timeline.freeze();
+    // At the wheel the navigator's saves are recorded as they come: the timeline runs.
+    if ((hold || this.status === "idle") && this.wheel.state !== "navigator") this.timeline.freeze();
     else this.timeline.unfreeze();
     const ticking = this.playback.behind && !this.userPaused;
     if (ticking && !this.ticker) void this.runTicker();

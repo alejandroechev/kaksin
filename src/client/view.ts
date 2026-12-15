@@ -1,5 +1,6 @@
 /** Pure view helpers for the focus layout and the player. */
 import { formatClock, formatSpeed, type Chapter, type CommandState } from "../shared/timeline";
+import type { WheelState } from "../shared/wheel";
 import { DEFAULT_SPEED, MAX_SPEED, MAX_VOICE_SPEED, MIN_SPEED, type AgentStatus, type EditCard } from "../shared/protocol";
 
 /** Below this width an open pane overlays the editor instead of narrowing it. */
@@ -191,6 +192,7 @@ export type PlayerKeyAction =
   | { kind: "live" }
   | { kind: "nextChange" }
   | { kind: "prevChange" }
+  | { kind: "wheel" }
   | { kind: "none" };
 
 const KEYS: Record<string, PlayerKeyAction> = {
@@ -204,6 +206,7 @@ const KEYS: Record<string, PlayerKeyAction> = {
   KeyL: { kind: "live" },
   ArrowDown: { kind: "nextChange" },
   ArrowUp: { kind: "prevChange" },
+  KeyW: { kind: "wheel" },
 };
 
 /**
@@ -278,4 +281,37 @@ export function scrollOnShow(path: string, saved: ReadonlyMap<string, number>, a
 /** A persisted on/off view preference: on unless turned off. */
 export function readToggle(value: string | null): boolean {
   return value !== "false";
+}
+
+export interface WheelUi {
+  button: string;
+  /** What the header button does: take, hand back, or nothing (disabled). */
+  action: "take" | "handback" | null;
+  enabled: boolean;
+  /** "Take it now" shows: this tab is waiting for the agent's step to end. */
+  takeNow: boolean;
+  banner: string | null;
+  /** This tab drives: controls off, editor editable, the ask box writes the hand-back note. */
+  driving: boolean;
+  editable: boolean;
+}
+
+/** The wheel's button, banner and mode, for its state and whether this tab holds it. */
+export function wheelUi(state: WheelState, mine: boolean): WheelUi {
+  if (state === "agent") return { button: "Take the wheel", action: "take", enabled: true, takeNow: false, banner: null, driving: false, editable: false };
+  if (state === "pending")
+    return mine
+      ? { button: "Handing over after this step…", action: null, enabled: false, takeNow: true, banner: "Handing over after this step…", driving: false, editable: false }
+      : { button: "Take the wheel", action: null, enabled: false, takeNow: false, banner: "The navigator is taking the wheel in another tab…", driving: false, editable: false };
+  return mine
+    ? { button: "Hand back", action: "handback", enabled: true, takeNow: false, banner: "You're driving — the agent is waiting. Hand back when done.", driving: true, editable: true }
+    : { button: "Take the wheel", action: null, enabled: false, takeNow: false, banner: "The navigator is driving in another tab.", driving: false, editable: false };
+}
+
+/** The quick switcher's "Create <path>": a relative path inside the workspace that isn't a file yet (the server checks it again). */
+export function createCandidate(query: string, files: readonly string[]): string | null {
+  const p = query.trim().replace(/\\/g, "/").replace(/^(\.\/)+/, "");
+  if (!p || p.startsWith("/") || /^[a-zA-Z]:/.test(p) || p.endsWith("/")) return null;
+  if (p.split("/").some((part) => part === ".." || part === "." || part === "")) return null;
+  return files.includes(p) ? null : p;
 }

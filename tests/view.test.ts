@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  createCandidate,
+  wheelUi,
   afterUserScroll,
   autoScrolls,
   readToggle,
@@ -45,7 +47,7 @@ const card = (over: Partial<EditCard> = {}): EditCard => ({
   fullChars: 50,
   ...over,
 });
-const chapter = (n: number, t: number, over: Partial<EditCard> = {}): Chapter => ({ n, t, card: card(over) });
+const chapter = (n: number, t: number, over: Partial<EditCard> = {}): Chapter => ({ n, t, card: card(over), author: "agent" });
 
 describe("files", () => {
   it("lists what can be opened: workspace files and the driver's (even before they exist), marked", () => {
@@ -272,5 +274,31 @@ describe("scrolling with the driver", () => {
     expect(readToggle(null)).toBe(true);
     expect(readToggle("false")).toBe(false);
     expect(readToggle("true")).toBe(true);
+  });
+});
+
+describe("the wheel", () => {
+  it("labels the button and the status for each state, this tab or another", () => {
+    expect(wheelUi("agent", false)).toEqual({ button: "Take the wheel", action: "take", enabled: true, takeNow: false, banner: null, driving: false, editable: false });
+    expect(wheelUi("pending", true)).toMatchObject({ button: "Handing over after this step…", action: null, enabled: false, takeNow: true, banner: "Handing over after this step…" });
+    expect(wheelUi("pending", false)).toMatchObject({ enabled: false, takeNow: false, banner: "The navigator is taking the wheel in another tab…" });
+    expect(wheelUi("navigator", true)).toEqual({ button: "Hand back", action: "handback", enabled: true, takeNow: false, banner: "You're driving — the agent is waiting. Hand back when done.", driving: true, editable: true });
+    expect(wheelUi("navigator", false)).toMatchObject({ enabled: false, banner: "The navigator is driving in another tab.", driving: false, editable: false });
+  });
+
+  it("offers to create a new file from the switcher's query (a relative path that isn't there yet)", () => {
+    const files = ["src/a.js", "README.md"];
+    expect(createCandidate("notes/todo.md", files)).toBe("notes/todo.md");
+    expect(createCandidate("  ./b.js ", files)).toBe("b.js");
+    expect(createCandidate("src/a.js", files)).toBeNull();
+    expect(createCandidate("", files)).toBeNull();
+    expect(createCandidate("../x.js", files)).toBeNull();
+    expect(createCandidate("/etc/passwd", files)).toBeNull();
+    expect(createCandidate("dir/", files)).toBeNull();
+    expect(createCandidate("a b?", files)).toBe("a b?");
+  });
+
+  it("Option+W takes the wheel (or hands it back)", () => {
+    expect(playerKey({ code: "KeyW", altKey: true, shiftKey: false, metaKey: false, ctrlKey: false, repeat: false })).toEqual({ kind: "wheel" });
   });
 });
