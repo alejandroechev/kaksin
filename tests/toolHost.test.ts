@@ -824,3 +824,70 @@ describe("ToolHost at 16×", () => {
     expect(await fs.readFile(path.join(ws, "a.js"), "utf8")).toBe(code);
   });
 });
+
+describe("ToolHost: taking the wheel", () => {
+  it("is busy while a call is in flight; its end fires onStepEnd as the result is handed back", async () => {
+    const t = setup();
+    const ends: string[] = [];
+    let host!: ToolHost;
+    host = new ToolHost({ workspace: ws, clock: t.clock, gate: t.gate, router: t.router, speech: t.speech, ui: t.ui, settings: () => t.settings, rng: () => 0.5, onStepEnd: () => ends.push(`busy=${host.busy} results=${t.ui.of("tool_result").length}`) });
+    const p = host.say({ text: "Hello there." });
+    await settle();
+    expect(host.busy).toBe(true);
+    expect(await t.run(p)).toBe("said");
+    expect(ends).toEqual(["busy=false results=1"]);
+  });
+
+  it("while the navigator drives (gate held at the step's end) the next call never runs; the hand back answers it NOT RUN", async () => {
+    const t = setup({ speed: 0 });
+    // A handover is pending for the first step only (as the room's wheel does).
+    let pending = true;
+    const host = new ToolHost({ workspace: ws, clock: t.clock, gate: t.gate, router: t.router, speech: t.speech, ui: t.ui, settings: () => t.settings, onStepEnd: () => pending && ((pending = false), t.gate.pause()) });
+    expect(await t.run(host.say({ text: "First." }))).toBe("said");
+    expect(t.gate.paused).toBe(true);
+    let result: string | undefined;
+    void host.typeCode({ path: "a.js", code: "agent code\n", explanation: "Typing." }).then((r) => (result = r));
+    for (let i = 0; i < 20; i++) {
+      await settle();
+      await t.clock.advance(100);
+    }
+    expect(host.waiting).toBe(1);
+    expect(t.ui.of("editor_open")).toEqual([]);
+    expect(t.ui.of("tool_result")).toHaveLength(1);
+    expect(result).toBeUndefined();
+    expect(host.handBack({ notRun: "NOT RUN: the navigator took the wheel and changed files. X", prompt: "The navigator drove and changed: X Continue." })).toBe("answered");
+    t.gate.resume();
+    await t.run(new Promise<void>((r) => void (async () => { while (result === undefined) await settle(); r(); })()));
+    expect(result).toBe("NOT RUN: the navigator took the wheel and changed files. X");
+    expect(t.ui.of("editor_open")).toEqual([]);
+    await expect(fs.stat(path.join(ws, "a.js"))).rejects.toThrow();
+    // Only that call: the next one runs.
+    expect(await t.run(host.say({ text: "Next." }))).toBe("said");
+  });
+
+  it("with no call waiting, the notice waits for the next call (or the turn's end)", async () => {
+    const t = setup();
+    expect(t.host.handBack({ notRun: "NOT RUN: x", prompt: "The navigator drove and changed: x Continue." })).toBe("queued");
+    expect(await t.run(t.host.say({ text: "Hi." }))).toBe("NOT RUN: x");
+    expect(t.host.takeNotice()).toBeUndefined();
+    t.host.handBack({ notRun: "NOT RUN: y", prompt: "The navigator drove and changed: y Continue." });
+    expect(t.host.takeNotice()).toBe("The navigator drove and changed: y Continue.");
+    expect(t.host.takeNotice()).toBeUndefined();
+  });
+
+  it("“Take it now” ends the current step early: the partial edit is saved and the result says the navigator took the wheel", async () => {
+    const t = setup({ speed: 10 });
+    const code = "abcdefghij".repeat(20);
+    const p = t.host.typeCode({ path: "a.js", code, explanation: "" });
+    await settle();
+    await t.clock.advance(1000);
+    await settle();
+    expect(t.host.takeWheelNow()).toBe(true);
+    const result = await t.run(p);
+    expect(result).toMatch(/^INTERRUPTED: the navigator took the wheel\. The edit to a\.js was PARTLY applied and saved/);
+    expect(result).not.toContain("Their words");
+    const saved = await fs.readFile(path.join(ws, "a.js"), "utf8");
+    expect(code.startsWith(saved) && saved.length > 0).toBe(true);
+    expect(t.host.takeWheelNow()).toBe(false);
+  });
+});

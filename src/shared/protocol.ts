@@ -3,6 +3,7 @@
 import type { AgentKind } from "./agents";
 import type { SessionSummary } from "./sessions";
 import type { PreviewLine } from "./editScript";
+import type { WheelState } from "./wheel";
 
 export type AgentStatus = "idle" | "thinking" | "speaking" | "typing" | "running" | "waiting";
 
@@ -95,7 +96,16 @@ export type ClientMessage =
    * Whether this tab may speak: only a focused, visible tab does; the others show
    * subtitles only (so two sessions never talk over each other).
    */
-  | { type: "audible"; audible: boolean };
+  | { type: "audible"; audible: boolean }
+  /** This tab's id (kept across reloads of the tab): the wheel's owner is a tab, so a reload can keep driving. */
+  | { type: "client"; id: string }
+  /**
+   * Take the wheel (the agent finishes its step first), take it now (its step ends early),
+   * or hand back (with a note for the agent).
+   */
+  | { type: "wheel"; action: "take" | "take_now" | "handback"; note?: string }
+  /** The navigator's edit, saved while they drive: written only if the file is still `expected` (null: it must not exist). */
+  | { type: "wheel_save"; path: string; content: string; expected: string | null };
 
 export interface WorkFiles {
   editing: string | null;
@@ -150,6 +160,12 @@ export type ServerMessage =
   | { type: "edit_countdown"; ms: number }
   /** Typing starts: the card goes away. */
   | { type: "edit_go" }
+  /** Who drives: the agent, a handover pending (after its step), or the navigator; `mine`: this tab holds the wheel. */
+  | { type: "wheel"; state: WheelState; mine: boolean }
+  /** The navigator saved a file while driving; `original` is the file before they first saved it this time (null: created). */
+  | { type: "wheel_saved"; path: string; content: string; original: string | null; created: boolean; drive: number }
+  /** A navigator's save was refused: outside the workspace, not the driver, or the file changed on disk (`disk`: what's there now). */
+  | { type: "wheel_error"; path: string; message: string; disk?: string | null }
   /** The latest line of the model's reasoning summary (backends that stream one), shown on the thinking card. */
   | { type: "reasoning"; text: string }
   | { type: "editor_saved"; path: string; content: string }

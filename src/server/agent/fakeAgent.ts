@@ -37,6 +37,18 @@ export const FAKE_LONG = Array.from({ length: 140 }, (_, i) => `const line${i + 
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * What the scripted driver says after the navigator hands back the wheel (a NOT RUN result
+ * or the hand-back prompt): the files they changed and their note. Undefined: not a hand back.
+ */
+export function wheelAck(text: string): string | undefined {
+  if (!/^(NOT RUN: the navigator took the wheel|The navigator drove and changed)/.test(text)) return undefined;
+  const files = [...text.matchAll(/^- (\S+) \((?:edited|created)/gm)].map((m) => m[1]);
+  const note = /Their note: "([\s\S]*?)"$/m.exec(text)?.[1] ?? /^Note: ([\s\S]*?)\. Continue\.$/m.exec(text)?.[1];
+  if (files.length === 0) return "Thanks for driving. You didn't change any files. I'll carry on.";
+  return `Thanks for driving. I see you changed ${files.join(", ")}${note ? `, and your note: ${note.replace(/[.!?]+$/, "")}` : ""}. I'll re-read it and carry on.`;
+}
+
 /** The latest FakeAgent, so the E2E tests can check what the driver received. */
 let lastFakeAgent: FakeAgent | undefined;
 
@@ -141,6 +153,22 @@ export class FakeAgent implements DriverAgent {
       this.received.push(result);
       this.log.push(`${name}: ${result.split("\n")[0]}`);
       if (result.startsWith("ABORTED")) return false;
+      // Held while the navigator drove: acknowledge their changes, then redo the call.
+      const ack = wheelAck(result);
+      if (ack !== undefined) {
+        await sleep(this.thinkMs);
+        const said = await this.tools.say({ text: ack });
+        this.log.push(`say(wheel): ${said.split("\n")[0]}`);
+        if (said.startsWith("ABORTED")) return false;
+        continue;
+      }
+      // "Take it now" cut the step: carry on from where it stopped, as after an interruption.
+      if (result.startsWith("INTERRUPTED: the navigator took the wheel")) {
+        const next = continuation(result, this.tools);
+        if (next === "done") return result;
+        if (next) call = next;
+        continue;
+      }
       const words = interruptionWords(result);
       if (words === undefined) return result;
       await sleep(this.thinkMs);
@@ -190,6 +218,12 @@ export class FakeAgent implements DriverAgent {
   }
 
   private async reply(prompt: string): Promise<void> {
+    // The navigator drove while it was idle: acknowledge.
+    const ack = wheelAck(prompt.replace(/^\[Resumed session\][\s\S]*?\n\n/, ""));
+    if (ack !== undefined) {
+      await this.step("say", () => this.tools.say({ text: ack }));
+      return;
+    }
     const m = /"([\s\S]*)"/.exec(prompt);
     const words = stripContext(m?.[1] ?? prompt);
     // "think …" thinks for a while (with a reasoning summary), so tests can see the thinking card.

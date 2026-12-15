@@ -15,6 +15,8 @@ export interface PairSessionDeps {
   hasListeners: () => boolean;
   clock?: Clock;
   commandTimeoutMs?: number;
+  /** A tool call's result was just handed back (taking the wheel waits for it). */
+  onStepEnd?: () => void;
 }
 
 export function navigatorPrompt(text: string): string {
@@ -77,6 +79,7 @@ export class PairSession {
       ui: deps.ui,
       settings: deps.settings,
       commandTimeoutMs: deps.commandTimeoutMs,
+      onStepEnd: () => deps.onStepEnd?.(),
     });
   }
 
@@ -143,6 +146,11 @@ export class PairSession {
           this.turnActive = false;
           clearTimeout(this.stopTimer);
           this.router.turnEnded();
+          // A hand back no tool call took (the turn ended first): it goes as the next prompt.
+          if (this.router.state === "idle") {
+            const notice = this.tools.takeNotice();
+            if (notice) return this.notify(notice);
+          }
           if (this.router.state === "idle") ui.setStatus("idle");
         },
         onText: (text) => current() && ui.transcript("note", text),
@@ -167,6 +175,23 @@ export class PairSession {
     this.deps.ui.transcript("navigator", label?.trim() || t);
     const outcome = this.router.onUtterance(message?.trim() || t);
     if (outcome === "queued") this.deps.ui.transcript("system", "Queued — the driver will hear this before its next step.");
+  }
+
+  /** A prompt from PairPilot itself (the navigator handed back the wheel): starts a turn. */
+  notify(prompt: string): void {
+    if (this.disposed || !this.agent) return;
+    this.router.turnStarted();
+    this.sendToAgent(prompt);
+  }
+
+  /** Told to the agent with the navigator's next words (a hand back that couldn't be delivered: PairPilot stopped meanwhile). */
+  addNotice(text: string): void {
+    this.preamble = this.preamble ? `${this.preamble}\n\n${text}` : text;
+  }
+
+  /** The router is idle: no turn is running. */
+  get idle(): boolean {
+    return this.router.state === "idle";
   }
 
   async stop(): Promise<void> {

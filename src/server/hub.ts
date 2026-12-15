@@ -24,6 +24,8 @@ export interface HubOptions {
   store?: SessionStore;
   /** How many sessions may have a live backend at once (default 4). */
   maxRunning?: number;
+  /** How long a driving tab may be gone before the wheel is handed back for it (default 60 s). */
+  wheelGraceMs?: number;
 }
 
 export const DEFAULT_MAX_RUNNING = 4;
@@ -165,6 +167,9 @@ export class Hub {
     this.roomOf.get(ws)?.detach(ws);
     this.roomOf.set(ws, room);
     room.attach(ws);
+    // A tab that said who it is (on the start screen, say) keeps that id in the session it joins.
+    const tab = this.tabOf.get(ws);
+    if (tab) void room.handle({ type: "client", id: tab }, ws);
   }
 
   private lobbyHello(): ServerMessage {
@@ -187,7 +192,11 @@ export class Hub {
     };
   }
 
+  /** Each browser's tab id (it may say so before it joins a session). */
+  private readonly tabOf = new WeakMap<WebSocket, string>();
+
   async handle(msg: ClientMessage, from: WebSocket): Promise<void> {
+    if (msg.type === "client" && typeof msg.id === "string") this.tabOf.set(from, msg.id);
     if (msg.type === "start") {
       await this.startSession(msg.task, msg.workspace, msg.model, from);
       return;
@@ -245,6 +254,7 @@ export class Hub {
       defaultWorkspace: tildify(path.join(this.workspaceRoot, "<timestamp>")),
       defaultModel: () => this.defaultModel,
       commandTimeoutMs: this.opts.commandTimeoutMs,
+      wheelGraceMs: this.opts.wheelGraceMs,
     });
   }
 

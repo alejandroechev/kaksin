@@ -156,7 +156,9 @@ async function agentApi(agents: AgentService, pathname: string, req: http.Incomi
 /**
  * The sessions home: GET /api/sessions → the list; POST /api/sessions/<id>/rename {title};
  * POST /api/sessions/<id>/end (closes its backend; it resumes later); POST
- * /api/sessions/<id>/delete (removes the stored session, never its workspace).
+ * /api/sessions/<id>/delete (removes the stored session, never its workspace); POST
+ * /api/sessions/<id>/wheel {action: take | take_now | handback | save, note?, path?,
+ * content?, expected?} (take the wheel from scripts; see Room.wheelApi).
  */
 async function sessionsApi(hub: Hub, pathname: string, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
   const json = (status: number, body: unknown) => {
@@ -165,7 +167,7 @@ async function sessionsApi(hub: Hub, pathname: string, req: http.IncomingMessage
   };
   try {
     if (pathname === "/api/sessions") return req.method === "GET" ? json(200, hub.sessions()) : json(405, { error: "Method not allowed." });
-    const m = /^\/api\/sessions\/([^/]+)\/(rename|end|delete)$/.exec(pathname);
+    const m = /^\/api\/sessions\/([^/]+)\/(rename|end|delete|wheel)$/.exec(pathname);
     if (!m || !isSessionId(m[1])) return json(404, { error: "Not found." });
     if (req.method !== "POST") return json(405, { error: "Method not allowed." });
     if (!sameOriginJson(req)) return json(403, { error: "Forbidden." });
@@ -174,6 +176,12 @@ async function sessionsApi(hub: Hub, pathname: string, req: http.IncomingMessage
       const title = cleanTitle(((await readJson(req)) as { title?: unknown })?.title);
       if (!title) return json(400, { error: "Give the session a name." });
       return hub.rename(id, title) ? json(200, { ok: true }) : json(404, { error: "No such session." });
+    }
+    if (m[2] === "wheel") {
+      const room = hub.room(id);
+      if (!room) return json(404, { error: "No such session." });
+      const out = await room.wheelApi(((await readJson(req)) ?? {}) as Record<string, unknown>);
+      return json(out.status, out.body);
     }
     if (m[2] === "end") return (await hub.end(id)) ? json(200, { ok: true }) : json(404, { error: "No such session." });
     return (await hub.delete(id)) ? json(200, { ok: true }) : json(404, { error: "No such session." });

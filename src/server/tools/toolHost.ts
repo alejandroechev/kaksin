@@ -11,6 +11,7 @@ import { fileWritingReason, refusedCommand } from "./commandGuard";
 import { diffSnapshots, snapshotWorkspace } from "./snapshot";
 import { splitSentences } from "../../shared/sentences";
 import { editScript, hunkStats, lineRange, miniDiff, type Hunk } from "../../shared/editScript";
+import { WHEEL_INTERRUPT } from "../../shared/wheel";
 import { MAX_EDIT_PAUSE_MS, PLAY_SPEEDS, type AgentStatus, type EditCard, type ServerMessage, type Settings, type TranscriptRole } from "../../shared/protocol";
 
 export interface UiPort {
@@ -30,6 +31,12 @@ export interface ToolHostDeps {
   settings: () => Settings;
   rng?: Rng;
   commandTimeoutMs?: number;
+  /**
+   * A tool call's result was just handed back (in the same synchronous step). Taking the
+   * wheel uses it: a pending handover becomes the navigator's turn — the gate is held
+   * before the agent can start its next call.
+   */
+  onStepEnd?: () => void;
 }
 
 export interface TypeCodeArgs {
@@ -84,6 +91,8 @@ class ToolRun implements Interruptible {
   committed: string | undefined;
   /** Its write, while one is under way. */
   writing: Promise<unknown> | undefined;
+  /** Interrupted because the navigator took the wheel ("Take it now"). */
+  wheel = false;
 
   constructor(
     /** The turn it belongs to: once a Stop retires that turn, nothing it does shows. */
@@ -160,6 +169,12 @@ export class ToolHost {
   private termSeq = 0;
   /** The file of the latest edit (a different one next gets the file-switch interstitial). */
   private lastEditPath: string | null = null;
+  /** Calls requested and not yet answered (the agent is mid-step). */
+  private inFlight = 0;
+  /** Calls waiting to start (held while the navigator drives). */
+  private waitingStart = 0;
+  /** The navigator handed back: the next call to start is answered with it (NOT RUN), or, if none comes, the turn's end sends the prompt. */
+  private notice: { notRun: string; prompt: string } | undefined;
   /** The latest reasoning line not shown yet (it shows at live). */
   private pendingReasoning: string | undefined;
   /** Built-in reads in flight: each holds a "read" token from approval until its result is handed back. */
@@ -289,6 +304,42 @@ export class ToolHost {
     });
   }
 
+  /** The agent is mid-step: a call was requested and its result isn't handed back yet. */
+  get busy(): boolean {
+    return this.inFlight > 0;
+  }
+
+  /** Calls waiting to start (held while the navigator drives). */
+  get waiting(): number {
+    return this.waitingStart;
+  }
+
+  /**
+   * The navigator hands back. A call waiting to start is answered with `notRun` instead
+   * of running ("answered"); with none waiting, the next call gets it, or the turn's end
+   * sends `prompt` ("queued").
+   */
+  handBack(notice: { notRun: string; prompt: string }): "answered" | "queued" {
+    this.notice = notice;
+    return this.waitingStart > 0 ? "answered" : "queued";
+  }
+
+  /** A hand back no call took (the turn ended): its prompt, once. */
+  takeNotice(): string | undefined {
+    const n = this.notice;
+    this.notice = undefined;
+    return n?.prompt;
+  }
+
+  /** "Take it now": the step under way ends early, as an interruption. False: none is under way. */
+  takeWheelNow(): boolean {
+    const run = this.active;
+    if (!run) return false;
+    run.wheel = true;
+    run.interrupt("the navigator took the wheel");
+    return true;
+  }
+
   say(args: { text: string }): Promise<string> {
     return this.serialized("say", () => this.sayImpl(args));
   }
@@ -316,6 +367,7 @@ export class ToolHost {
     const turn = this.turn;
     const turnEnded = this.turnEnded;
     const prev = this.chain;
+    this.inFlight++;
     let releaseChain!: () => void;
     this.chain = new Promise<void>((r) => (releaseChain = r));
     /** Interrupted or stopped since it was requested: it must not start. */
@@ -327,9 +379,17 @@ export class ToolHost {
           // A Stop retires the turn's queue: its calls stop waiting on a step that may never end.
           await Promise.race([prev, turnEnded]);
           // The start re-checks, in the same synchronous step, that no interruption or Stop came while it waited.
+          this.waitingStart++;
           const started = await this.atLive("step", undefined, () => {
+            this.waitingStart--;
             const skip = stale();
             if (skip !== null) return Promise.resolve(skip);
+            // Held while the navigator drove: it is answered with what they changed, not run.
+            const notice = this.notice;
+            if (notice !== undefined) {
+              this.notice = undefined;
+              return Promise.resolve(notice.notRun);
+            }
             try {
               return run();
             } catch (e) {
@@ -346,7 +406,10 @@ export class ToolHost {
           // Handed back at live, in the same step as the check: the driver never gets ahead of what was seen.
           await this.atLive("step", undefined, () => {
             if (this.turn === turn) this.deps.ui.broadcast({ type: "tool_result", tool, target, result });
+            this.inFlight--;
             resolve(result);
+            // In the same step: a pending handover holds the gate before the next call can start.
+            this.deps.onStepEnd?.();
           });
         } finally {
           releaseChain();
@@ -828,6 +891,11 @@ export class ToolHost {
       if (run.utterance !== undefined) {
         this.breakEpoch("interrupt", run.utterance);
         this.deps.ui.broadcast({ type: "speech_stop" });
+        if (run.wheel) {
+          this.deps.ui.transcript("interrupt", "The navigator took the wheel.");
+          // Its progress (what was applied, how to finish) without the "their words" preamble.
+          return `${WHEEL_INTERRUPT}. ${onInterrupt(run.utterance).replace(/^INTERRUPTED by the navigator\. Their words: "[\s\S]*?"\. /, "")}`;
+        }
         this.deps.ui.transcript("interrupt", `Interrupted by navigator: “${firstLine(run.utterance)}”`);
         return onInterrupt(run.utterance);
       }

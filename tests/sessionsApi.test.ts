@@ -86,3 +86,38 @@ describe("the sessions API and /ws?session=", () => {
     }
   });
 });
+
+describe("the wheel over HTTP (parity with the tile's pair.wheel)", () => {
+  it("take, save, hand back with a note; other tabs see it; bad actions and paths are refused", async () => {
+    const { url } = await serve();
+    const a = open(url);
+    await a.ready;
+    const workspace = path.join(ROOT, "ws", "wheel");
+    a.ws.send(JSON.stringify({ type: "start", task: "Build FizzBuzz", workspace }));
+    await until(() => a.got.some((m) => m.type === "session_started"));
+    const id = (a.got.find((m) => m.type === "session_started") as Extract<ServerMessage, { type: "session_started" }>).session.id;
+    const wheel = (body: unknown) => post(`${url}/api/sessions/${id}/wheel`, body);
+    const lastWheel = () => a.got.filter((m) => m.type === "wheel").at(-1) as Extract<ServerMessage, { type: "wheel" }> | undefined;
+
+    const took = await wheel({ action: "take" });
+    expect(took.status).toBe(200);
+    expect(["pending", "navigator"]).toContain(((await took.json()) as { state: string }).state);
+    await until(() => lastWheel()?.state === "navigator", 15_000);
+    expect(lastWheel()?.mine).toBe(false);
+    expect((await wheel({ action: "save", path: "api.txt", content: "from the API\n", expected: null })).status).toBe(200);
+    expect(await fs.readFile(path.join(workspace, "api.txt"), "utf8")).toBe("from the API\n");
+    expect((await wheel({ action: "save", path: "../out.txt", content: "x", expected: null })).status).toBe(400);
+    expect((await wheel({ action: "spin" })).status).toBe(400);
+    const back = await wheel({ action: "handback", note: "Added api.txt." });
+    expect(back.status).toBe(200);
+    await until(() => lastWheel()?.state === "agent");
+    const received = async () => ((await (await fetch(`${url}/api/fake/log`)).json()) as { received: string[] }).received;
+    let got: string[] = [];
+    const end = Date.now() + 15_000;
+    while (!got.some((r) => r.includes("api.txt (created, +1)")) && Date.now() < end) {
+      got = await received();
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(got.find((r) => r.includes("api.txt (created, +1)"))).toMatch(/Added api\.txt\./);
+  });
+});

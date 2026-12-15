@@ -25,6 +25,8 @@ export interface StoredSession {
   settings: Settings;
   /** What the backend needs to continue the conversation (a session id, or the history). */
   resume?: { kind: AgentKind; handle: unknown };
+  /** The navigator was driving when PairPilot stopped: what they changed, told to the agent when it resumes. */
+  wheelNotice?: string;
 }
 
 export const MAX_TRANSCRIPT = 1000;

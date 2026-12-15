@@ -9,6 +9,7 @@ import type { UiPort } from "./tools/toolHost";
 import type { SessionStore, StoredSession } from "./sessionStore";
 import type { AgentKind, ProviderId } from "../shared/agents";
 import { listStatus, type SessionSummary } from "../shared/sessions";
+import { WheelController, DEFAULT_WHEEL_GRACE_MS } from "./wheelController";
 import { applySettings, type AgentStatus, type ClientMessage, type ServerMessage, type SessionInfo, type Settings, type TranscriptEntry, type TranscriptRole, type WorkFiles } from "../shared/protocol";
 
 export const MAX_TRANSCRIPT_IN_MEMORY = 1000;
@@ -32,6 +33,8 @@ export interface RoomDeps {
   commandTimeoutMs?: number;
   /** Restored from the store. */
   stored?: StoredSession;
+  /** How long a driving tab may be gone (a reload) before the wheel is handed back for it. */
+  wheelGraceMs?: number;
 }
 
 /**
@@ -67,6 +70,11 @@ export class Room implements UiPort {
   /** Opened from the store and not live yet (the "Resumed" note). */
   private resumedFromStore: boolean;
   private disposed = false;
+  /** Each browser's tab id (kept across a reload of the tab). */
+  private readonly tabIds = new Map<WebSocket, string>();
+  private tabSeq = 0;
+  /** The navigator at the wheel. */
+  readonly wheel: WheelController;
 
   constructor(private readonly deps: RoomDeps) {
     this.id = deps.id;
@@ -82,6 +90,7 @@ export class Room implements UiPort {
       this.files = s.files ?? [];
       this.storedResume = s.resume;
     }
+    const pendingNotice = s?.wheelNotice;
     this.resumedFromStore = !!s;
     this.session = new PairSession({
       info: this.info,
@@ -91,7 +100,40 @@ export class Room implements UiPort {
       settings: () => this.settings,
       hasListeners: () => [...this.clients].some((c) => this.audible.get(c) !== false),
       commandTimeoutMs: deps.commandTimeoutMs,
+      onStepEnd: () => this.wheel.stepEnded(),
     });
+    this.wheel = new WheelController({
+      workspace: deps.info.workspace,
+      session: this.session,
+      live: () => this.live,
+      applyHolds: () => this.applyHolds(),
+      announce: () => this.announceWheel(),
+      broadcast: (m) => this.broadcast(m),
+      reply: (owner, m) => {
+        for (const [ws, id] of this.tabIds) if (id === owner) this.send(ws, m);
+      },
+      transcript: (role, text) => this.transcript(role, text),
+      saved: (rel, before) => {
+        if (!this.baselines.has(rel)) this.baselines.set(rel, before);
+        this.filesChanged();
+        this.touch();
+      },
+      ownerConnected: (owner) => [...this.tabIds.values()].includes(owner),
+      graceMs: deps.wheelGraceMs ?? (Number(process.env.PAIRPILOT_WHEEL_GRACE_MS) || DEFAULT_WHEEL_GRACE_MS),
+    });
+    this.wheel.pendingNotice = pendingNotice;
+  }
+
+  /** This browser's tab id (one is made up until it says). */
+  private tabId(ws: WebSocket): string {
+    let id = this.tabIds.get(ws);
+    if (!id) this.tabIds.set(ws, (id = `socket-${++this.tabSeq}`));
+    return id;
+  }
+
+  /** Each tab hears who drives, and whether it's them. */
+  private announceWheel(): void {
+    for (const c of this.clients) this.send(c, { type: "wheel", state: this.wheel.state, mine: this.wheel.owner !== null && this.tabIds.get(c) === this.wheel.owner });
   }
 
   get info(): SessionInfo {
@@ -160,6 +202,7 @@ export class Room implements UiPort {
       resumed: this.resumedFromStore && !this.live,
       baselines: Object.fromEntries(this.baselines),
     });
+    this.send(ws, { type: "wheel", state: this.wheel.state, mine: false });
   }
 
   /** A browser left (closed, or moved to another session): it can't hold the driver any more. */
@@ -167,14 +210,17 @@ export class Room implements UiPort {
     if (!this.clients.delete(ws)) return;
     this.holds.delete(ws);
     this.audible.delete(ws);
+    this.tabIds.delete(ws);
     this.applyHolds();
+    this.wheel.disconnected();
     // Nobody is left to report speech completion: don't leave the agent hanging.
     if (![...this.clients].some((c) => this.audible.get(c) !== false)) this.session.speech.releaseAll();
   }
 
   /** The gate is held while any attached browser holds; every one of them hears about changes. */
   private applyHolds(): void {
-    const held = [...this.holds.values()].some(Boolean);
+    // A navigator at the wheel holds the agent like a rewind does.
+    const held = [...this.holds.values()].some(Boolean) || this.wheel.holds;
     if (held === this.gate.paused) return;
     if (held) this.gate.pause();
     else this.gate.resume();
@@ -189,6 +235,23 @@ export class Room implements UiPort {
         break;
       case "speech_done":
         this.session.speech.done(msg.id);
+        break;
+      case "client": {
+        if (typeof msg.id !== "string" || !msg.id || msg.id.length > 100) break;
+        this.tabIds.set(from, msg.id);
+        this.wheel.reconnected(msg.id);
+        this.announceWheel();
+        break;
+      }
+      case "wheel": {
+        const id = this.tabId(from);
+        if (msg.action === "take") this.wheel.take(id);
+        else if (msg.action === "take_now") this.wheel.takeNow(id);
+        else if (msg.action === "handback") await this.handBackWheel(id, typeof msg.note === "string" ? msg.note : "");
+        break;
+      }
+      case "wheel_save":
+        if (typeof msg.path === "string" && typeof msg.content === "string") await this.wheel.save(this.tabId(from), msg.path, msg.content, typeof msg.expected === "string" ? msg.expected : null);
         break;
       case "settings":
         applySettings(this.settings, msg);
@@ -246,6 +309,38 @@ export class Room implements UiPort {
     }
   }
 
+  /**
+   * The wheel over HTTP (POST /api/sessions/<id>/wheel), for scripts: the same actions as a
+   * tab, with "api" as the driver. `save` writes like the driving tab's autosave.
+   */
+  async wheelApi(body: { action?: unknown; note?: unknown; path?: unknown; content?: unknown; expected?: unknown }): Promise<{ status: number; body: unknown }> {
+    const note = typeof body.note === "string" ? body.note : "";
+    switch (body.action) {
+      case "take": {
+        const state = this.wheel.take("api");
+        return state ? { status: 200, body: { state } } : { status: 409, body: { error: "The wheel is already taken." } };
+      }
+      case "take_now":
+        return this.wheel.takeNow("api") ? { status: 200, body: { state: this.wheel.state } } : { status: 409, body: { error: "No handover is pending." } };
+      case "handback":
+        return (await this.handBackWheel("api", note)) ? { status: 200, body: { state: this.wheel.state } } : { status: 409, body: { error: "You don't have the wheel." } };
+      case "save": {
+        if (typeof body.path !== "string" || typeof body.content !== "string") return { status: 400, body: { error: "Give a path and the content." } };
+        const error = await this.wheel.save("api", body.path, body.content, typeof body.expected === "string" ? body.expected : null);
+        return error ? { status: 400, body: { error } } : { status: 200, body: { ok: true } };
+      }
+      default:
+        return { status: 400, body: { error: "action must be take, take_now, handback or save." } };
+    }
+  }
+
+  /** Hands the wheel back; with no live backend, what changed is kept (and stored) for when it resumes. */
+  async handBackWheel(owner: string, note: string): Promise<boolean> {
+    const ok = await this.wheel.handBack(owner, note);
+    if (ok && this.wheel.pendingNotice && !this.live) this.persist();
+    return ok;
+  }
+
   /** A stored (or ended) session: re-create its backend, continuing the conversation if it can. */
   ensureLive(): Promise<void> {
     if (this.live) return Promise.resolve();
@@ -253,6 +348,10 @@ export class Room implements UiPort {
       try {
         await this.deps.beforeLive(this);
         const outcome = await this.session.resume(this.storedResume?.handle, transcriptSummary(this.deps.info.task, this.transcriptLog, this.files));
+        // The navigator drove when PairPilot stopped (or while it wasn't live): the agent hears what changed.
+        const notice = this.wheel.pendingNotice;
+        this.wheel.pendingNotice = undefined;
+        if (notice) this.session.addNotice(notice);
         this.transcript("system", outcome === "resumed" ? `Resumed with ${this.deps.info.model} (${this.deps.agent.label}).` : `Restarted the driver with ${this.deps.info.model} (${this.deps.agent.label}).`);
         this.resumedFromStore = false;
         this.deps.onChange();
@@ -266,6 +365,9 @@ export class Room implements UiPort {
   /** Ends the backend (it can resume later); the session stays listed. */
   async end(): Promise<void> {
     if (!this.live) return;
+    await this.wheel.stopDriving();
+    this.applyHolds();
+    this.announceWheel();
     const handle = this.session.resumeHandle();
     if (handle !== undefined) this.storedResume = { kind: this.deps.agent.kind, handle };
     await this.session.dispose();
@@ -374,11 +476,15 @@ export class Room implements UiPort {
       status: listStatus(this.status, this.live),
       settings: this.settings,
       ...(resume ? { resume } : {}),
+      ...(this.wheel.pendingNotice ? { wheelNotice: this.wheel.pendingNotice } : {}),
     };
   }
 
   /** Server shutdown: saved (with the resume handle), then the backend is closed. */
   async shutdown(): Promise<void> {
+    // Driving when PairPilot stops: treated as handed back with what was saved; the agent hears it when it resumes.
+    await this.wheel.stopDriving().catch(() => undefined);
+    this.wheel.dispose();
     if (this.live) {
       const handle = this.session.resumeHandle();
       if (handle !== undefined) this.storedResume = { kind: this.deps.agent.kind, handle };
@@ -393,6 +499,7 @@ export class Room implements UiPort {
   /** Deleted: the backend is closed and its browsers are told. */
   async delete(): Promise<void> {
     this.disposed = true;
+    this.wheel.dispose();
     clearTimeout(this.filesTimer);
     for (const c of this.clients) this.send(c, { type: "session_gone", id: this.id });
     await this.session.dispose();
