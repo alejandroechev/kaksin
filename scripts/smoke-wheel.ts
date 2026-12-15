@@ -7,6 +7,7 @@
  * finished the task; and `node --test` passes. Uses your Copilot CLI login; config and
  * workspace stay under .smoke-workspace/wheel. Writes docs/smoke-wheel-transcript.md.
  */
+import { randomBytes } from "node:crypto";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -16,6 +17,8 @@ import type { ClientMessage, ServerMessage } from "../src/shared/protocol";
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const PORT = Number(process.env.SMOKE_PORT ?? 4323);
+/** The local credential the server checks (the smoke run is a script: no page to read it from). */
+const TOKEN = randomBytes(24).toString("hex");
 const BASE = path.join(ROOT, ".smoke-workspace", "wheel");
 const CONFIG = path.join(BASE, "config");
 const WS = path.join(BASE, "ws", "fizz");
@@ -34,7 +37,7 @@ const note = (kind: string, text: string) => {
 };
 
 function serve(): ChildProcess {
-  const env: NodeJS.ProcessEnv = { ...process.env, PAIRPILOT_PORT: String(PORT), PAIRPILOT_NO_OPEN: "1", PAIRPILOT_AGENT: "copilot", PAIRPILOT_CONFIG_DIR: CONFIG, PAIRPILOT_WORKSPACE_ROOT: path.join(BASE, "ws") };
+  const env: NodeJS.ProcessEnv = { ...process.env, PAIRPILOT_TOKEN: TOKEN, PAIRPILOT_PORT: String(PORT), PAIRPILOT_NO_OPEN: "1", PAIRPILOT_AGENT: "copilot", PAIRPILOT_CONFIG_DIR: CONFIG, PAIRPILOT_WORKSPACE_ROOT: path.join(BASE, "ws") };
   delete env.COPILOT_CLI_PATH;
   if (process.env.SMOKE_MODEL) env.PAIRPILOT_MODEL = process.env.SMOKE_MODEL;
   const child = spawn(process.execPath, ["--import", "tsx", "src/server/main.ts"], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
@@ -78,7 +81,7 @@ async function main(): Promise<number> {
   const server = serve();
   try {
     await ready();
-    const ws = new WebSocket(`ws://localhost:${PORT}/ws?tab=smoke-wheel`);
+    const ws = new WebSocket(`ws://localhost:${PORT}/ws?token=${TOKEN}`);
     const got: ServerMessage[] = [];
     const send = (m: ClientMessage) => ws.send(JSON.stringify(m));
     let phase: "agent" | "taking" | "driving" | "back" = "agent";

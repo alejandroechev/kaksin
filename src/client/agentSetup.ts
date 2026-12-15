@@ -1,3 +1,4 @@
+import { apiFetch } from "./api";
 import { icon } from "./icons";
 import { agentSummary, initialChoice, keyPlaceholder, modeChoice, modeReady, modelPlaceholder, nothingReady, type Draft } from "./agentView";
 import { AGENT_LABELS, modeOf, type AgentChoice, type AgentMode, type AgentKind, type AgentSetupState, type AgentTestResult, type ProviderId, type ProviderStatus } from "../shared/agents";
@@ -39,7 +40,7 @@ export class AgentSetup {
 
   async load(redetect = false): Promise<void> {
     try {
-      const res = await fetch(redetect ? "/api/agent/detect" : "/api/agent", redetect ? { method: "POST", headers: { "content-type": "application/json" }, body: "{}" } : undefined);
+      const res = await apiFetch(redetect ? "/api/agent/detect" : "/api/agent", redetect ? { method: "POST", headers: { "content-type": "application/json" }, body: "{}" } : undefined);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       this.state = (await res.json()) as AgentSetupState;
       if (!this.draft || redetect) this.draft = initialChoice(this.state, this.draft);
@@ -58,7 +59,7 @@ export class AgentSetup {
     this.busy = "save";
     this.render();
     try {
-      const res = await fetch("/api/agent", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(this.choice()) });
+      const res = await apiFetch("/api/agent", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(this.choice()) });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
       this.state = body as AgentSetupState;
@@ -89,7 +90,7 @@ export class AgentSetup {
     this.test = undefined;
     this.render();
     try {
-      const res = await fetch("/api/agent/test", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(this.choice()) });
+      const res = await apiFetch("/api/agent/test", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(this.choice()) });
       const body = await res.json();
       this.test = res.ok ? (body as AgentTestResult) : { ok: false, models: [], error: body.error ?? `HTTP ${res.status}` };
       if (this.test.ok && this.draft && !this.draft.model && this.test.models[0]) this.draft.model = this.test.models[0].id;

@@ -1,3 +1,4 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -24,21 +25,68 @@ export interface AppOptions extends HubOptions {
   port: number;
   host?: string;
   staticDir?: string;
+  /** The local credential (default: random per start; PAIRPILOT_TOKEN in main.ts). */
+  token?: string;
+  /** Host names the browser may use besides localhost, 127.0.0.1 and [::1]. */
+  allowedHosts?: string[];
 }
 
 export interface RunningApp {
   url: string;
   hub: Hub;
+  /** The local credential: in the served page, and what scripts send (`x-pairpilot-token`, `/ws?token=`). */
+  token: string;
   close(): Promise<void>;
+}
+
+export const TOKEN_HEADER = "x-pairpilot-token";
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
+/** The request is for this machine by a name we expect (a DNS-rebinding page uses its own host name). */
+export function allowedHost(req: http.IncomingMessage, extra: readonly string[] = []): boolean {
+  const host = req.headers.host;
+  if (!host) return false;
+  try {
+    const name = new URL(`http://${host}`).hostname.toLowerCase();
+    return LOOPBACK.has(name) || extra.includes(name);
+  } catch {
+    return false;
+  }
+}
+
+/** No Origin (a script), or this server's own. */
+export function sameOrigin(req: http.IncomingMessage): boolean {
+  const origin = req.headers.origin;
+  if (origin === undefined) return true;
+  try {
+    return new URL(origin).host === req.headers.host;
+  } catch {
+    return false;
+  }
+}
+
+/** The local credential matches (constant time). */
+export function tokenOk(given: unknown, token: string): boolean {
+  if (typeof given !== "string") return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(token);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 /** HTTP (static UI) + WebSocket (/ws) server. */
 export async function startApp(opts: AppOptions): Promise<RunningApp> {
   const staticDir = opts.staticDir ?? DEFAULT_STATIC_DIR;
+  const token = opts.token || randomBytes(24).toString("hex");
+  const extraHosts = (opts.allowedHosts ?? []).map((h) => h.toLowerCase());
   const hub = new Hub(opts);
   await hub.init();
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
+    if (!allowedHost(req, extraHosts)) {
+      res.writeHead(403, { "content-type": "text/plain" });
+      res.end("Forbidden: unexpected host name.");
+      return;
+    }
     if (url.pathname === "/api/health") {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ ok: true, agent: hub.factory.kind }));
@@ -47,6 +95,13 @@ export async function startApp(opts: AppOptions): Promise<RunningApp> {
     if (url.pathname === "/api/fake/log" && hub.factory.debugLog) {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(hub.factory.debugLog()));
+      return;
+    }
+    const api = url.pathname === "/api/sessions" || url.pathname.startsWith("/api/sessions/") || url.pathname.startsWith("/api/agent");
+    // The sessions and the driver's settings: this page's origin (or none: a script) and the local token, always.
+    if (api && (!sameOrigin(req) || !tokenOk(req.headers[TOKEN_HEADER], token))) {
+      res.writeHead(403, { "content-type": "application/json", "cache-control": "no-store" });
+      res.end(JSON.stringify({ error: "Forbidden." }));
       return;
     }
     if (url.pathname === "/api/sessions" || url.pathname.startsWith("/api/sessions/")) {
@@ -60,22 +115,36 @@ export async function startApp(opts: AppOptions): Promise<RunningApp> {
     const rel = decodeURIComponent(url.pathname).replace(/^\/+/, "") || "index.html";
     const file = path.resolve(staticDir, rel);
     const inside = file.startsWith(staticDir + path.sep);
+    // The page carries the local token (only a same-origin page can read it).
+    const page = (html: Buffer) => {
+      res.writeHead(200, { "content-type": MIME[".html"], "cache-control": "no-store" });
+      res.end(html.toString("utf8").replace("</head>", `<meta name="pairpilot-token" content="${token}"></head>`));
+    };
     try {
-      const data = await fs.readFile(inside ? file : path.join(staticDir, "index.html"));
-      res.writeHead(200, { "content-type": MIME[path.extname(inside ? file : "x.html")] ?? "application/octet-stream" });
+      const target = inside ? file : path.join(staticDir, "index.html");
+      const data = await fs.readFile(target);
+      if (path.extname(target) === ".html") return page(data);
+      res.writeHead(200, { "content-type": MIME[path.extname(target)] ?? "application/octet-stream" });
       res.end(data);
     } catch {
       try {
-        const index = await fs.readFile(path.join(staticDir, "index.html"));
-        res.writeHead(200, { "content-type": MIME[".html"] });
-        res.end(index);
+        page(await fs.readFile(path.join(staticDir, "index.html")));
       } catch {
         res.writeHead(500, { "content-type": "text/plain" });
         res.end("UI not built. Run `npm run build` (or `npm start`, which builds first).");
       }
     }
   });
-  const wss = new WebSocketServer({ server, path: "/ws" });
+  const wss = new WebSocketServer({
+    server,
+    path: "/ws",
+    // This machine by an expected name, this page's origin (or a script), and the local token.
+    verifyClient: (info: { req: http.IncomingMessage }, cb: (ok: boolean, code?: number) => void) => {
+      const params = new URL(info.req.url ?? "/ws", "http://localhost").searchParams;
+      const ok = allowedHost(info.req, extraHosts) && sameOrigin(info.req) && tokenOk(params.get("token"), token);
+      cb(ok, ok ? undefined : 403);
+    },
+  });
   // /ws?session=<id>: a session's page; /ws: the sessions home and the start screen.
   wss.on("connection", (ws, req) => {
     const params = new URL(req.url ?? "/ws", "http://localhost").searchParams;
@@ -92,6 +161,7 @@ export async function startApp(opts: AppOptions): Promise<RunningApp> {
   return {
     url: `http://localhost:${port}`,
     hub,
+    token,
     async close() {
       await hub.shutdown();
       wss.close();
@@ -114,20 +184,13 @@ async function readJson(req: http.IncomingMessage, limit = 64 * 1024): Promise<u
 }
 
 /**
- * Only this page may change the driver: a POST must be JSON (so a cross-site form
- * can't send it without a CORS preflight, which is never answered) and, when the
- * browser says where it comes from, from this server's own origin.
+ * A change must be JSON (a cross-site form can't send it without a CORS preflight,
+ * which is never answered) from this server's own origin (or a script); the local
+ * token was checked before (see startApp).
  */
 export function sameOriginJson(req: http.IncomingMessage): boolean {
   const type = String(req.headers["content-type"] ?? "");
-  if (!type.toLowerCase().startsWith("application/json")) return false;
-  const origin = req.headers.origin;
-  if (!origin) return true;
-  try {
-    return new URL(origin).host === req.headers.host;
-  } catch {
-    return false;
-  }
+  return type.toLowerCase().startsWith("application/json") && sameOrigin(req);
 }
 
 /**
@@ -159,7 +222,7 @@ async function agentApi(agents: AgentService, pathname: string, req: http.Incomi
  * The sessions home: GET /api/sessions → the list; POST /api/sessions/<id>/rename {title};
  * POST /api/sessions/<id>/end (closes its backend; it resumes later); POST
  * /api/sessions/<id>/delete (removes the stored session, never its workspace); POST
- * /api/sessions/<id>/wheel {action: take | take_now | handback | save, note?, path?,
+ * /api/sessions/<id>/wheel {action: take | take_now | state | handback | save, note?, path?,
  * content?, expected?} (take the wheel from scripts; see Room.wheelApi).
  */
 async function sessionsApi(hub: Hub, pathname: string, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {

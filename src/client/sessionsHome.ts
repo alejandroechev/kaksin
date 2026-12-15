@@ -1,3 +1,4 @@
+import { apiFetch } from "./api";
 import { icon } from "./icons";
 import { filterSessions, SEARCH_THRESHOLD, timeAgo } from "./sessionsView";
 import { LIST_STATUS_LABELS, type SessionSummary } from "../shared/sessions";
@@ -177,7 +178,7 @@ export class SessionsHome {
 
   private async post(id: string, action: "rename" | "end" | "delete", body: unknown = {}): Promise<boolean> {
     try {
-      const res = await fetch(`/api/sessions/${encodeURIComponent(id)}/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const res = await apiFetch(`/api/sessions/${encodeURIComponent(id)}/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
       if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${res.status}`);
       return true;
     } catch (e) {

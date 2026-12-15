@@ -53,9 +53,13 @@ const app = await startApp({
   store,
   ...(Number.isFinite(maxRunning) && maxRunning > 0 ? { maxRunning } : {}),
   workspaceRoot: process.env.PAIRPILOT_WORKSPACE_ROOT || undefined,
+  // The local credential scripts send (x-pairpilot-token, /ws?token=); random per start unless given.
+  token: process.env.PAIRPILOT_TOKEN || undefined,
+  allowedHosts: (process.env.PAIRPILOT_ALLOWED_HOSTS ?? "").split(",").map((h) => h.trim()).filter(Boolean),
 });
 const sel = settings.selection();
 console.log(`PairPilot (${sel.agent} driver${sel.agent === "copilot" || sel.agent === "fake" ? "" : `, ${sel.provider}`}) listening on ${app.url}`);
+if (!process.env.PAIRPILOT_TOKEN) console.log(`Local API token (scripts send it as x-pairpilot-token, or /ws?token=): ${app.token}`);
 
 if (!process.env.PAIRPILOT_NO_OPEN) {
   const { default: open } = await import("open");

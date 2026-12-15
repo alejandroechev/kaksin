@@ -5,6 +5,7 @@
  * and its answer names the file it made. Uses your Copilot CLI login; config and
  * workspace stay under .smoke-workspace/.
  */
+import { randomBytes } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -13,12 +14,14 @@ import type { ClientMessage, ServerMessage } from "../src/shared/protocol";
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const PORT = Number(process.env.SMOKE_PORT ?? 4321);
+/** The local credential the server checks (the smoke run is a script: no page to read it from). */
+const TOKEN = randomBytes(24).toString("hex");
 const BASE = path.join(ROOT, ".smoke-workspace", "resume");
 const CONFIG = path.join(BASE, "config");
 const TIMEOUT_MS = 5 * 60_000;
 
 function serve(): ChildProcess {
-  const env: NodeJS.ProcessEnv = { ...process.env, PAIRPILOT_PORT: String(PORT), PAIRPILOT_NO_OPEN: "1", PAIRPILOT_AGENT: "copilot", PAIRPILOT_CONFIG_DIR: CONFIG, PAIRPILOT_WORKSPACE_ROOT: path.join(BASE, "ws") };
+  const env: NodeJS.ProcessEnv = { ...process.env, PAIRPILOT_TOKEN: TOKEN, PAIRPILOT_PORT: String(PORT), PAIRPILOT_NO_OPEN: "1", PAIRPILOT_AGENT: "copilot", PAIRPILOT_CONFIG_DIR: CONFIG, PAIRPILOT_WORKSPACE_ROOT: path.join(BASE, "ws") };
   delete env.COPILOT_CLI_PATH;
   if (process.env.SMOKE_MODEL) env.PAIRPILOT_MODEL = process.env.SMOKE_MODEL;
   const child = spawn(process.execPath, ["--import", "tsx", "src/server/main.ts"], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
@@ -47,7 +50,7 @@ async function stop(child: ChildProcess): Promise<void> {
 }
 
 function client(session?: string) {
-  const ws = new WebSocket(`ws://localhost:${PORT}/ws${session ? `?session=${session}` : ""}`);
+  const ws = new WebSocket(`ws://localhost:${PORT}/ws?token=${TOKEN}${session ? `&session=${session}` : ""}`);
   const got: ServerMessage[] = [];
   ws.on("message", (raw) => {
     const m = JSON.parse(String(raw)) as ServerMessage;

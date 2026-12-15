@@ -3,8 +3,10 @@
  * dev server (http://localhost:5173, proxies /ws and /api to the server).
  */
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
 
-const env: NodeJS.ProcessEnv = { ...process.env, PAIRPILOT_NO_OPEN: "1" };
+// One local token for both: the server checks it, Vite puts it in the page it serves.
+const env: NodeJS.ProcessEnv = { ...process.env, PAIRPILOT_NO_OPEN: "1", PAIRPILOT_TOKEN: process.env.PAIRPILOT_TOKEN || randomBytes(24).toString("hex") };
 delete env.COPILOT_CLI_PATH;
 
 const children: ChildProcess[] = [

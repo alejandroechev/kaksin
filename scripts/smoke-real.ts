@@ -10,6 +10,7 @@
  * The model is the server's default (claude-opus-5.5 if the account has it, else the
  * first available one) unless SMOKE_MODEL is set.
  */
+import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -20,6 +21,8 @@ import { timestampName } from "../src/server/hub";
 import { diffSnapshots, snapshotWorkspace } from "../src/server/tools/snapshot";
 
 const PORT = Number(process.env.SMOKE_PORT ?? 4319);
+/** The local credential the server checks (the smoke run is a script: no page to read it from). */
+const TOKEN = randomBytes(24).toString("hex");
 let MODEL = process.env.SMOKE_MODEL ?? "";
 const HOLD_MS = 6000;
 const SPEED = 120;
@@ -54,7 +57,7 @@ async function waitForHealth(): Promise<void> {
 }
 
 async function main(): Promise<number> {
-  const env: NodeJS.ProcessEnv = { ...process.env, PAIRPILOT_PORT: String(PORT), PAIRPILOT_NO_OPEN: "1", PAIRPILOT_AGENT: "copilot", PAIRPILOT_DEBUG_GATE: "1", PAIRPILOT_CONFIG_DIR: path.join(ROOT, ".smoke-workspace", "config") };
+  const env: NodeJS.ProcessEnv = { ...process.env, PAIRPILOT_TOKEN: TOKEN, PAIRPILOT_PORT: String(PORT), PAIRPILOT_NO_OPEN: "1", PAIRPILOT_AGENT: "copilot", PAIRPILOT_DEBUG_GATE: "1", PAIRPILOT_CONFIG_DIR: path.join(ROOT, ".smoke-workspace", "config") };
   delete env.COPILOT_CLI_PATH;
   const server = spawn(process.execPath, ["--import", "tsx", "src/server/main.ts"], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
   let gateLines = 0;
@@ -97,7 +100,7 @@ async function main(): Promise<number> {
 
   try {
     await waitForHealth();
-    const ws = new WebSocket(`ws://localhost:${PORT}/ws`);
+    const ws = new WebSocket(`ws://localhost:${PORT}/ws?token=${TOKEN}`);
     const send = (m: ClientMessage) => ws.send(JSON.stringify(m));
     await new Promise<void>((res, rej) => {
       ws.once("open", () => res());
