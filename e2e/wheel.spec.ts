@@ -82,6 +82,9 @@ test("take the wheel after the current step: drive, edit, autosave, create a fil
   await page.waitForTimeout(1500);
   expect((await fakeLog(page)).received.length).toBe(received);
   await expect(page.locator("#subtitle")).toBeHidden();
+  // The agent isn't thinking, it's held: no thinking card over the editor.
+  await expect(page.locator("#thinking-card")).toBeHidden();
+  await expect(page.locator("#editor-area")).not.toHaveClass(/thinking/);
   // The player's controls are off: no rewind.
   await expect(page.locator("#pp-restart")).toBeDisabled();
   await page.keyboard.press("Alt+ArrowLeft");

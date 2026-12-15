@@ -1918,7 +1918,16 @@ input[type="range"] {
   font-size: 11.5px;
 }
 .editor-area.driving #editor {
-  box-shadow: inset 0 0 0 2px var(--driver);
+  position: relative;
+}
+.editor-area.driving #editor::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--driver);
+  pointer-events: none;
+  /* Above CodeMirror's sticky gutter. */
+  z-index: 300;
 }
 .editor-area.driving .cm-content {
   caret-color: var(--driver);
