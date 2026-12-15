@@ -34,12 +34,29 @@ function resolveTarget(root: string, rel: string | undefined): string {
   return resolveInWorkspace(root, r);
 }
 
+/**
+ * `abs` (already lexically inside `root`) resolved through any symbolic links must stay
+ * inside the workspace too (a missing path is left to the caller's "not found").
+ */
+async function confined(root: string, abs: string, asked: string | undefined): Promise<string> {
+  const realRoot = await fs.realpath(root).catch(() => path.resolve(root));
+  let real: string;
+  try {
+    real = await fs.realpath(abs);
+  } catch {
+    return abs;
+  }
+  const relative = path.relative(realRoot, real);
+  if (relative.startsWith("..") || path.isAbsolute(relative)) throw new PathError(`Path "${asked ?? "."}" is outside the workspace (through a symbolic link).`);
+  return abs;
+}
+
 function rel(root: string, abs: string): string {
   return path.relative(path.resolve(root), abs).split(path.sep).join("/");
 }
 
 export async function viewFile(root: string, args: { path: string; start_line?: number | null; end_line?: number | null }): Promise<string> {
-  const abs = resolveTarget(root, args.path);
+  const abs = await confined(root, resolveTarget(root, args.path), args.path);
   let stat;
   try {
     stat = await fs.stat(abs);
@@ -121,7 +138,7 @@ async function walk(root: string, start: string, visit: (relPath: string, abs: s
 }
 
 export async function globFiles(root: string, args: { pattern: string; path?: string | null }): Promise<string> {
-  const base = resolveTarget(root, args.path ?? undefined);
+  const base = await confined(root, resolveTarget(root, args.path ?? undefined), args.path ?? undefined);
   const re = globToRegExp(args.pattern.replace(/^\.\//, ""));
   const baseRel = rel(root, base);
   const out: string[] = [];
@@ -135,7 +152,7 @@ export async function globFiles(root: string, args: { pattern: string; path?: st
 }
 
 export async function grepFiles(root: string, args: { pattern: string; path?: string | null; glob?: string | null; ignore_case?: boolean | null }): Promise<string> {
-  const base = resolveTarget(root, args.path ?? undefined);
+  const base = await confined(root, resolveTarget(root, args.path ?? undefined), args.path ?? undefined);
   const flags = args.ignore_case ? "i" : "";
   let re: RegExp;
   try {

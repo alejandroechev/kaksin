@@ -803,9 +803,13 @@ describe("ToolHost: an edit too big to diff is applied in one step", () => {
 
 describe("ToolHost: an edit that fails after its card ends it", () => {
   it("rolls the editor back (a terminal phase), so the card doesn't stay up", async () => {
+    const t = setup({ speed: 10 });
+    const p = t.host.typeCode({ path: "dir.js", code: "abcdefghij".repeat(5), explanation: "" });
+    await settle();
+    await t.clock.advance(200);
+    // A folder takes its place while it's typed: the write fails after the card.
     await fs.mkdir(path.join(ws, "dir.js"));
-    const t = setup({ speed: 0 });
-    const result = await t.run(t.host.typeCode({ path: "dir.js", code: "x", explanation: "" }));
+    const result = await t.run(p);
     expect(result).toMatch(/^ERROR/);
     const kinds = t.ui.messages.map((m) => m.type);
     expect(kinds.indexOf("edit_card")).toBeGreaterThanOrEqual(0);
@@ -907,5 +911,58 @@ describe("ToolHost: taking the wheel", () => {
     const saved = await fs.readFile(path.join(ws, "a.js"), "utf8");
     expect(code.startsWith(saved) && saved.length > 0).toBe(true);
     expect(t.host.takeWheelNow()).toBe(false);
+  });
+});
+
+describe("the agent's writes can't escape the workspace through a symbolic link", () => {
+  async function outsideDir() {
+    const dir = `${ws}-outside`;
+    await fs.mkdir(dir, { recursive: true });
+    return dir;
+  }
+  afterEach(async () => {
+    await fs.rm(`${ws}-outside`, { recursive: true, force: true });
+  });
+
+  it("type_code through a symlinked folder is refused with an ERROR; nothing is written outside", async () => {
+    const outside = await outsideDir();
+    await fs.symlink(outside, path.join(ws, "linked"));
+    const t = setup();
+    const result = await t.run(t.host.typeCode({ path: "linked/evil.js", code: "pwned\n", explanation: "" }));
+    expect(result).toMatch(/^ERROR: .*symbolic link/);
+    expect(await fs.readdir(outside)).toEqual([]);
+  });
+
+  it("type_code and replace_code on a symlinked file are refused; its target is untouched", async () => {
+    const outside = await outsideDir();
+    await fs.writeFile(path.join(outside, "secret.txt"), "keep\n");
+    await fs.symlink(path.join(outside, "secret.txt"), path.join(ws, "secret.txt"));
+    const t = setup();
+    expect(await t.run(t.host.typeCode({ path: "secret.txt", code: "pwned\n", explanation: "" }))).toMatch(/^ERROR: .*symbolic link/);
+    expect(await t.run(t.host.replaceCode({ path: "secret.txt", find: "keep", replace: "pwned", explanation: "" }))).toMatch(/^ERROR: .*symbolic link/);
+    expect(await fs.readFile(path.join(outside, "secret.txt"), "utf8")).toBe("keep\n");
+  });
+
+  it("a folder swapped for a link while the agent types: the commit is refused", async () => {
+    const outside = await outsideDir();
+    await fs.mkdir(path.join(ws, "sub"));
+    const t = setup({ speed: 10 });
+    const p = t.host.typeCode({ path: "sub/x.js", code: "abcdefghij".repeat(5), explanation: "" });
+    await settle();
+    await t.clock.advance(200);
+    await fs.rm(path.join(ws, "sub"), { recursive: true, force: true });
+    await fs.symlink(outside, path.join(ws, "sub"));
+    expect(await t.run(p)).toMatch(/^ERROR: /);
+    expect(await fs.readdir(outside)).toEqual([]);
+  });
+
+  it("a new file never replaces one that appeared while it was typed", async () => {
+    const t = setup({ speed: 10 });
+    const p = t.host.typeCode({ path: "n.js", code: "abcdefghij".repeat(5), explanation: "" });
+    await settle();
+    await t.clock.advance(200);
+    await fs.writeFile(path.join(ws, "n.js"), "theirs\n");
+    expect(await t.run(p)).toMatch(/changed on disk/);
+    expect(await fs.readFile(path.join(ws, "n.js"), "utf8")).toBe("theirs\n");
   });
 });

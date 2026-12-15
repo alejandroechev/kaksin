@@ -51,14 +51,15 @@ async function readNoFollow(abs: string): Promise<Buffer | null> {
   }
 }
 
-/** The real folder for `rel`'s file under the real root, creating missing folders; no symbolic links on the way. */
-async function verifiedDir(realRoot: string, rel: string): Promise<{ dir: string; abs: string }> {
+/** The real folder for `rel`'s file under the real root, creating missing folders (unless `create` is false); no symbolic links on the way. */
+async function verifiedDir(realRoot: string, rel: string, create = true): Promise<{ dir: string; abs: string }> {
   const target = resolveInWorkspace(realRoot, rel);
   const parts = path.relative(realRoot, target).split(path.sep);
   let dir = realRoot;
   for (const part of parts.slice(0, -1)) {
     dir = path.join(dir, part);
     let st = await lstatOrNull(dir);
+    if (!st && !create) break;
     if (!st) {
       try {
         await fs.mkdir(dir);
@@ -71,6 +72,18 @@ async function verifiedDir(realRoot: string, rel: string): Promise<{ dir: string
     if (!st.isDirectory()) throw new PathError(`"${rel}": ${path.relative(realRoot, dir).split(path.sep).join("/")} is not a folder; not saved.`);
   }
   return { dir, abs: path.join(dir, parts[parts.length - 1]!) };
+}
+
+/**
+ * May `rel` be written? Inside the workspace, with no symbolic link among its existing
+ * folders and not a link itself (nothing is created). Throws a PathError.
+ */
+export async function checkWritePath(root: string, rel: string): Promise<void> {
+  const realRoot = await fs.realpath(root).catch(() => path.resolve(root));
+  const { abs } = await verifiedDir(realRoot, rel, false);
+  const st = await lstatOrNull(abs);
+  if (st?.isSymbolicLink()) throw new PathError(`"${String(rel).replace(/\\/g, "/")}" is a symbolic link; not written.`);
+  if (st && !st.isFile()) throw new PathError(`"${String(rel).replace(/\\/g, "/")}" is not a file; not written.`);
 }
 
 const same = (disk: Buffer | null, expected: string | null) => (disk === null ? expected === null : expected !== null && disk.equals(Buffer.from(expected, "utf8")));

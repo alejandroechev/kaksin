@@ -3,6 +3,7 @@ import path from "node:path";
 import { backspaceOut, typeOut, type Rng } from "../core/pacing";
 import { LiveEdit, findExactlyOnce } from "../core/edits";
 import { PathError, resolveInWorkspace } from "../core/paths";
+import { checkWritePath, conditionalWrite } from "../core/safeWrite";
 import { gatedSleep, type Clock, type EffectKind, type PauseGate } from "../core/clock";
 import type { InterruptRouter, Interruptible } from "../core/router";
 import type { SpeechCoordinator } from "./speech";
@@ -66,7 +67,8 @@ export interface RunCommandArgs {
   explanation: string;
 }
 
-type CommitOutcome = "committed" | "conflict" | "cancelled";
+/** "refused": the write was unsafe (a symbolic link on its path) or failed; `ToolRun.refused` says why. */
+type CommitOutcome = "committed" | "conflict" | "cancelled" | "refused";
 
 /** How far an edit's hunks got: the last one started, and how much of it was done. */
 interface EditProgress {
@@ -100,6 +102,8 @@ class ToolRun implements Interruptible {
   writing: Promise<unknown> | undefined;
   /** Interrupted because the navigator took the wheel ("Take it now"). */
   wheel = false;
+  /** Why its write was refused (a symbolic link on the path, an I/O error). */
+  refused: string | undefined;
 
   constructor(
     /** The turn it belongs to: once a Stop retires that turn, nothing it does shows. */
@@ -686,6 +690,8 @@ export class ToolHost {
     let abs: string;
     try {
       abs = resolveInWorkspace(this.deps.workspace, args.path);
+      // No symbolic link on the way, nor as the file: the agent can't write (or read) outside the workspace.
+      await checkWritePath(this.deps.workspace, args.path);
     } catch (e) {
       return `ERROR: ${(e as Error).message}`;
     }
@@ -724,6 +730,10 @@ export class ToolHost {
             return "rolled back";
           }
           const outcome = await this.commit(run, abs, rel, live, before, () => this.setWork(null, rel, !p.complete));
+          if (outcome === "refused") {
+            if (interrupted) progress = `The edit was NOT saved: ${run.refused}`;
+            return interrupted ? "not saved" : `ERROR: ${run.refused}`;
+          }
           if (outcome !== "committed") {
             if (outcome === "conflict" && interrupted) progress = `The edit was NOT saved: ${conflictOnDisk(rel)}`;
             return outcome === "conflict" && !interrupted ? `ERROR: ${conflictOnDisk(rel)}` : "not saved";
@@ -745,6 +755,8 @@ export class ToolHost {
     let abs: string;
     try {
       abs = resolveInWorkspace(this.deps.workspace, args.path);
+      // No symbolic link on the way, nor as the file: the agent can't write (or read) outside the workspace.
+      await checkWritePath(this.deps.workspace, args.path);
     } catch (e) {
       return `ERROR: ${(e as Error).message}`;
     }
@@ -793,6 +805,10 @@ export class ToolHost {
             }
           }
           const outcome = await this.commit(run, abs, rel, live, before, () => this.setWork(null, rel, !p.complete));
+          if (outcome === "refused") {
+            if (interrupted) progress = `The edit was NOT saved: ${run.refused}`;
+            return interrupted ? "not saved" : `ERROR: ${run.refused}`;
+          }
           if (outcome !== "committed") {
             if (outcome === "conflict" && interrupted) progress = `The edit was NOT saved: ${conflictOnDisk(rel)}`;
             return outcome === "conflict" && !interrupted ? `ERROR: ${conflictOnDisk(rel)}` : "not saved";
@@ -821,12 +837,13 @@ export class ToolHost {
     };
     const writing = await this.atLive("write", run.stopAc.signal, () =>
       (async (): Promise<CommitOutcome> => {
-        const now = await readOrNull(abs);
         if (run.cancelReason !== undefined) return "cancelled";
-        if (now !== before) return "conflict";
-        await fs.mkdir(path.dirname(abs), { recursive: true });
-        await fs.writeFile(abs, live.current, "utf8");
-        return "committed";
+        // Confined (no symbolic links), conditional on `before`, atomic; a new file never replaces one.
+        const out = await conditionalWrite(this.deps.workspace, rel, live.current, before);
+        if (out.ok) return "committed";
+        if (out.reason === "conflict") return "conflict";
+        run.refused = out.message;
+        return "refused";
       })().then(async (outcome) => {
         // A late completion of a stopped turn shows nothing in the new one.
         if (!this.current(run)) return outcome;
@@ -834,7 +851,7 @@ export class ToolHost {
           ui.broadcast({ type: "editor_saved", path: rel, content: live.current });
           onCommitted();
           ui.filesChanged();
-        } else if (outcome === "cancelled") rollback(live.rollback());
+        } else if (outcome === "cancelled" || outcome === "refused") rollback(live.rollback());
         else rollback((await readOrNull(abs)) ?? "");
         return outcome;
       }),

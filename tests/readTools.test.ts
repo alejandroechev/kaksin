@@ -136,3 +136,34 @@ describe("the shared custom tool specs", () => {
     expect(calls[0]).toBe('say {"text":"hi"}');
   });
 });
+
+describe("the read tools don't follow symbolic links out of the workspace", () => {
+  const outside = () => `${ws}-outside`;
+  beforeEach(async () => {
+    await fs.mkdir(outside(), { recursive: true });
+    await fs.writeFile(path.join(outside(), "secret.txt"), "TOP SECRET todo\n");
+    await fs.symlink(outside(), path.join(ws, "linked"));
+    await fs.symlink(path.join(outside(), "secret.txt"), path.join(ws, "secret.txt"));
+  });
+  afterEach(async () => {
+    await fs.rm(outside(), { recursive: true, force: true });
+  });
+
+  it("view of a symlinked file or folder (or a path through one) is refused", async () => {
+    await expect(viewFile(ws, { path: "secret.txt" })).rejects.toThrow(/outside the workspace/);
+    await expect(viewFile(ws, { path: "linked" })).rejects.toThrow(/outside the workspace/);
+    await expect(viewFile(ws, { path: "linked/secret.txt" })).rejects.toThrow(/outside the workspace/);
+  });
+
+  it("glob and grep don't search through them", async () => {
+    await expect(grepFiles(ws, { pattern: "SECRET", path: "linked" })).rejects.toThrow(/outside the workspace/);
+    await expect(globFiles(ws, { pattern: "*", path: "linked" })).rejects.toThrow(/outside the workspace/);
+    expect(await grepFiles(ws, { pattern: "SECRET" })).toBe("No matches for SECRET.");
+    expect(await globFiles(ws, { pattern: "**/secret.txt" })).toBe("No files match **/secret.txt.");
+  });
+
+  it("a symbolic link that stays inside the workspace still works", async () => {
+    await fs.symlink(path.join(ws, "a.js"), path.join(ws, "alias.js"));
+    expect(await viewFile(ws, { path: "alias.js" })).toContain("const a = 1;");
+  });
+});

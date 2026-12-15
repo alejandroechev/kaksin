@@ -437,7 +437,7 @@ PairPilot speaks with the browser's own voices (the Web Speech API). Their quali
   - If your browser disconnects, the driver is released.
 - **Taking the wheel holds the driver the same way.** While the navigator drives, nothing of the agent's starts, returns, runs, speaks or is written; the calls it planned before the hand back aren't run, and are answered with what the navigator changed. The navigator edits only once the agent's effects in flight have settled. Their own saves are confined to the workspace (no symbolic links), conditional and atomic.
 - **Only this page drives PairPilot.** Requests must name this machine (`localhost`, `127.0.0.1`, `[::1]`), the sessions and agent APIs and the WebSocket need the local token in the page, and another origin is refused even with it.
-- **Paths are confined to the workspace.** Commands run there, with a 120 s timeout, but they aren't sandboxed: you hear what the driver is about to run, and can interrupt.
+- **Paths are confined to the workspace, symbolic links included.** The agent's edits and the navigator's saves go through one safe write (no symbolic link among the folders or as the file, conditional, atomic, a new file never replacing one); the read tools PairPilot hosts (`view`, `glob`, `grep` for the OpenAI Agents SDK and the LLM API mode) refuse a path that resolves outside the workspace and don't walk into links. Commands run there, with a 120 s timeout, but they aren't sandboxed: you hear what the driver is about to run, and can interrupt.
 
 ## Architecture
 
@@ -609,7 +609,7 @@ Source map:
 - **The LLM API mode, Claude and OpenAI weren't run against the live APIs** during development (no keys were available); they're tested against local fakes of each API. Please report what differs.
 - **Small or local models may not follow the driver rules** (whole files at once, no narration, no tool calls). See [the caveats](#backend-differences-and-caveats).
 - **Switching the agent applies to the next session**, not the running one.
-- **Taking the wheel edits files, it doesn't delete or rename them**, and only one tab drives at a time. A save re-reads the file just before replacing it, but that re-read and the rename are two system calls: an outside write landing in between (microseconds) is lost. The agent's own writes don't have the symbolic-link checks the navigator's saves have. Your edits since taking the wheel reach the agent as a summary with diffs capped at 200 lines; beyond that it has to re-read the files (it's told to).
+- **Taking the wheel edits files, it doesn't delete or rename them**, and only one tab drives at a time. A save re-reads the file just before replacing it, but that re-read and the rename are two system calls: an outside write landing in between (microseconds) is lost. Your edits since taking the wheel reach the agent as a summary with diffs capped at 200 lines; beyond that it has to re-read the files (it's told to).
 - **One user.** PairPilot serves `localhost` for you alone. Several tabs on the *same* session mirror it, and any of them holding the driver holds it for all (other sessions are unaffected).
 - **A resumed session's timeline starts empty**: rewinding reaches back only to when you reopened it; earlier history is in Chat.
 - **Resuming depends on the backend keeping its session:** Copilot and Claude Code keep theirs on disk in their own folders; if one is gone, PairPilot falls back to a summary (the driver then knows what happened, but not every detail).
