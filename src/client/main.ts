@@ -926,6 +926,19 @@ function stopDriving(): void {
   setText($("wheel-saved"), "");
 }
 
+/**
+ * At the wheel, the editor takes the focus — once it's editable: rendered first, since
+ * CodeMirror can't be focused while it isn't (the focus would stay in the ask box and
+ * their typing would go there).
+ */
+function focusEditor(): void {
+  window.setTimeout(() => {
+    if (!drive.on) return;
+    render();
+    editor.focus();
+  }, 0);
+}
+
 /** At the wheel: edit `path` (the current one is saved first). */
 function driveTo(path: string): void {
   saveNow();
@@ -935,7 +948,7 @@ function driveTo(path: string): void {
     send({ type: "open_file", path });
   }
   scheduleRender();
-  if (drive.drafts.has(path)) window.setTimeout(() => editor.focus(), 0);
+  if (drive.drafts.has(path)) focusEditor();
 }
 
 /** At the wheel: a new file (created at once, empty). */
@@ -945,7 +958,7 @@ function createDriven(path: string): void {
   drive.path = path;
   saveNow();
   scheduleRender();
-  window.setTimeout(() => editor.focus(), 0);
+  focusEditor();
 }
 
 /** The navigator typed (the editor's LF text; the draft keeps each line's own ending). */
@@ -1442,7 +1455,7 @@ function handle(msg: ServerMessage): void {
           if (drive.path === msg.path) drive.path = null;
         } else if (!drive.drafts.has(msg.path)) {
           drive.drafts.load(msg.path, msg.content);
-          if (drive.path === msg.path) window.setTimeout(() => editor.focus(), 0);
+          if (drive.path === msg.path) focusEditor();
         }
         break;
       }

@@ -109,6 +109,8 @@ test("take the wheel after the current step: drive, edit, autosave, create a fil
   await page.keyboard.press("Enter");
   await expect(page.locator("#fh-path")).toHaveText("notes.md");
   await expect.poll(() => readDisk(path.join(ws, "notes.md"))).toBe("");
+  // The new file's editor has the focus (not the ask box): the typing goes there.
+  await expect(page.locator(".cm-content")).toBeFocused();
   await page.keyboard.type("Remember the edge cases.\n");
   await expect.poll(() => readDisk(path.join(ws, "notes.md")), { timeout: 5_000 }).toBe("Remember the edge cases.\n");
   await ask(page).fill("Look at my comment\nand the notes.");
