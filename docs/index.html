@@ -121,6 +121,7 @@ footer .wrap{display:flex;gap:16px;flex-wrap:wrap;justify-content:space-between}
     <div class="card"><h3><svg fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M15.042 21.672 13.684 16.6m0 0-2.51 2.225.569-9.47 5.227 7.917-3.286-.672ZM12 2.25V4.5m5.834.166-1.591 1.591M20.25 10.5H18M7.757 14.743l-1.59 1.59M6 10.5H3.75m4.007-4.243-1.59-1.59"/></svg>Point at code</h3><p>Select lines and they ride along with your next message as chips, even from an earlier version you rewound to.</p></div>
     <div class="card"><h3><svg fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z"/></svg>Every change is visible</h3><p>The agent can only change files by typing them in front of you, and the editor keeps them marked: gutter bars, removed lines on hover, an inline diff. Commands that would write files are refused before they run.</p></div>
     <div class="card"><h3><svg fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 12h16.5m-16.5 3.75h16.5M3.75 19.5h16.5M5.625 4.5h12.75a1.875 1.875 0 0 1 0 3.75H5.625a1.875 1.875 0 0 1 0-3.75Z"/></svg>Sessions you can come back to</h3><p>Every session is saved. Resume one tomorrow and the driver picks up the same conversation. Run several at once, each in its own tab: only the tab you're looking at speaks.</p></div>
+    <div class="card"><h3><svg fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M10.05 4.575a1.575 1.575 0 1 0-3.15 0v3m3.15-3v-1.5a1.575 1.575 0 0 1 3.15 0v1.5m-3.15 0 .075 5.925m3.075.75V4.575m0 0a1.575 1.575 0 0 1 3.15 0V15M6.9 7.575a1.575 1.575 0 1 0-3.15 0v8.175a6.75 6.75 0 0 0 6.75 6.75h2.018a5.25 5.25 0 0 0 3.712-1.538l1.732-1.732a5.25 5.25 0 0 0 1.538-3.712l.003-2.024a.668.668 0 0 1 .198-.471 1.575 1.575 0 1 0-2.228-2.228 3.818 3.818 0 0 0-1.12 2.687M6.9 7.575V12m6.27 4.318A4.49 4.49 0 0 1 16.35 15m.002 0h-.002"/></svg>Take the wheel</h3><p>Quicker to type it yourself? Take the wheel: the agent finishes its step and waits while you edit. Hand back with a note, and it re-reads your changes and carries on.</p></div>
   </div>
 </div></section>
 
@@ -178,6 +179,7 @@ footer .wrap{display:flex;gap:16px;flex-wrap:wrap;justify-content:space-between}
   <h2>A quick tour</h2>
   <p class="sub">The screen shows the present and how it got there: one file with the agent's changes marked, the subtitles, a chapter timeline and your ask box. The Changes pane lists every edit; chat history, tool output and settings stay in panes on the right until you want them.</p>
   <div class="gallery">
+    <figure><img src="screenshots/21-driving.png" alt="Driving mode: the navigator edits, the agent waits; their edits are teal chapters in the Changes pane" loading="lazy"><figcaption><b>Take the wheel.</b> You edit, the agent waits. Your edits are chapters too; hand back with a note and it carries on from them.</figcaption></figure>
     <figure><img src="screenshots/11-edit-card.png" alt="An edit's chapter card over the editor while the agent explains it, before typing" loading="lazy"><figcaption><b>Every edit is a chapter.</b> Its card, the lines it will change outlined, the explanation first, a short countdown, then typing.</figcaption></figure>
     <figure><img src="screenshots/12-file-switch.png" alt="The interstitial when the next edit is in another file" loading="lazy"><figcaption><b>Another file.</b> A short interstitial says where the agent goes next, and why.</figcaption></figure>
     <figure><img src="screenshots/13-change-marks.png" alt="Change marks: a removed block's marker with the removed lines on hover" loading="lazy"><figcaption><b>Change marks.</b> Green added, amber modified, red where lines went (hover to see them), a ruler, and next / previous change.</figcaption></figure>
@@ -261,6 +263,8 @@ npm start</pre>
         <tr><td><kbd>Option</kbd>+<kbd>→</kbd></td><td>Next edit</td></tr>
         <tr><td><kbd>Option</kbd>+<kbd>L</kbd></td><td>Back to live</td></tr>
         <tr><td><kbd>Option</kbd>+<kbd>↓</kbd> / <kbd>↑</kbd></td><td>Next / previous change in the file</td></tr>
+        <tr><td><kbd>Option</kbd>+<kbd>W</kbd></td><td>Take the wheel (or hand it back)</td></tr>
+        <tr><td><kbd>⌘</kbd>+<kbd>Enter</kbd></td><td>At the wheel: hand back with your note</td></tr>
         <tr><td><kbd>⌘</kbd>+<kbd>P</kbd></td><td>Open file…</td></tr>
       </table>
       <p style="color:var(--dim);font-size:14px;margin-top:10px">Use <kbd>Alt</kbd> and <kbd>Ctrl</kbd> on Windows and Linux. The shortcuts work even while you're typing in the ask box. The speed applies to replays and to the live agent; the voice follows up to 1.5×, and above that you get subtitles only.</p>
@@ -274,7 +278,7 @@ npm start</pre>
   <p class="sub">PairPilot is built so that nothing happens behind your back.</p>
   <div class="grid">
     <div class="card"><h3>Changes are typed, not scripted</h3><p>Files change only through the agent's typing tools. <code>run_command</code> refuses file-writing commands (<code>rm</code>, <code>mv</code>, <code>sed -i</code>, <code>&gt;</code> redirections, …) without running them. Any file a command changes anyway is flagged with a warning.</p></div>
-    <div class="card"><h3>Rewind holds the agent</h3><p>While you're paused or behind live, nothing new happens: no command starts, no file is written, no edit's card or countdown begins, and no result goes back to the agent. That includes its own file reads.</p></div>
+    <div class="card"><h3>Rewind (and the wheel) hold the agent</h3><p>While you're paused or behind live, nothing new happens: no command starts, no file is written, no edit's card or countdown begins, and no result goes back to the agent. That includes its own file reads.</p></div>
     <div class="card"><h3>Read-only built-ins</h3><p>Besides its own tools, the agent can only <code>view</code>, <code>glob</code> and <code>grep</code> (Claude: <code>Read</code>, <code>Glob</code>, <code>Grep</code>), on every backend. Paths are confined to the workspace folder.</p></div>
     <div class="card"><h3>Not a sandbox</h3><p>Commands run on your machine with a 120 s timeout. You hear each one before it runs and can interrupt. Use a disposable folder for experiments.</p></div>
   </div>

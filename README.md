@@ -4,7 +4,7 @@
 
 🌐 **Website:** https://alejandroechev.github.io/pairpilot/
 
-PairPilot's driver is an AI model at the keyboard, reached one of two ways: the **LLM API** mode talks to a provider's API directly — **just an API key** (Anthropic, OpenAI, Google Gemini, OpenRouter, Groq, Azure OpenAI) **or a local model** (Ollama, LM Studio), no SDK — or an **Agent SDK** drives: **GitHub Copilot** (via the [Copilot SDK](https://www.npmjs.com/package/@github/copilot-sdk)), **Claude** (via the [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk), on the Anthropic API, Amazon Bedrock or Google Vertex AI) or **any OpenAI model** (via the [OpenAI Agents SDK](https://www.npmjs.com/package/@openai/agents), on OpenAI, Azure OpenAI or an OpenAI-compatible server such as Ollama, LM Studio or OpenRouter). You pick it on the start screen; see [Choose your agent](#choose-your-agent). It types code into a shared editor **at human pace** — character by character — while **explaining out loud** what it's doing and why. Every edit is a **chapter**: a card announces it ("Edit 3 of 7 · fizzbuzz.js · lines 4–5 · Handle 15 first"), the editor glides to the lines it will change, the explanation is spoken **before** anything is typed, and then only what actually changes is typed. Its words appear as **subtitles over the code**, and the editor keeps **marking what the driver changed** (gutter bars, deletion markers, an inline diff). You watch, listen, and steer from one **ask box**: the first keystroke (or word you dictate) pauses the driver, Enter interrupts it with your question and resumes. A **video-player bar** with a chapter timeline lets you pause, change the speed, go back to the start of an edit and replay it — and while you look back, **the driver waits**. A **Changes** pane lists every edit by file. Select code to attach it to your next message.
+PairPilot's driver is an AI model at the keyboard, reached one of two ways: the **LLM API** mode talks to a provider's API directly — **just an API key** (Anthropic, OpenAI, Google Gemini, OpenRouter, Groq, Azure OpenAI) **or a local model** (Ollama, LM Studio), no SDK — or an **Agent SDK** drives: **GitHub Copilot** (via the [Copilot SDK](https://www.npmjs.com/package/@github/copilot-sdk)), **Claude** (via the [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk), on the Anthropic API, Amazon Bedrock or Google Vertex AI) or **any OpenAI model** (via the [OpenAI Agents SDK](https://www.npmjs.com/package/@openai/agents), on OpenAI, Azure OpenAI or an OpenAI-compatible server such as Ollama, LM Studio or OpenRouter). You pick it on the start screen; see [Choose your agent](#choose-your-agent). It types code into a shared editor **at human pace** — character by character — while **explaining out loud** what it's doing and why. Every edit is a **chapter**: a card announces it ("Edit 3 of 7 · fizzbuzz.js · lines 4–5 · Handle 15 first"), the editor glides to the lines it will change, the explanation is spoken **before** anything is typed, and then only what actually changes is typed. Its words appear as **subtitles over the code**, and the editor keeps **marking what the driver changed** (gutter bars, deletion markers, an inline diff). You watch, listen, and steer from one **ask box**: the first keystroke (or word you dictate) pauses the driver, Enter interrupts it with your question and resumes. A **video-player bar** with a chapter timeline lets you pause, change the speed, go back to the start of an edit and replay it — and while you look back, **the driver waits**. A **Changes** pane lists every edit by file. Select code to attach it to your next message. And when it's quicker to just do it yourself, **take the wheel**: you edit the code directly while the agent waits, then hand back with a note and it carries on from your changes.
 
 ![An edit's chapter card and its narration, before it types](docs/screenshots/02-typing-with-subtitles.png)
 
@@ -19,6 +19,8 @@ PairPilot's driver is an AI model at the keyboard, reached one of two ways: the 
 | ![Rewound](docs/screenshots/03-rewound-timeline.png) | ![Selection chips](docs/screenshots/04-selection-chips.png) |
 | **Tools pane (terminal + tool calls)** | **Settings pane** |
 | ![Tools pane](docs/screenshots/06-pane-tools.png) | ![Settings pane](docs/screenshots/07-pane-settings.png) |
+| **Taking the wheel: you drive, the agent waits** | |
+| ![Driving](docs/screenshots/21-driving.png) | |
 | **The voice lab** | **Sessions home** |
 | ![Voice lab](docs/screenshots/18-voice-lab.png) | ![Sessions home](docs/screenshots/10-sessions-home.png) |
 
@@ -231,7 +233,7 @@ Every pairing session is saved, and several can run at once.
 
 A tool call that was cut off (by Stop, or by quitting mid-step) is answered `ABORTED` so the conversation stays valid. If a driver can't resume — its session expired or was deleted, the stored history was too large, or the backend changed — PairPilot starts a fresh one, gives it a compact summary of the transcript and the workspace's files with your next message, and says so in Chat.
 
-**Where they're stored.** `~/.pairpilot/sessions/<id>.json` (folder `0700`, files `0600`, written atomically): title, timestamps, workspace path, driver (SDK, provider, model — never an API key), task, the transcript (last 1,000 entries), the files being worked on, status, the settings (typing speed, player speed, pause between edits, narrate-first, mute), and the resume handle (a session id, or the conversation history, up to 4 MB). Unreadable files are skipped with a warning. **Privacy:** transcripts — including what you said and the code discussed — are stored locally in plain text, readable only by your user. Delete a session from the home (or delete its file) to remove it; delete `~/.pairpilot/sessions` to remove them all.
+**Where they're stored.** `~/.pairpilot/sessions/<id>.json` (folder `0700`, files `0600`, written atomically): title, timestamps, workspace path, driver (SDK, provider, model — never an API key), task, the transcript (last 1,000 entries), the files being worked on, status, the settings (typing speed, player speed, pause between edits, narrate-first, mute), the resume handle, and — if PairPilot stopped while you were at the wheel — the summary the agent hears when it resumes (a session id, or the conversation history, up to 4 MB). Unreadable files are skipped with a warning. **Privacy:** transcripts — including what you said and the code discussed — are stored locally in plain text, readable only by your user. Delete a session from the home (or delete its file) to remove it; delete `~/.pairpilot/sessions` to remove them all.
 
 ## How to use it
 
@@ -300,6 +302,28 @@ The change bar sums it up (`+3 −1 ~2 since session start`) and picks the **bas
   - A final result is sent like Enter.
   - In hands-free mode, the driver's own voice is filtered out. While it talks, your speech only cuts in once at least two words don't match what it is saying.
 
+### Take the wheel
+
+![You at the wheel: the editor is yours, the agent waits](docs/screenshots/21-driving.png)
+
+Sometimes it's quicker to type the change yourself. **Take the wheel** (in the header's second row, or <kbd>Option</kbd>+<kbd>W</kbd>) and you become the driver; hand back when you're done.
+
+- **It's an agreement, never a cut.** The agent finishes the step it's on (an edit, a sentence, a command) — the banner says "Handing over after this step…" — then the wheel is yours. **Take it now** ends that step early instead, the way an interruption does: the agent gets `INTERRUPTED: the navigator took the wheel` with what was applied so far. An idle agent, or one waiting on its question, hands over at once. You take the wheel at live (a rewound tab jumps there first).
+- **While you drive, the agent is held** by the same gate as a rewind: its next tool call doesn't start, nothing is returned to it, nothing runs, nothing is spoken, and its built-in reads wait. It's a silent observer.
+- **The editor is yours:** editable, with a coloured border and the banner "You're driving — the agent is waiting. Hand back when done." The player's controls (play, speed, ↺, next, the timeline) are off and the subtitles hidden.
+  - **Open file…** edits any workspace file, and offers **Create &lt;path&gt;** for a new one (inside the workspace only). Deleting and renaming files aren't part of it.
+  - **Saving** is automatic: 500 ms after you stop typing, when you switch files and when you hand back. Saves are confined to the workspace, conditional (if the file changed on disk meanwhile, it's reloaded instead of overwritten) and atomic (temp file + rename); "Saved" shows in the banner. Each file keeps its line endings.
+  - **Your edits are chapters too:** one navigator chapter per file per turn at the wheel, updated as you save, in their own colour (teal) on the timeline, in the hover cards and in the Changes pane ("You"). The change marks attribute each line to whoever wrote it last: yours are teal, "Changed by you".
+- **The ask box becomes the note for the agent** ("Note for the agent (sent when you hand back)…"): <kbd>Enter</kbd> is a new line there, <kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>Enter</kbd> hands back.
+- **Hand back** (the header or the banner, <kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>Enter</kbd>, or <kbd>Option</kbd>+<kbd>W</kbd>): your edits are saved, then the agent gets a summary — each file edited or created with its `+/−`, unified diffs (up to 200 lines, then "(truncated)") and your note:
+  - if its next tool call was waiting, that call is **not run**: its result is `NOT RUN: the navigator took the wheel and changed files. <summary> Re-read files before editing; then continue.`
+  - if it was idle, it gets a new prompt: `The navigator drove and changed: <summary> Note: <note>. Continue.`
+  - if it was waiting on its question, that's the answer.
+  The driver's rules (every backend) tell it to re-read the changed files, acknowledge your changes briefly by voice, then continue. Playback resumes at live.
+- **Several tabs:** only the tab that took the wheel edits; the others show "The navigator is driving in another tab" (read-only) and follow your saves. A reload of the driving tab keeps the wheel (and reopens the file you saved last). If that tab goes away for **60 s** (`PAIRPILOT_WHEEL_GRACE_MS`), the wheel is handed back for you with the note "(navigator disconnected)".
+- **PairPilot stopping while you drive** counts as handing back with what was saved: the agent hears the summary when the session resumes.
+- **From scripts:** `POST /api/sessions/<id>/wheel` with `{"action": "take" | "take_now" | "handback" | "save", "note", "path", "content", "expected"}` (same-origin JSON, like the other session actions).
+
 ### Thinking
 
 ![The thinking card](docs/screenshots/16-thinking.png)
@@ -341,6 +365,8 @@ Reverse playback and the fast-rewind / fast-forward buttons are gone: you re-wat
 | <kbd>Option</kbd>+<kbd>→</kbd> | Next edit |
 | <kbd>Option</kbd>+<kbd>L</kbd> | Back to live |
 | <kbd>Option</kbd>+<kbd>↓</kbd> / <kbd>Option</kbd>+<kbd>↑</kbd> | Next / previous change in the file |
+| <kbd>Option</kbd>+<kbd>W</kbd> | Take the wheel (or hand it back) |
+| <kbd>⌘</kbd>+<kbd>Enter</kbd> (<kbd>Ctrl</kbd>+<kbd>Enter</kbd>) | At the wheel: hand back, with the ask box's text as the note |
 | <kbd>⌘</kbd>+<kbd>P</kbd> (<kbd>Ctrl</kbd>+<kbd>P</kbd>) | Open file… |
 
 Scrolling the editor yourself while it plays turns **Follow scroll** off (the header's second row); click it to follow the driver again. While paused, nothing scrolls the editor for you.
@@ -405,6 +431,7 @@ PairPilot speaks with the browser's own voices (the Web Speech API). Their quali
   - When you're back at live, the step finishes and the driver continues.
   - A rewind you ask for while a save or a command is in flight waits ("Rewind after save…", "Rewind after command finishes…") until it ends. Enter or going live cancels it.
   - If your browser disconnects, the driver is released.
+- **Taking the wheel holds the driver the same way.** While the navigator drives, nothing of the agent's starts, returns, runs, speaks or is written; the call it was about to make isn't run, and is answered with what the navigator changed. The navigator's own saves are confined to the workspace, conditional and atomic.
 - **Paths are confined to the workspace.** Commands run there, with a 120 s timeout, but they aren't sandboxed: you hear what the driver is about to run, and can interrupt.
 
 ## Architecture
@@ -467,6 +494,7 @@ flowchart LR
   AA -- "view / glob / grep<br/>(gatedRead)" --> FS
 ```
 
+- **The wheel** (`shared/wheel.ts`, `server/wheelController.ts`): a state machine (agent → pending → navigator → agent) per room. Taking it while the agent is mid-step waits for `ToolHost`'s `onStepEnd`, which fires in the same synchronous step the step's result is handed back, so the gate is held before the agent can start its next call; the wheel is then one more reason the room's `PauseGate` is held. Navigator saves are written by the room (owner tab only, `resolveInWorkspace`, conditional on the content the tab last saw, temp + rename) and broadcast as `wheel_saved`; the browser records them as `nav` timeline events (navigator chapters, per-line authorship for the marks). Handing back reads the summary while still held, then in one synchronous step gives the waiting call its `NOT RUN` answer (`ToolHost.handBack`), or queues it for the next call / the turn's end, or prompts an idle agent, and releases the hold. Tabs have ids (sessionStorage, sent in the WebSocket URL), so the wheel survives a reload; a grace timer hands it back for a tab that's gone.
 - **Many sessions, one server.** The `Hub` keeps the sessions (`Room`s) by id and the browsers attached to each: a page at `/s/<id>` connects to `/ws?session=<id>`; `/` (the home and the start screen) connects without one and gets the session list. Each `Room` has its own `PauseGate` (so a hold or rewind is scoped to its session), `PairSession`, speech, status, transcript, work files and live document; frames go only to its browsers, and speech only to those that may speak (`audible`). Stored sessions are loaded at startup as rooms without a live backend; the first utterance re-creates it (`PairSession.resume`: the backend's resume handle, else a fresh backend with a transcript summary). `SessionStore` writes each room's record (debounced, temp file + rename) on activity, and everything on shutdown. `DriverAgent.resumeHandle()` gives each backend's handle; `AgentCreateOptions.resume` takes it back (or throws `ResumeUnavailable`).
 - **One driver interface, four backends.** `DriverAgent` (send / abort / dispose) is implemented by `ApiAgent` (the LLM API mode), `CopilotAgent`, `ClaudeAgent` and `OpenAIAgent` (plus the scripted `FakeAgent`). All share the system prompt (`systemPrompt.ts`), PairPilot's tool definitions (`toolSpecs.ts`), the read gating (`gating.ts`) and turn tracking (`turns.ts`). `AgentService` builds the chosen backend from `AgentSettings` (env + `~/.pairpilot/config.json`), serves the Agent step (`GET/POST /api/agent`, `/api/agent/test`, `/api/agent/detect`) and swaps the backend for the next session.
 - **LLM API:** `apiAgent.ts` is the loop (request → tool calls run one at a time through the ToolHost → results → repeat until no tool calls; Stop = an `AbortController` on the request, pending calls answered `ABORTED`, history kept); `llmApi.ts` converts a neutral conversation to the Anthropic Messages, OpenAI Chat Completions and Gemini `generateContent` formats (echoing each provider's raw assistant content, e.g. Gemini thought signatures), with retries and the providers' own error text. Tool arguments are validated with the same zod schemas before anything runs.
@@ -511,6 +539,7 @@ Source map:
 | `npm test` | Vitest unit tests |
 | `npm run e2e` | Playwright E2E in Chromium with mocked speech APIs (run `npx playwright install chromium` once): the scripted driver, and the first-run Agent step against fake OpenAI / Anthropic servers (`e2e/agentServer.ts`); also regenerates `docs/screenshots/` |
 | `npm run smoke:real` | An end-to-end run against the **real** Copilot SDK (see below) |
+| `npm run smoke:wheel` | A real Copilot **Take the wheel** check: take the wheel once fizzbuzz.js is saved, change a line the agent wrote, hand back with a note; it must re-read, acknowledge the change, keep it and finish with `node --test` passing ([`docs/smoke-wheel-transcript.md`](docs/smoke-wheel-transcript.md)) |
 | `npm run smoke:resume` | A real Copilot **resume** check: a tiny task (its edit titled by the model), a server restart, then "what was the task?" in the resumed session |
 
 - **Unit tests (Vitest):**
@@ -526,10 +555,12 @@ Source map:
   - change hunks (added / modified / deleted with the removed text, next / previous), the view helpers (when the editor may scroll by itself, a hand scroll turning Follow scroll off, where a file coming into view scrolls, file header, chapter segments, Changes groups, card headings, the quick switcher's filter, the thinking card, the ask box's rows, the player's keys) and voices (Premium / Enhanced detection, order, labels, rate at a speed)
   - the navigator context, CRLF offsets, the view helpers and voices
   - full FakeAgent sessions
+  - the wheel: the handover state machine; the hand-back summary (edited, created and unchanged files, unified diffs, the 200-line cap, CRLF, the note); the ToolHost holding the next call and answering it NOT RUN, a hand back with no call waiting going to the next call or the turn's end, Take it now; the room (owner-only, confined, conditional, atomic saves; busy → pending → navigator; an idle agent prompted; a question answered; the grace period; a restart while driving; the tab id in the connection); navigator chapters, line authorship and the switcher's Create; the HTTP actions
   - the agent choice: the config store (0600/0700, keys only when remembered), env precedence, readiness detection, the Agent API (same-origin JSON only, masked keys), backend switching
   - the LLM API mode: each protocol's request and reply conversion, retries and error text, URLs and headers per preset, and the loop with a stub model (order, argument errors, aborts, continuity); **integration tests running the real loop over HTTP against fake Anthropic, OpenAI-compatible and Gemini servers** (tools in order, file typed, the rewind hold, Stop and continuation, an interruption mid-edit)
   - the Claude and OpenAI adapters with stub SDKs (tool gating, aborts, history), and **integration tests with the real Claude Agent SDK and OpenAI Agents SDK** against local fake Anthropic and OpenAI servers (`tests/fakes/`): Messages, Responses, Chat Completions and Azure routes, held reads while rewound, interrupts and conversation continuity
 - **E2E (Playwright):**
+  - take the wheel (`e2e/wheel.spec.ts`): after the current step ("Handing over after this step…", the step completes), the agent held (nothing reaches it, no thinking card), rewind off, editing with autosave and "Saved", navigator chapters and marks, creating a file from the switcher, the note and ⌘/Ctrl+Enter, the NOT RUN summary reaching the driver and the driver carrying on; Take it now; an idle agent prompted; two tabs (read-only watcher, a reload keeps driving, closing hands back after the grace period)
   - feedback round 1 (`e2e/feedback.spec.ts`): the card, narration before typing, the countdown and the file-switch interstitial (and their replay, and the settings that turn them down); change marks against each baseline, the inline diff, the deletion marker's tooltip, next change, the ruler, and marks after a reload; chapter segments with hover cards, the Changes pane, the header and seeking from an edit; a replacement typing only `count` twice (checked on the wire); the voice at 1.5× and subtitles only at 2×; the thinking card with the reasoning summary; the ask box growing to 8 lines with chips above; the voice order, the voice lab and the remembered voice
   - the focus layout and panes (persisted, overlaying when narrow), subtitles (sentence, my message, sticky question)
   - the command chip opening the Tools pane
@@ -572,6 +603,7 @@ Source map:
 - **The LLM API mode, Claude and OpenAI weren't run against the live APIs** during development (no keys were available); they're tested against local fakes of each API. Please report what differs.
 - **Small or local models may not follow the driver rules** (whole files at once, no narration, no tool calls). See [the caveats](#backend-differences-and-caveats).
 - **Switching the agent applies to the next session**, not the running one.
+- **Taking the wheel edits files, it doesn't delete or rename them**, and only one tab drives at a time. Your edits since taking the wheel reach the agent as a summary with diffs capped at 200 lines; beyond that it has to re-read the files (it's told to).
 - **One user.** PairPilot serves `localhost` for you alone. Several tabs on the *same* session mirror it, and any of them holding the driver holds it for all (other sessions are unaffected).
 - **A resumed session's timeline starts empty**: rewinding reaches back only to when you reopened it; earlier history is in Chat.
 - **Resuming depends on the backend keeping its session:** Copilot and Claude Code keep theirs on disk in their own folders; if one is gone, PairPilot falls back to a summary (the driver then knows what happened, but not every detail).
