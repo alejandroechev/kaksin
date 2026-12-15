@@ -206,13 +206,14 @@ const KEYS: Record<string, PlayerKeyAction> = {
   KeyL: { kind: "live" },
   ArrowDown: { kind: "nextChange" },
   ArrowUp: { kind: "prevChange" },
-  KeyW: { kind: "wheel" },
+  KeyH: { kind: "wheel" },
 };
 
 /**
  * The player's keys (they win over the ask box's word jumps): Option+Space plays or
  * pauses, Option+−/= slower/faster, Option+← start of this edit (twice: the one
- * before), Option+→ next edit, Option+L live, Option+↓/↑ next/previous change. Alt on
+ * before), Option+→ next edit, Option+L live, Option+↓/↑ next/previous change, Option+H
+ * takes the wheel (or hands it back). Alt on
  * Windows/Linux. Matched on the physical key, since Option changes `key` on macOS.
  * A held key is swallowed ("none"). Null: not a player key.
  */

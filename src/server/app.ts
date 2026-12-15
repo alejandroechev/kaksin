@@ -80,7 +80,8 @@ export async function startApp(opts: AppOptions): Promise<RunningApp> {
   wss.on("connection", (ws, req) => {
     const params = new URL(req.url ?? "/ws", "http://localhost").searchParams;
     const id = params.get("session") ?? undefined;
-    hub.attach(ws, isSessionId(id) ? id : id ? "unknown" : undefined, params.get("tab") ?? undefined);
+    const lease = params.get("lease");
+    hub.attach(ws, isSessionId(id) ? id : id ? "unknown" : undefined, lease ? { lease } : {});
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);

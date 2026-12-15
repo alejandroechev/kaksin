@@ -12,6 +12,9 @@ export type WheelState = "agent" | "pending" | "navigator";
 /** What a "Take it now" interruption returns to the agent (its step's progress follows). */
 export const WHEEL_INTERRUPT = "INTERRUPTED: the navigator took the wheel";
 
+/** The other calls planned before the navigator's changes (a parallel batch): not run either. */
+export const WHEEL_SKIPPED = "NOT RUN: the navigator took the wheel and changed files (see the first NOT RUN result). Re-read files before editing; then continue.";
+
 /** The text a hand back answers when the navigator gave no note and the connection dropped. */
 export const DISCONNECTED_NOTE = "(navigator disconnected)";
 
@@ -51,6 +54,14 @@ export class Wheel {
     return true;
   }
 
+  /** The agent's question now waits for an answer: a pending handover happens, and the hand back answers it. */
+  questionWaiting(): boolean {
+    if (this.state !== "pending") return false;
+    this.answering = true;
+    this.state = "navigator";
+    return true;
+  }
+
   /** The owner hands back (or cancels a pending handover). */
   handBack(owner: string): boolean {
     if (this.state === "agent" || this.owner !== owner) return false;
@@ -70,7 +81,8 @@ export interface DrivenFile {
 
 export interface FileSummary {
   path: string;
-  change: "edited" | "created" | "unchanged";
+  /** "eol": only line endings (or the final newline) changed; "unchanged": byte for byte. */
+  change: "edited" | "created" | "unchanged" | "eol";
   added: number;
   removed: number;
 }
@@ -126,9 +138,9 @@ export function buildHandback(driven: readonly DrivenFile[], note: string, maxLi
   let truncated = false;
   for (const f of driven) {
     const d = unifiedDiff(f.before ?? "", f.after);
-    const change = f.before === null ? "created" : d.added + d.removed === 0 ? "unchanged" : "edited";
+    const change = f.before === null ? "created" : f.before === f.after ? "unchanged" : d.added + d.removed === 0 ? "eol" : "edited";
     files.push({ path: f.path, change, added: d.added, removed: d.removed });
-    if (change === "unchanged") continue;
+    if (change === "unchanged" || change === "eol") continue;
     const body = d.lines;
     const head = [f.before === null ? "--- /dev/null" : `--- a/${f.path}`, `+++ b/${f.path}`];
     const counted = body.filter((l) => !l.startsWith("@@"));
@@ -155,7 +167,8 @@ export function buildHandback(driven: readonly DrivenFile[], note: string, maxLi
     }
   }
   const changed = files.filter((f) => f.change !== "unchanged");
-  const list = files.map((f) => `- ${f.path} (${f.change === "created" ? `created, +${f.added}` : f.change === "unchanged" ? "unchanged" : `edited, +${f.added} −${f.removed}`})`);
+  const label = (f: FileSummary) => (f.change === "created" ? `created, +${f.added}` : f.change === "unchanged" ? "unchanged" : f.change === "eol" ? "line endings only" : `edited, +${f.added} −${f.removed}`);
+  const list = files.map((f) => `- ${f.path} (${label(f)})`);
   const cleanNote = note.trim();
   const parts = [changed.length ? `Files:\n${list.join("\n")}` : "They changed no files."];
   if (diffs.length) parts.push(`Diffs:\n${diffs.join("\n")}${truncated ? "\n(truncated)" : ""}`);

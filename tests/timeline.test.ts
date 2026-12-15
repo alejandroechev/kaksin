@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Playback, Timeline, applyEditorEvent, formatClock, formatSpeed, nextChapter, restartTarget, stepSpeed } from "../src/shared/timeline";
 import type { EditCard } from "../src/shared/protocol";
 import { ManualClock } from "./fakeClock";
+import { lineAuthors } from "../src/shared/changes";
 
 function setup() {
   const clock = new ManualClock();
@@ -407,6 +408,23 @@ describe("navigator chapters (the navigator at the wheel)", () => {
     expect(tl.docAt(1600, "a.js")?.content).toBe("one\nTWO\nthree\n");
     expect(tl.baseline("notes.md")).toBeNull();
     expect(tl.overlayAt(1600)).toBeNull();
+  });
+
+  it("after a reload, the navigator's pre-drive original bounds what's theirs: agent edits missing from history stay the agent's (review #12)", async () => {
+    const { tl, at } = setup();
+    // The page reloaded after the agent edited a.js: it only knows the session's baseline.
+    tl.seedBaseline("a.js", "base\n");
+    await at(100);
+    tl.record({ kind: "nav", path: "a.js", content: "base\nagent\nyou\n", original: "base\nagent\n", created: false, drive: 1 });
+    await at(200);
+    tl.record({ kind: "nav", path: "a.js", content: "base\nagent\nyou\nmore\n", original: "base\nagent\n", created: false, drive: 1 });
+    expect(tl.versions("a.js", 300)).toEqual([
+      { content: "base\n", author: null },
+      { content: "base\nagent\n", author: "agent" },
+      { content: "base\nagent\nyou\n", author: "navigator" },
+      { content: "base\nagent\nyou\nmore\n", author: "navigator" },
+    ]);
+    expect(lineAuthors(tl.versions("a.js", 300), "base\nagent\nyou\nmore\n", null).slice(0, 4)).toEqual([null, "agent", "navigator", "navigator"]);
   });
 
   it("knows each version of a file and who wrote it", async () => {

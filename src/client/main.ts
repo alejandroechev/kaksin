@@ -11,6 +11,8 @@ import { SessionsHome } from "./sessionsHome";
 import { audibleNow, firstScreen, tabTitle } from "./sessionsView";
 import { LIST_STATUS_LABELS, listStatus, sessionIdFromPath, type SessionSummary } from "../shared/sessions";
 import type { WheelState } from "../shared/wheel";
+import { Drafts } from "./drafts";
+import { localToken } from "./api";
 import {
   createCandidate,
   wheelUi,
@@ -123,15 +125,17 @@ const drive = {
   on: false,
   /** The file being edited. */
   path: null as string | null,
-  /** The working copies (with each file's own line endings). */
-  docs: new Map<string, string>(),
-  /** What each file is on disk, as far as this tab knows (a save is conditional on it; null: doesn't exist). */
-  disk: new Map<string, string | null>(),
+  /** The working copies (each file's own line endings) and their saves. */
+  drafts: new Drafts(),
   /** Files asked for (open_file) and not here yet. */
   loading: new Set<string>(),
-  unsaved: [] as string[],
   saveTimer: 0,
   savedAt: 0,
+  /** Handing back: editing is frozen until every save is answered; then the hand back goes. */
+  handing: false,
+  /** The hand back was sent (the server answers with the wheel's new state, or refuses it). */
+  sent: false,
+  note: "",
 };
 /** Autosave this long after typing stops. */
 const AUTOSAVE_MS = 500;
@@ -145,18 +149,17 @@ function send(msg: ClientMessage): void {
   else outbox.push(msg);
 }
 
-/** This tab's id, kept across reloads of the tab: the wheel belongs to a tab, so a reload keeps driving. */
-const TAB_KEY = "pairpilot.tab";
-const tabId = (() => {
-  let id = sessionStorage.getItem(TAB_KEY);
-  if (!id) sessionStorage.setItem(TAB_KEY, (id = `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`));
-  return id;
-})();
+/** The drive's lease (server-issued, per drive), kept for this tab: a reload presents it and keeps driving. */
+const leaseKey = (session: string) => `pairpilot.lease.${session}`;
 
 function connect(): void {
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  const params = new URLSearchParams({ tab: tabId });
-  if (state.sessionId) params.set("session", state.sessionId);
+  const params = new URLSearchParams({ token: localToken() });
+  if (state.sessionId) {
+    params.set("session", state.sessionId);
+    const lease = sessionStorage.getItem(leaseKey(state.sessionId));
+    if (lease) params.set("lease", lease);
+  }
   const ws = new WebSocket(`${proto}://${location.host}/ws?${params}`);
   socket = ws;
   ws.onopen = () => {
@@ -341,7 +344,7 @@ interface Shown {
 function shown(): Shown {
   // At the wheel: the file the navigator is editing (their working copy).
   if (drive.on && drive.path) {
-    const raw = drive.docs.get(drive.path);
+    const raw = drive.drafts.doc(drive.path);
     return { path: drive.path, raw: raw ?? "", caret: null, highlight: null, historical: true, absent: false, note: raw === undefined ? `Opening ${drive.path}…` : null };
   }
   const v = player.view();
@@ -528,7 +531,7 @@ function render(): void {
   // Only while Follow scroll is on and the player plays does anything scroll the editor (never a paused seek).
   const auto = !drive.on && autoScrolls({ followScroll: state.followScroll, paused: v.paused, pending: v.pending !== null });
   editor.render(s.path, toLf(s.raw), drive.on ? null : caret, drive.on ? null : highlight, auto);
-  editor.setEditable(drive.on && !!drive.path && drive.docs.has(drive.path));
+  editor.setEditable(drive.on && !drive.handing && !!drive.path && drive.drafts.has(drive.path));
   const target = carding && overlay.kind === "card" ? overlay.chapter.card.target : null;
   editor.setTarget(target ? { from: lfOffset(s.raw, target.from), to: lfOffset(s.raw, target.to) } : null, auto);
   $("history-note").hidden = !s.note;
@@ -879,7 +882,11 @@ function openFile(path: string): void {
 // ---------- the wheel ----------
 
 /** The server says who drives. */
-function wheelChanged(next: WheelState, mine: boolean): void {
+function wheelChanged(next: WheelState, mine: boolean, lease?: string): void {
+  if (state.sessionId) {
+    if (mine && lease) sessionStorage.setItem(leaseKey(state.sessionId), lease);
+    else if (!mine || next === "agent") sessionStorage.removeItem(leaseKey(state.sessionId));
+  }
   const was = drive.on;
   drive.state = next;
   drive.mine = mine;
@@ -901,11 +908,17 @@ function startDriving(): void {
 function stopDriving(): void {
   window.clearTimeout(drive.saveTimer);
   editor.setEditable(false);
-  drive.docs.clear();
-  drive.disk.clear();
+  if (drive.sent) {
+    // Handed back: the note went with it.
+    askInput.value = "";
+    growAsk();
+  }
+  drive.drafts.clear();
   drive.loading.clear();
-  drive.unsaved = [];
   drive.path = null;
+  drive.handing = false;
+  drive.sent = false;
+  askInput.readOnly = false;
   state.viewPath = null;
   setFollowFile(true);
   askInput.placeholder = "Ask or instruct… (typing pauses the driver; Enter sends, Shift+Enter new line)";
@@ -917,67 +930,88 @@ function stopDriving(): void {
 function driveTo(path: string): void {
   saveNow();
   drive.path = path;
-  if (!drive.docs.has(path) && !drive.loading.has(path)) {
+  if (!drive.drafts.has(path) && !drive.loading.has(path)) {
     drive.loading.add(path);
     send({ type: "open_file", path });
   }
   scheduleRender();
-  if (drive.docs.has(path)) window.setTimeout(() => editor.focus(), 0);
+  if (drive.drafts.has(path)) window.setTimeout(() => editor.focus(), 0);
 }
 
 /** At the wheel: a new file (created at once, empty). */
 function createDriven(path: string): void {
   saveNow();
-  drive.docs.set(path, "");
-  drive.disk.set(path, null);
+  drive.drafts.create(path);
   drive.path = path;
-  saveNow(path, true);
+  saveNow();
   scheduleRender();
   window.setTimeout(() => editor.focus(), 0);
 }
 
-/** The navigator typed. */
+/** The navigator typed (the editor's LF text; the draft keeps each line's own ending). */
 function onDriverEdit(text: string): void {
-  if (!drive.on || !drive.path) return;
-  const path = drive.path;
-  const before = drive.docs.get(path) ?? "";
-  // The file keeps its own line endings.
-  drive.docs.set(path, before.includes("\r\n") ? text.replace(/\r?\n/g, "\r\n") : text);
-  if (!drive.unsaved.includes(path)) drive.unsaved.push(path);
+  if (!drive.on || !drive.path || drive.handing) return;
+  drive.drafts.edit(drive.path, text);
   window.clearTimeout(drive.saveTimer);
   drive.saveTimer = window.setTimeout(() => saveNow(), AUTOSAVE_MS);
   scheduleRender();
 }
 
-/** Saves a working copy that differs from disk (conditional on what this tab last saw there). */
-function saveNow(path = drive.path, force = false): void {
+/** Sends the drafts that differ from disk (each conditional on what this tab last confirmed there; one in flight per file). */
+function saveNow(): void {
   window.clearTimeout(drive.saveTimer);
-  for (const p of path ? [path, ...drive.unsaved.filter((x) => x !== path)] : [...drive.unsaved]) {
-    const content = drive.docs.get(p);
-    if (content === undefined) continue;
-    const expected = drive.disk.has(p) ? drive.disk.get(p)! : null;
-    if (!force && content === expected) continue;
-    send({ type: "wheel_save", path: p, content, expected });
-    // Saves are applied in order: the next one expects this content.
-    drive.disk.set(p, content);
-  }
+  if (!drive.on) return;
+  for (const r of drive.drafts.flush()) send({ type: "wheel_save", path: r.path, content: r.content, expected: r.expected, rev: r.rev });
+  scheduleRender();
 }
 
-function wheelError(path: string, message: string, disk: string | null | undefined): void {
-  setBanner(message, true);
-  if (!drive.on || !path) return;
-  if (disk !== undefined) {
-    // Changed on disk meanwhile: theirs now shows (it wasn't saved over).
-    drive.disk.set(path, disk);
-    if (disk === null) drive.docs.delete(path);
-    else drive.docs.set(path, disk);
-  } else if (drive.disk.get(path) === null || drive.docs.get(path) === "") {
-    drive.docs.delete(path);
-    drive.disk.delete(path);
-    if (drive.path === path) drive.path = null;
+function wheelSaved(rev: number | undefined): void {
+  if (!drive.on || rev === undefined || !drive.drafts.ack(rev)) return;
+  drive.savedAt = performance.now();
+  // Typed meanwhile: the next save goes now.
+  saveNow();
+  continueHandback();
+}
+
+function wheelError(msg: { path: string; message: string; disk?: string | null; rev?: number; conflict?: boolean; handback?: boolean }): void {
+  if (msg.handback) {
+    // Refused (a save failed): they keep the wheel and their drafts.
+    unfreeze();
+    setBanner(msg.message, true);
+    return;
   }
-  drive.unsaved = drive.unsaved.filter((p) => p !== path);
+  const failed = drive.on && msg.rev !== undefined ? drive.drafts.error(msg.rev, msg) : null;
+  if (!failed) {
+    setBanner(msg.message, true);
+    return;
+  }
+  // The draft stays as it is: the problem bar asks what to do.
+  if (drive.handing && !drive.sent) {
+    unfreeze();
+    setBanner("A save didn't go through, so you still have the wheel. Resolve it, then hand back.", true);
+  }
   scheduleRender();
+}
+
+function unfreeze(): void {
+  drive.handing = false;
+  drive.sent = false;
+  askInput.readOnly = false;
+  scheduleRender();
+}
+
+/** The problem bar's buttons: keep mine / take disk (a conflict), retry / discard (another failure). */
+function resolveProblem(keep: boolean): void {
+  const first = drive.drafts.failures()[0];
+  if (!first) return;
+  const [path, f] = first;
+  if (f.conflict) {
+    if (keep) drive.drafts.keepMine(path);
+    else drive.drafts.takeDisk(path);
+  } else if (keep) drive.drafts.retry(path);
+  else drive.drafts.discard(path);
+  if (drive.path === path && !drive.drafts.has(path)) drive.path = null;
+  saveNow();
 }
 
 function takeWheel(): void {
@@ -986,13 +1020,26 @@ function takeWheel(): void {
   send({ type: "wheel", action: "take" });
 }
 
+/** Hand back: editing freezes, every draft is saved and answered, then the hand back (with the note) goes. */
 function handBack(): void {
-  if (!drive.on) return;
+  if (!drive.on || drive.handing) return;
+  drive.handing = true;
+  drive.note = askInput.value.trim();
+  askInput.readOnly = true;
   saveNow();
-  const note = askInput.value.trim();
-  send({ type: "wheel", action: "handback", note });
-  askInput.value = "";
-  growAsk();
+  continueHandback();
+}
+
+function continueHandback(): void {
+  if (!drive.handing || drive.sent) return;
+  if (drive.drafts.failures().length) {
+    unfreeze();
+    setBanner("A save didn't go through, so you still have the wheel. Resolve it, then hand back.", true);
+    return;
+  }
+  if (!drive.drafts.settled()) return;
+  drive.sent = true;
+  send({ type: "wheel", action: "handback", note: drive.note });
 }
 
 function wheelAction(): void {
@@ -1003,9 +1050,12 @@ function wheelAction(): void {
 
 let lastWheelKey = "";
 function renderWheel(ui: ReturnType<typeof wheelUi>): void {
-  const saved = drive.on ? (drive.unsaved.length ? "Saving…" : drive.savedAt ? "Saved" : "") : "";
-  const key = JSON.stringify([drive.state, drive.mine, saved]);
+  const failures = drive.on ? drive.drafts.failures() : [];
+  const saved = !drive.on ? "" : drive.handing ? "Handing back…" : failures.length ? "Not saved" : !drive.drafts.settled() ? "Saving…" : drive.savedAt ? "Saved" : "";
+  const problem = failures[0];
+  const key = JSON.stringify([drive.state, drive.mine, saved, problem?.[0] ?? null, problem?.[1].message ?? null]);
   $("editor-area").classList.toggle("driving", ui.driving);
+  $("editor-area").classList.toggle("handing-back", drive.handing);
   $("player").classList.toggle("wheel-off", ui.driving);
   for (const id of ["pp-play", "pp-slower", "pp-faster", "pp-restart", "pp-next"]) $<HTMLButtonElement>(id).disabled = ui.driving;
   if (key === lastWheelKey) return;
@@ -1015,7 +1065,7 @@ function renderWheel(ui: ReturnType<typeof wheelUi>): void {
   b.disabled = !ui.enabled;
   b.innerHTML = icon(ui.action === "handback" ? "arrow-uturn-down" : "hand-raised", 13);
   b.append(ui.button);
-  b.title = ui.action === "handback" ? "Hand back to the agent, with your note (⌘/Ctrl+Enter)" : "Take the wheel: you edit, the agent waits (Option+W)";
+  b.title = ui.action === "handback" ? "Hand back to the agent, with your note (⌘/Ctrl+Enter)" : "Take the wheel: you edit, the agent waits (Option+H)";
   const banner = $("wheel-banner");
   banner.hidden = !ui.banner;
   banner.dataset.mode = ui.driving ? "driving" : "watching";
@@ -1023,6 +1073,14 @@ function renderWheel(ui: ReturnType<typeof wheelUi>): void {
   $("wheel-now-btn").hidden = !ui.takeNow;
   $("wheel-back-btn").hidden = !ui.driving;
   setText($("wheel-saved"), saved);
+  // A refused save: the draft is kept; they choose.
+  $("wheel-problem").hidden = !problem;
+  if (problem) {
+    const [path, f] = problem;
+    setText($("wheel-problem-text"), f.conflict ? `${path} changed on disk since you last saved it. Keep mine saves yours over it; Take disk drops your draft.` : `Couldn't save ${path}: ${f.message}`);
+    setText($("wheel-keep-btn"), f.conflict ? "Keep mine" : "Retry");
+    setText($("wheel-disk-btn"), f.conflict ? "Take disk" : "Discard my change");
+  }
 }
 
 function closeMenu(): void {
@@ -1055,7 +1113,7 @@ function closeQuickOpen(): void {
 /** At the wheel, the switcher can create a file: "Create <path>". */
 function qoCreate(): string | null {
   if (!drive.on) return null;
-  const files = openableFiles(state.files, [...player.paths(), ...state.opened, ...drive.docs.keys()], state.work.editing, state.work.unfinished).map((f) => f.path);
+  const files = openableFiles(state.files, [...player.paths(), ...state.opened, ...drive.drafts.paths()], state.work.editing, state.work.unfinished).map((f) => f.path);
   return createCandidate($<HTMLInputElement>("qo-input").value, files);
 }
 
@@ -1382,9 +1440,8 @@ function handle(msg: ServerMessage): void {
         if (msg.content === null) {
           setBanner(`Could not open ${msg.path}`, true);
           if (drive.path === msg.path) drive.path = null;
-        } else if (!drive.docs.has(msg.path)) {
-          drive.docs.set(msg.path, msg.content);
-          drive.disk.set(msg.path, msg.content);
+        } else if (!drive.drafts.has(msg.path)) {
+          drive.drafts.load(msg.path, msg.content);
           if (drive.path === msg.path) window.setTimeout(() => editor.focus(), 0);
         }
         break;
@@ -1393,17 +1450,14 @@ function handle(msg: ServerMessage): void {
       else state.disk.set(msg.path, msg.content);
       break;
     case "wheel":
-      wheelChanged(msg.state, msg.mine);
+      wheelChanged(msg.state, msg.mine, msg.lease);
       break;
     case "wheel_saved":
       state.disk.set(msg.path, msg.content);
-      if (drive.on && drive.docs.has(msg.path)) {
-        drive.savedAt = performance.now();
-        drive.unsaved = drive.unsaved.filter((p) => p !== msg.path);
-      }
+      wheelSaved(msg.rev);
       break;
     case "wheel_error":
-      wheelError(msg.path, msg.message, msg.disk);
+      wheelError(msg);
       break;
     case "term_start":
       termAppend(`$ ${msg.command}\n`, "cmd");
@@ -1482,6 +1536,8 @@ function wireControls(): void {
   $("wheel-btn").onclick = () => wheelAction();
   $("wheel-now-btn").onclick = () => send({ type: "wheel", action: "take_now" });
   $("wheel-back-btn").onclick = () => handBack();
+  $("wheel-keep-btn").onclick = () => resolveProblem(true);
+  $("wheel-disk-btn").onclick = () => resolveProblem(false);
   editor.onUserEdit = onDriverEdit;
   $("open-file-btn").innerHTML = icon("magnifying-glass", 13);
   $("open-file-btn").append(`Open file… ${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘P" : "Ctrl+P"}`);

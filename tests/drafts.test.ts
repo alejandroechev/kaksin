@@ -1,0 +1,81 @@
+import { describe, expect, it } from "vitest";
+import { Drafts } from "../src/client/drafts";
+
+describe("the driving tab's drafts (Take the wheel, review #5, #11)", () => {
+  it("saves a changed draft conditional on what it last confirmed on disk; one save in flight per file", () => {
+    const d = new Drafts();
+    d.load("a.js", "one\n");
+    d.edit("a.js", "two\n");
+    const [first] = d.flush();
+    expect(first).toEqual({ path: "a.js", content: "two\n", expected: "one\n", rev: 1 });
+    d.edit("a.js", "three\n");
+    // Still in flight: the next save waits for its answer.
+    expect(d.flush()).toEqual([]);
+    expect(d.ack(1)).toBe(true);
+    expect(d.flush()).toEqual([{ path: "a.js", content: "three\n", expected: "two\n", rev: 2 }]);
+    d.ack(2);
+    expect(d.settled()).toBe(true);
+    expect(d.flush()).toEqual([]);
+  });
+
+  it("keeps each line's own ending when the editor's LF text comes back", () => {
+    const d = new Drafts();
+    d.load("w.txt", "a\r\nb\nc\r\n");
+    d.edit("w.txt", "a\nB\nc\n");
+    expect(d.doc("w.txt")).toBe("a\r\nB\nc\r\n");
+    // Undo: byte for byte, nothing to save.
+    d.edit("w.txt", "a\nb\nc\n");
+    expect(d.doc("w.txt")).toBe("a\r\nb\nc\r\n");
+    expect(d.flush()).toEqual([]);
+  });
+
+  it("a conflict never replaces the draft: keep mine (saved over what's there) or take disk", () => {
+    const d = new Drafts();
+    d.load("a.js", "one\n");
+    d.edit("a.js", "mine\n");
+    d.flush();
+    d.error(1, { message: "a.js changed on disk", conflict: true, disk: "theirs\n" });
+    expect(d.doc("a.js")).toBe("mine\n");
+    expect(d.failure("a.js")).toMatchObject({ conflict: true, disk: "theirs\n" });
+    expect(d.settled()).toBe(false);
+    // A failed file isn't saved again behind their back.
+    expect(d.flush()).toEqual([]);
+    d.keepMine("a.js");
+    expect(d.flush()).toEqual([{ path: "a.js", content: "mine\n", expected: "theirs\n", rev: 2 }]);
+    d.ack(2);
+    expect(d.settled()).toBe(true);
+
+    const e = new Drafts();
+    e.load("b.js", "one\n");
+    e.edit("b.js", "mine\n");
+    e.flush();
+    e.error(1, { message: "changed", conflict: true, disk: "theirs\n" });
+    e.takeDisk("b.js");
+    expect(e.doc("b.js")).toBe("theirs\n");
+    expect(e.flush()).toEqual([]);
+    expect(e.settled()).toBe(true);
+  });
+
+  it("another failure keeps the draft until they retry or discard it", () => {
+    const d = new Drafts();
+    d.create("new.js");
+    d.edit("new.js", "x\n");
+    expect(d.flush()).toEqual([{ path: "new.js", content: "x\n", expected: null, rev: 1 }]);
+    d.error(1, { message: "goes through a symbolic link" });
+    expect(d.doc("new.js")).toBe("x\n");
+    expect(d.settled()).toBe(false);
+    d.retry("new.js");
+    expect(d.flush()).toEqual([{ path: "new.js", content: "x\n", expected: null, rev: 2 }]);
+    d.error(2, { message: "still no" });
+    d.discard("new.js");
+    expect(d.doc("new.js")).toBeUndefined();
+    expect(d.settled()).toBe(true);
+  });
+
+  it("an answer for an unknown save is ignored; a new file is saved even when empty", () => {
+    const d = new Drafts();
+    expect(d.ack(7)).toBe(false);
+    d.create("empty.md");
+    expect(d.flush()).toEqual([{ path: "empty.md", content: "", expected: null, rev: 1 }]);
+  });
+});

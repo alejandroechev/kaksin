@@ -17,6 +17,8 @@ export interface PairSessionDeps {
   commandTimeoutMs?: number;
   /** A tool call's result was just handed back (taking the wheel waits for it). */
   onStepEnd?: () => void;
+  /** The agent's question now waits for the navigator's answer (a pending handover happens there). */
+  onQuestionWaiting?: () => void;
 }
 
 export function navigatorPrompt(text: string): string {
@@ -80,6 +82,7 @@ export class PairSession {
       settings: deps.settings,
       commandTimeoutMs: deps.commandTimeoutMs,
       onStepEnd: () => deps.onStepEnd?.(),
+      onQuestionWaiting: () => deps.onQuestionWaiting?.(),
     });
   }
 

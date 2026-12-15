@@ -9,7 +9,7 @@ import type { UiPort } from "./tools/toolHost";
 import type { SessionStore, StoredSession } from "./sessionStore";
 import type { AgentKind, ProviderId } from "../shared/agents";
 import { listStatus, type SessionSummary } from "../shared/sessions";
-import { WheelController, DEFAULT_WHEEL_GRACE_MS } from "./wheelController";
+import { API_OWNER, WheelController, DEFAULT_WHEEL_GRACE_MS } from "./wheelController";
 import { applySettings, type AgentStatus, type ClientMessage, type ServerMessage, type SessionInfo, type Settings, type TranscriptEntry, type TranscriptRole, type WorkFiles } from "../shared/protocol";
 
 export const MAX_TRANSCRIPT_IN_MEMORY = 1000;
@@ -70,9 +70,8 @@ export class Room implements UiPort {
   /** Opened from the store and not live yet (the "Resumed" note). */
   private resumedFromStore: boolean;
   private disposed = false;
-  /** Each browser's tab id (kept across a reload of the tab). */
-  private readonly tabIds = new Map<WebSocket, string>();
-  private tabSeq = 0;
+  /** The socket that holds the wheel's lease (one at a time); null while it's away (or the API drives). */
+  private driver: WebSocket | null = null;
   /** The navigator at the wheel. */
   readonly wheel: WheelController;
 
@@ -101,16 +100,18 @@ export class Room implements UiPort {
       hasListeners: () => [...this.clients].some((c) => this.audible.get(c) !== false),
       commandTimeoutMs: deps.commandTimeoutMs,
       onStepEnd: () => this.wheel.stepEnded(),
+      onQuestionWaiting: () => this.wheel.questionWaiting(),
     });
     this.wheel = new WheelController({
       workspace: deps.info.workspace,
       session: this.session,
       live: () => this.live,
       applyHolds: () => this.applyHolds(),
+      settled: () => this.settled(),
       announce: () => this.announceWheel(),
       broadcast: (m) => this.broadcast(m),
       reply: (owner, m) => {
-        for (const [ws, id] of this.tabIds) if (id === owner) this.send(ws, m);
+        if (owner !== API_OWNER && this.driver && this.wheel.owner === owner) this.send(this.driver, m);
       },
       transcript: (role, text) => this.transcript(role, text),
       saved: (rel, before) => {
@@ -118,22 +119,46 @@ export class Room implements UiPort {
         this.filesChanged();
         this.touch();
       },
-      ownerConnected: (owner) => [...this.tabIds.values()].includes(owner),
+      ownerConnected: (owner) => owner === API_OWNER || (this.driver !== null && this.wheel.owner === owner),
       graceMs: deps.wheelGraceMs ?? (Number(process.env.PAIRPILOT_WHEEL_GRACE_MS) || DEFAULT_WHEEL_GRACE_MS),
     });
     this.wheel.pendingNotice = pendingNotice;
   }
 
-  /** This browser's tab id (one is made up until it says). */
-  private tabId(ws: WebSocket): string {
-    let id = this.tabIds.get(ws);
-    if (!id) this.tabIds.set(ws, (id = `socket-${++this.tabSeq}`));
-    return id;
+  /** None of the agent's effects is in flight: no token in the gate (a save, a command, a read's hold) and no approved read still running. */
+  private async settled(): Promise<void> {
+    for (;;) {
+      await this.gate.drained();
+      await this.session.tools.readsSettled();
+      if (!this.gate.busy) return;
+    }
+  }
+
+  /** The principal of `ws`: its lease while it holds the wheel, else null. */
+  private principal(ws: WebSocket): string | null {
+    return ws === this.driver ? this.wheel.owner : null;
+  }
+
+  /** What `ws` hears about the wheel: who drives, whether it's them — and only the driver gets the lease. */
+  private wheelFrame(ws: WebSocket): ServerMessage {
+    const mine = this.driver === ws && this.wheel.owner !== null;
+    const owner = this.wheel.owner;
+    return { type: "wheel", state: this.wheel.shownState, mine, ...(mine && owner?.startsWith("lease:") ? { lease: owner.slice(6) } : {}) };
   }
 
   /** Each tab hears who drives, and whether it's them. */
   private announceWheel(): void {
-    for (const c of this.clients) this.send(c, { type: "wheel", state: this.wheel.state, mine: this.wheel.owner !== null && this.tabIds.get(c) === this.wheel.owner });
+    if (this.wheel.owner === null) this.driver = null;
+    for (const c of this.clients) this.send(c, this.wheelFrame(c));
+  }
+
+  /** A socket presents a drive's lease (a reload): it becomes the one driving socket; any other loses it. */
+  private claimLease(ws: WebSocket, lease: string): void {
+    if (typeof lease !== "string" || this.wheel.owner !== `lease:${lease}`) return;
+    const old = this.driver;
+    this.driver = ws;
+    this.wheel.reconnected(this.wheel.owner);
+    if (old && old !== ws) this.send(old, this.wheelFrame(old));
   }
 
   get info(): SessionInfo {
@@ -183,12 +208,9 @@ export class Room implements UiPort {
 
   // ---- browsers ----
 
-  attach(ws: WebSocket, tabId?: string): void {
+  attach(ws: WebSocket, opts: { lease?: string } = {}): void {
     this.clients.add(ws);
-    if (tabId) {
-      this.tabIds.set(ws, tabId);
-      this.wheel.reconnected(tabId);
-    }
+    if (opts.lease) this.claimLease(ws, opts.lease);
     this.send(ws, {
       type: "hello",
       status: this.status,
@@ -207,7 +229,7 @@ export class Room implements UiPort {
       resumed: this.resumedFromStore && !this.live,
       baselines: Object.fromEntries(this.baselines),
     });
-    this.send(ws, { type: "wheel", state: this.wheel.state, mine: this.wheel.owner !== null && this.tabIds.get(ws) === this.wheel.owner });
+    this.send(ws, this.wheelFrame(ws));
   }
 
   /** A browser left (closed, or moved to another session): it can't hold the driver any more. */
@@ -215,9 +237,11 @@ export class Room implements UiPort {
     if (!this.clients.delete(ws)) return;
     this.holds.delete(ws);
     this.audible.delete(ws);
-    this.tabIds.delete(ws);
     this.applyHolds();
-    this.wheel.disconnected();
+    if (this.driver === ws) {
+      this.driver = null;
+      this.wheel.disconnected();
+    }
     // Nobody is left to report speech completion: don't leave the agent hanging.
     if (![...this.clients].some((c) => this.audible.get(c) !== false)) this.session.speech.releaseAll();
   }
@@ -241,23 +265,35 @@ export class Room implements UiPort {
       case "speech_done":
         this.session.speech.done(msg.id);
         break;
-      case "client": {
-        if (typeof msg.id !== "string" || !msg.id || msg.id.length > 100) break;
-        this.tabIds.set(from, msg.id);
-        this.wheel.reconnected(msg.id);
-        this.announceWheel();
-        break;
-      }
       case "wheel": {
-        const id = this.tabId(from);
-        if (msg.action === "take") this.wheel.take(id);
-        else if (msg.action === "take_now") this.wheel.takeNow(id);
-        else if (msg.action === "handback") await this.handBackWheel(id, typeof msg.note === "string" ? msg.note : "");
+        if (msg.action === "take") {
+          if (this.wheel.owner !== null) {
+            this.send(from, { type: "wheel_error", path: "", message: "The wheel is already taken." });
+            break;
+          }
+          // A new drive, a new credential: only this socket (or a reload presenting it) drives.
+          const owner = `lease:${WheelController.newLease()}`;
+          this.driver = from;
+          if (this.wheel.take(owner) === null) this.driver = null;
+          break;
+        }
+        const owner = this.principal(from);
+        if (owner === null) {
+          this.send(from, { type: "wheel_error", path: "", message: "You don't have the wheel." });
+          break;
+        }
+        if (msg.action === "take_now") this.wheel.takeNow(owner);
+        else if (msg.action === "handback") await this.handBackWheel(owner, typeof msg.note === "string" ? msg.note : "");
         break;
       }
-      case "wheel_save":
-        if (typeof msg.path === "string" && typeof msg.content === "string") await this.wheel.save(this.tabId(from), msg.path, msg.content, typeof msg.expected === "string" ? msg.expected : null);
+      case "wheel_save": {
+        if (typeof msg.path !== "string" || typeof msg.content !== "string") break;
+        const rev = typeof msg.rev === "number" && Number.isFinite(msg.rev) ? msg.rev : undefined;
+        const owner = this.principal(from);
+        if (owner === null) this.send(from, { type: "wheel_error", path: msg.path, message: "Only the navigator at the wheel can save.", ...(rev !== undefined ? { rev } : {}) });
+        else await this.wheel.save(owner, msg.path, msg.content, typeof msg.expected === "string" ? msg.expected : null, rev);
         break;
+      }
       case "settings":
         applySettings(this.settings, msg);
         this.broadcast({ type: "settings", settings: this.settings });
@@ -322,20 +358,24 @@ export class Room implements UiPort {
     const note = typeof body.note === "string" ? body.note : "";
     switch (body.action) {
       case "take": {
-        const state = this.wheel.take("api");
+        if (this.wheel.owner !== null) return { status: 409, body: { error: "The wheel is already taken." } };
+        this.driver = null;
+        const state = this.wheel.take(API_OWNER);
         return state ? { status: 200, body: { state } } : { status: 409, body: { error: "The wheel is already taken." } };
       }
       case "take_now":
-        return this.wheel.takeNow("api") ? { status: 200, body: { state: this.wheel.state } } : { status: 409, body: { error: "No handover is pending." } };
+        return this.wheel.takeNow(API_OWNER) ? { status: 200, body: { state: this.wheel.shownState } } : { status: 409, body: { error: "No handover is pending." } };
+      case "state":
+        return { status: 200, body: { state: this.wheel.shownState, api: this.wheel.owner === API_OWNER } };
       case "handback":
-        return (await this.handBackWheel("api", note)) ? { status: 200, body: { state: this.wheel.state } } : { status: 409, body: { error: "You don't have the wheel." } };
+        return (await this.handBackWheel(API_OWNER, note)) ? { status: 200, body: { state: this.wheel.shownState } } : { status: 409, body: { error: "You don't have the wheel (or a save failed)." } };
       case "save": {
         if (typeof body.path !== "string" || typeof body.content !== "string") return { status: 400, body: { error: "Give a path and the content." } };
-        const error = await this.wheel.save("api", body.path, body.content, typeof body.expected === "string" ? body.expected : null);
+        const error = await this.wheel.save(API_OWNER, body.path, body.content, typeof body.expected === "string" ? body.expected : null);
         return error ? { status: 400, body: { error } } : { status: 200, body: { ok: true } };
       }
       default:
-        return { status: 400, body: { error: "action must be take, take_now, handback or save." } };
+        return { status: 400, body: { error: "action must be take, take_now, state, handback or save." } };
     }
   }
 

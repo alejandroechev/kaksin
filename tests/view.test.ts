@@ -298,7 +298,8 @@ describe("the wheel", () => {
     expect(createCandidate("a b?", files)).toBe("a b?");
   });
 
-  it("Option+W takes the wheel (or hands it back)", () => {
-    expect(playerKey({ code: "KeyW", altKey: true, shiftKey: false, metaKey: false, ctrlKey: false, repeat: false })).toEqual({ kind: "wheel" });
+  it("Option+H takes the wheel (or hands it back) — the Workstreams tile's key; Option+W does nothing", () => {
+    expect(playerKey({ code: "KeyH", altKey: true, shiftKey: false, metaKey: false, ctrlKey: false, repeat: false })).toEqual({ kind: "wheel" });
+    expect(playerKey({ code: "KeyW", altKey: true, shiftKey: false, metaKey: false, ctrlKey: false, repeat: false })).toBeNull();
   });
 });

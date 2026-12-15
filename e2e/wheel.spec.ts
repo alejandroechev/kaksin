@@ -155,7 +155,7 @@ test("an idle agent: the navigator drives at once; the hand back is its next pro
   await expect(page.locator("#subtitle")).toHaveAttribute("data-role", "question", { timeout: 40_000 });
   await send(page, "no runner, thanks");
   await expect(status(page)).toHaveText("1× · Idle", { timeout: 40_000 });
-  await page.keyboard.press("Alt+KeyW");
+  await page.keyboard.press("Alt+KeyH");
   await expect(wheelText(page)).toHaveText("You're driving — the agent is waiting. Hand back when done.");
   const onDisk = (await readDisk(file))!;
   await expect.poll(() => editorText(page)).toBe(onDisk);
@@ -165,6 +165,54 @@ test("an idle agent: the navigator drives at once; the hand back is its next pro
   await expect.poll(async () => (await fakeLog(page)).received.some((r) => r.startsWith("The navigator drove and changed: Files:\n- fizzbuzz.js (edited, +1 −1)")), { timeout: 15_000 }).toBe(true);
   await page.locator('.rail-btn[data-pane="chat"]').click();
   await expect(page.locator(".msg.agent", { hasText: "Thanks for driving. I see you changed fizzbuzz.js" })).toBeVisible({ timeout: 15_000 });
+});
+
+test("a file changed on disk under my draft: the draft stays — keep mine or take disk; the hand back waits for the saves (review #5)", async ({ page }) => {
+  test.setTimeout(150_000);
+  const ws = await freshWorkspace("wheel-conflict");
+  const file = path.join(ws, "fizzbuzz.js");
+  await startSession(page, ws, 80);
+  await expect(page.locator("#subtitle")).toHaveAttribute("data-role", "question", { timeout: 40_000 });
+  await send(page, "no runner, thanks");
+  await expect(status(page)).toHaveText("1× · Idle", { timeout: 40_000 });
+  await page.keyboard.press("Alt+KeyH");
+  await expect(wheelText(page)).toHaveText("You're driving — the agent is waiting. Hand back when done.");
+  await expect.poll(async () => (await editorText(page)).startsWith("function fizzbuzz(n) {")).toBe(true);
+  await typeAtLineEnd(page, 1, " // mine");
+  await expect.poll(() => readDisk(file), { timeout: 5_000 }).toContain("// mine");
+
+  // Someone else changes the file; my next save is refused, and my draft stays.
+  await fs.writeFile(file, "// someone else\n");
+  await typeAtLineEnd(page, 1, " too");
+  await expect(page.locator("#wheel-problem")).toBeVisible({ timeout: 5_000 });
+  await expect(page.locator("#wheel-problem-text")).toContainText("fizzbuzz.js changed on disk");
+  expect(await editorText(page)).toContain("// mine too");
+  expect(await readDisk(file)).toBe("// someone else\n");
+  // The hand back can't go until it's resolved: the wheel stays mine.
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(page.locator("#banner")).toContainText("Resolve it, then hand back");
+  await expect(page.locator("#wheel-btn")).toHaveText("Hand back");
+  await expect(page.locator(".cm-content")).toHaveAttribute("contenteditable", "true");
+
+  // Keep mine: saved over theirs.
+  await page.locator("#wheel-keep-btn").click();
+  await expect.poll(() => readDisk(file), { timeout: 5_000 }).toContain("// mine too");
+  await expect(page.locator("#wheel-problem")).toBeHidden();
+
+  // Again — and this time take disk: the editor shows theirs; nothing of mine is saved over it.
+  await fs.writeFile(file, "// theirs again\n");
+  await typeAtLineEnd(page, 1, "!");
+  await expect(page.locator("#wheel-problem")).toBeVisible({ timeout: 5_000 });
+  await page.locator("#wheel-disk-btn").click();
+  await expect.poll(() => editorText(page)).toBe("// theirs again\n");
+  expect(await readDisk(file)).toBe("// theirs again\n");
+
+  // A hand back with an unsaved edit: editing freezes, the save goes first, then the hand back.
+  await typeAtLineEnd(page, 1, " + last");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(page.locator("#wheel-btn")).toHaveText("Take the wheel", { timeout: 10_000 });
+  expect(await readDisk(file)).toBe("// theirs again + last\n");
+  await expect.poll(async () => (await fakeLog(page)).received.some((r) => r.startsWith("The navigator drove and changed:") && r.includes("+// theirs again + last")), { timeout: 15_000 }).toBe(true);
 });
 
 test("two tabs: only the driving tab edits; it may reload and keep driving; closed, the wheel is handed back for it", async ({ page, context }) => {

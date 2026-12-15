@@ -11,7 +11,7 @@ import { fileWritingReason, refusedCommand } from "./commandGuard";
 import { diffSnapshots, snapshotWorkspace } from "./snapshot";
 import { splitSentences } from "../../shared/sentences";
 import { editScript, hunkStats, lineRange, miniDiff, type Hunk } from "../../shared/editScript";
-import { WHEEL_INTERRUPT } from "../../shared/wheel";
+import { WHEEL_INTERRUPT, WHEEL_SKIPPED } from "../../shared/wheel";
 import { MAX_EDIT_PAUSE_MS, PLAY_SPEEDS, type AgentStatus, type EditCard, type ServerMessage, type Settings, type TranscriptRole } from "../../shared/protocol";
 
 export interface UiPort {
@@ -37,6 +37,13 @@ export interface ToolHostDeps {
    * before the agent can start its next call.
    */
   onStepEnd?: () => void;
+  /**
+   * A question now waits for the navigator's answer (in the same synchronous step as it shows).
+   * A handover pending on it happens here: the question's answer is the hand back.
+   */
+  onQuestionWaiting?: () => void;
+  /** How long an approved built-in read may hold rewinds without its post-tool hook (default {@link READ_HOLD_MS}). */
+  readHoldMs?: number;
 }
 
 export interface TypeCodeArgs {
@@ -163,7 +170,7 @@ export class ToolHost {
   private endTurn: () => void = () => {};
   private turnEnded: Promise<void> = new Promise((r) => (this.endTurn = r));
   private epoch = 0;
-  private lastBreak: { kind: "interrupt" | "abort"; words: string } | undefined;
+  private lastBreak: { kind: "interrupt" | "abort" | "wheel"; words: string } | undefined;
   private editing: string | null = null;
   private readonly unfinished = new Set<string>();
   private termSeq = 0;
@@ -179,6 +186,12 @@ export class ToolHost {
   private pendingReasoning: string | undefined;
   /** Built-in reads in flight: each holds a "read" token from approval until its result is handed back. */
   private readonly reads = new Map<string, () => void>();
+  /**
+   * Reads whose rewind hold timed out but which never reported back (no post-tool hook yet):
+   * rewinds may go on, but a handover still waits for them (or the turn's end).
+   */
+  private readonly lingering = new Set<string>();
+  private settledWaiters: Array<() => void> = [];
 
   constructor(private readonly deps: ToolHostDeps) {}
 
@@ -252,7 +265,11 @@ export class ToolHost {
           return "denied";
         }
         this.reads.get(id)?.();
-        const timer = setTimeout(() => this.endRead(id), READ_HOLD_MS);
+        const timer = setTimeout(() => {
+          // Rewinds may go on; the read still counts for a handover until it reports back.
+          this.lingering.add(id);
+          this.endRead(id, false);
+        }, this.deps.readHoldMs ?? READ_HOLD_MS);
         timer.unref?.();
         this.reads.set(id, () => {
           clearTimeout(timer);
@@ -267,7 +284,10 @@ export class ToolHost {
   /** A built-in read finished: its token is released and its result is handed back at live. */
   async readEnd(id: string): Promise<void> {
     this.endRead(id);
-    await this.atLive("step", undefined, () => {});
+    // A pending handover happens once the agent's step (this read) is over.
+    await this.atLive("step", undefined, () => {
+      if (!this.busy) this.deps.onStepEnd?.();
+    });
   }
 
   /**
@@ -282,12 +302,28 @@ export class ToolHost {
   /** The turn ended (or was stopped): no read still in flight holds rewinds. */
   endReads(): void {
     for (const id of [...this.reads.keys()]) this.endRead(id);
+    this.lingering.clear();
+    this.notifySettled();
   }
 
-  private endRead(id: string): void {
+  /** `done`: the read reported back (or its turn ended), not just its rewind hold timing out. */
+  private endRead(id: string, done = true): void {
     const release = this.reads.get(id);
     this.reads.delete(id);
+    if (done) this.lingering.delete(id);
     release?.();
+    this.notifySettled();
+  }
+
+  private notifySettled(): void {
+    if (this.reads.size > 0 || this.lingering.size > 0) return;
+    for (const w of this.settledWaiters.splice(0)) w();
+  }
+
+  /** Resolves once no approved built-in read is still running (each reported back, or its turn ended). */
+  readsSettled(): Promise<void> {
+    if (this.reads.size === 0 && this.lingering.size === 0) return Promise.resolve();
+    return new Promise((r) => this.settledWaiters.push(r));
   }
 
   /** The model's reasoning summary (backends that stream one): its latest line shows on the thinking card, at live. */
@@ -304,9 +340,9 @@ export class ToolHost {
     });
   }
 
-  /** The agent is mid-step: a call was requested and its result isn't handed back yet. */
+  /** The agent is mid-step: a call was requested and its result isn't handed back yet, or an approved built-in read is running. */
   get busy(): boolean {
-    return this.inFlight > 0;
+    return this.inFlight > 0 || this.reads.size > 0 || this.lingering.size > 0;
   }
 
   /** Calls waiting to start (held while the navigator drives). */
@@ -315,11 +351,18 @@ export class ToolHost {
   }
 
   /**
-   * The navigator hands back. A call waiting to start is answered with `notRun` instead
-   * of running ("answered"); with none waiting, the next call gets it, or the turn's end
-   * sends `prompt` ("queued").
+   * The navigator hands back. Every call requested before it is stale (planned before the
+   * navigator's changes): none of them runs. The first to start is answered with `notRun`,
+   * the rest with {@link WHEEL_SKIPPED} ("answered"); with none waiting, the next call gets
+   * `notRun`, or the turn's end sends `prompt` ("queued"). `answering`: the agent's question
+   * gets the hand back as its answer, so no notice is left for a call.
    */
-  handBack(notice: { notRun: string; prompt: string }): "answered" | "queued" {
+  handBack(notice: { notRun: string; prompt: string }, answering = false): "answered" | "queued" {
+    this.breakEpoch("wheel");
+    if (answering) {
+      this.notice = undefined;
+      return "answered";
+    }
     this.notice = notice;
     return this.waitingStart > 0 ? "answered" : "queued";
   }
@@ -372,7 +415,15 @@ export class ToolHost {
     this.chain = new Promise<void>((r) => (releaseChain = r));
     /** Interrupted or stopped since it was requested: it must not start. */
     const stale = () =>
-      this.turn !== turn ? ABORTED_RESULT : this.epoch !== epoch && this.lastBreak ? (this.lastBreak.kind === "abort" ? ABORTED_RESULT : skippedAfterInterruption(this.lastBreak.words)) : null;
+      this.turn !== turn
+        ? ABORTED_RESULT
+        : this.epoch !== epoch && this.lastBreak
+          ? this.lastBreak.kind === "abort"
+            ? ABORTED_RESULT
+            : this.lastBreak.kind === "wheel"
+              ? WHEEL_SKIPPED
+              : skippedAfterInterruption(this.lastBreak.words)
+          : null;
     return new Promise<string>((resolve) => {
       void (async () => {
         try {
@@ -383,11 +434,17 @@ export class ToolHost {
           const started = await this.atLive("step", undefined, () => {
             this.waitingStart--;
             const skip = stale();
-            if (skip !== null) return Promise.resolve(skip);
-            // Held while the navigator drove: it is answered with what they changed, not run.
             const notice = this.notice;
+            // Planned before the navigator's changes: answered with what they changed (the first) or skipped, never run.
+            if (skip === WHEEL_SKIPPED && notice !== undefined) {
+              this.notice = undefined;
+              return Promise.resolve(notice.notRun);
+            }
+            if (skip !== null) return Promise.resolve(skip);
             if (notice !== undefined) {
               this.notice = undefined;
+              // The calls requested with it (a parallel batch) are stale too.
+              this.breakEpoch("wheel");
               return Promise.resolve(notice.notRun);
             }
             try {
@@ -418,7 +475,7 @@ export class ToolHost {
     });
   }
 
-  private breakEpoch(kind: "interrupt" | "abort", words = ""): void {
+  private breakEpoch(kind: "interrupt" | "abort" | "wheel", words = ""): void {
     this.epoch++;
     this.lastBreak = { kind, words };
   }
@@ -863,12 +920,14 @@ export class ToolHost {
       this.active = undefined;
     }
     if (run.cancelReason) return ABORTED_RESULT;
-    // Barging in while the question is being asked counts as the answer.
-    if (run.utterance !== undefined) return answered(run.utterance);
-    // The question shows (sticky) at live.
+    // Barging in while the question is being asked counts as the answer — but taking the
+    // wheel ("Take it now") isn't an answer: the question waits, and the hand back answers it.
+    if (run.utterance !== undefined && !run.wheel) return answered(run.utterance);
+    // The question shows (sticky) at live; a handover pending on it happens in the same step.
     await this.atLive("step", undefined, () => {
       this.deps.ui.setStatus("waiting");
       this.deps.ui.broadcast({ type: "waiting_for_navigator", question });
+      this.deps.onQuestionWaiting?.();
     });
     const answer = await this.deps.router.waitForAnswer();
     if (this.current(run)) this.deps.ui.setStatus("thinking");

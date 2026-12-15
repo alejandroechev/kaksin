@@ -102,6 +102,21 @@ describe("the hand-back summary", () => {
     expect(s.text).toContain('Their note: "Keep the header comment."');
   });
 
+  it("“unchanged” means byte for byte; a change only in line endings (or the final newline) is reported as such (review #11)", () => {
+    const s = buildHandback(
+      [
+        { path: "crlf.js", before: "a\r\nb\r\n", after: "a\nb\n" },
+        { path: "tail.js", before: "a\n", after: "a" },
+        { path: "same.js", before: "a\r\n", after: "a\r\n" },
+      ],
+      "",
+    );
+    expect(s.files.map((f) => f.change)).toEqual(["eol", "eol", "unchanged"]);
+    expect(s.text).toContain("crlf.js (line endings only)");
+    expect(s.text).toContain("tail.js (line endings only)");
+    expect(s.text).not.toContain("They changed no files");
+  });
+
   it("says when nothing changed, and when there is no note", () => {
     const s = buildHandback([], "");
     expect(s.text).toContain("They changed no files.");

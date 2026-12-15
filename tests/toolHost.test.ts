@@ -875,6 +875,24 @@ describe("ToolHost: taking the wheel", () => {
     expect(t.host.takeNotice()).toBeUndefined();
   });
 
+  it("an approved built-in read makes the agent busy and isn't settled until its post-tool hook — not when its rewind hold times out (review #4)", async () => {
+    const t = setup();
+    const host = new ToolHost({ workspace: ws, clock: t.clock, gate: t.gate, router: t.router, speech: t.speech, ui: t.ui, settings: () => t.settings, readHoldMs: 10 });
+    expect(await host.readStart("r1")).toBe("approved");
+    expect(host.busy).toBe(true);
+    let settled = false;
+    void host.readsSettled().then(() => (settled = true));
+    // The rewind hold times out (a rewind may go on), but the read hasn't reported back.
+    await new Promise((r) => setTimeout(r, 40));
+    expect(t.gate.busy).toBe(false);
+    expect(settled).toBe(false);
+    expect(host.busy).toBe(true);
+    await host.readEnd("r1");
+    await settle();
+    expect(settled).toBe(true);
+    expect(host.busy).toBe(false);
+  });
+
   it("“Take it now” ends the current step early: the partial edit is saved and the result says the navigator took the wheel", async () => {
     const t = setup({ speed: 10 });
     const code = "abcdefghij".repeat(20);

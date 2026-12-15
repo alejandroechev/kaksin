@@ -221,10 +221,19 @@ export class Timeline {
   versions(path: string, t: number): Array<{ content: string | null; author: Author | null }> {
     const out: Array<{ content: string | null; author: Author | null }> = [];
     if (this.baselines.has(path)) out.push({ content: this.baselines.get(path)!, author: null });
+    let drive: number | null = null;
     for (const e of this.byPath.get(path) ?? []) {
       if (e.t > t) break;
-      if (e.kind === "saved" || e.kind === "rollback") out.push({ content: e.content, author: "agent" });
-      else if (e.kind === "nav") out.push({ content: e.content, author: "navigator" });
+      if (e.kind === "saved" || e.kind === "rollback") {
+        out.push({ content: e.content, author: "agent" });
+        drive = null;
+      } else if (e.kind === "nav") {
+        // A drive's first save: the file before it is its provenance boundary. What led there
+        // (agent saves this page never saw, e.g. before a reload) isn't the navigator's.
+        if (e.drive !== drive && out.length > 0 && out[out.length - 1]!.content !== e.original) out.push({ content: e.original, author: "agent" });
+        out.push({ content: e.content, author: "navigator" });
+        drive = e.drive;
+      }
     }
     return out;
   }

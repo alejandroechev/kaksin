@@ -135,12 +135,11 @@ export class Hub {
   }
 
   /** A browser connects to session `sessionId` (/s/<id>), or to the sessions home. */
-  attach(ws: WebSocket, sessionId?: string, tabId?: string): void {
+  attach(ws: WebSocket, sessionId?: string, opts: { lease?: string } = {}): void {
     const room = sessionId ? this.rooms.get(sessionId) : undefined;
-    if (tabId && tabId.length <= 100) this.tabOf.set(ws, tabId);
     // The list first: the page knows whether to show the sessions home when hello arrives.
     this.send(ws, { type: "sessions", sessions: this.sessions() });
-    if (room) this.join(ws, room);
+    if (room) this.join(ws, room, opts.lease);
     else {
       this.lobby.add(ws);
       this.send(ws, this.lobbyHello());
@@ -163,12 +162,12 @@ export class Hub {
     });
   }
 
-  private join(ws: WebSocket, room: Room): void {
+  /** `lease`: a reload of the driving tab presents its drive's credential, and keeps driving. */
+  private join(ws: WebSocket, room: Room, lease?: string): void {
     this.lobby.delete(ws);
     this.roomOf.get(ws)?.detach(ws);
     this.roomOf.set(ws, room);
-    // A tab that said who it is (in its connection, or on the start screen) keeps that id in the session it joins.
-    room.attach(ws, this.tabOf.get(ws));
+    room.attach(ws, lease ? { lease } : {});
   }
 
   private lobbyHello(): ServerMessage {
@@ -191,11 +190,7 @@ export class Hub {
     };
   }
 
-  /** Each browser's tab id (it may say so before it joins a session). */
-  private readonly tabOf = new WeakMap<WebSocket, string>();
-
   async handle(msg: ClientMessage, from: WebSocket): Promise<void> {
-    if (msg.type === "client" && typeof msg.id === "string") this.tabOf.set(from, msg.id);
     if (msg.type === "start") {
       await this.startSession(msg.task, msg.workspace, msg.model, from);
       return;
