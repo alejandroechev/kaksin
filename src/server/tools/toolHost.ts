@@ -9,11 +9,11 @@ import type { InterruptRouter, Interruptible } from "../core/router";
 import type { SpeechCoordinator } from "./speech";
 import { runShell } from "./commands";
 import { fileWritingReason, refusedCommand } from "./commandGuard";
-import { diffSnapshots, snapshotWorkspace } from "./snapshot";
+import { contentChanges, diffSnapshots, snapshotContents, snapshotWorkspace, type SnapFile } from "./snapshot";
 import { splitSentences } from "../../shared/sentences";
 import { editScript, hunkStats, lineRange, miniDiff, type Hunk } from "../../shared/editScript";
 import { WHEEL_INTERRUPT, WHEEL_SKIPPED } from "../../shared/wheel";
-import { commandActivity } from "../../shared/activity";
+import { APPLIED_RESULT, STEP_RESULT_MAX, capText, commandActivity, externalActivity, stepArgs } from "../../shared/activity";
 import { ReasoningNarrator } from "../../shared/reasoning";
 import { MAX_EDIT_PAUSE_MS, PLAY_SPEEDS, type AgentStatus, type EditCard, type ServerMessage, type Settings, type TranscriptRole } from "../../shared/protocol";
 
@@ -266,7 +266,7 @@ export class ToolHost {
    * holds a "read" token until {@link readEnd}, so a rewind asked for meanwhile waits
    * for it instead of letting it run behind live.
    */
-  async readStart(id: string, activity = "Waiting for a tool…"): Promise<"approved" | "denied"> {
+  async readStart(id: string, activity = "Waiting for a tool…", onApproved?: () => void): Promise<"approved" | "denied"> {
     const epoch = this.epoch;
     const turn = this.turn;
     for (;;) {
@@ -289,6 +289,7 @@ export class ToolHost {
         });
         // The thinking card says what it's reading (shown in the same step as the approval, at live).
         this.deps.ui.broadcast({ type: "activity", text: activity });
+        onApproved?.();
         return "approved";
       }
       await this.deps.gate.wait();
@@ -296,14 +297,133 @@ export class ToolHost {
   }
 
   /** A built-in read finished: its token is released and its result is handed back at live. */
-  async readEnd(id: string): Promise<void> {
+  async readEnd(id: string, onEnd?: () => void): Promise<void> {
     const was = this.reads.has(id) || this.lingering.has(id);
     this.endRead(id);
     if (was && this.reads.size === 0) this.deps.ui.broadcast({ type: "activity", text: null });
     // A pending handover happens once the agent's step (this read) is over.
     await this.atLive("step", undefined, () => {
+      if (was) onEnd?.();
       if (!this.busy) this.deps.onStepEnd?.();
     });
+  }
+
+  /**
+   * One of the backend's own non-file tools (web fetch / search, an MCP tool, a sub-agent)
+   * asks to start: approved only at live, like a read (it holds a token, so a rewind waits),
+   * shown as a timeline step with its arguments and the card's label.
+   */
+  toolStart(id: string, call: { tool: string; args: unknown; label?: string }): Promise<"approved" | "denied"> {
+    const label = call.label ?? externalActivity(call.tool, call.args);
+    return this.readStart(id, label, () => this.deps.ui.broadcast({ type: "tool_step", id, phase: "start", tool: call.tool, label, args: stepArgs(call.args) }));
+  }
+
+  /** That tool finished: its result (capped) joins its step, handed back at live. */
+  toolEnd(id: string, result: string): Promise<void> {
+    return this.readEnd(id, () => this.deps.ui.broadcast({ type: "tool_step", id, phase: "end", result: capText(String(result ?? ""), STEP_RESULT_MAX) }));
+  }
+
+  /** The backend's own shell commands under way: each holds a "command" token (a rewind waits) until it reports back. */
+  private readonly shells = new Map<string, { command: string; release: () => void; before: Map<string, SnapFile> | null; streamed: boolean }>();
+
+  /**
+   * The backend's own shell (Copilot's bash, Claude's Bash) asks to run `command`: the
+   * workspace is snapshotted first (to show what it changes), then it's approved only at
+   * live, in one step with showing it in the terminal. Denied if an interruption or a Stop
+   * overtook it.
+   */
+  async shellStart(id: string, command: string): Promise<"approved" | "denied"> {
+    const epoch = this.epoch;
+    const turn = this.turn;
+    const before = await snapshotContents(this.deps.workspace).catch(() => null);
+    for (;;) {
+      const release = this.deps.gate.tryEnter("command");
+      if (release) {
+        if (this.epoch !== epoch || this.turn !== turn) {
+          release();
+          return "denied";
+        }
+        this.shells.get(id)?.release();
+        this.shells.set(id, { command, release, before, streamed: false });
+        const { ui } = this.deps;
+        ui.transcript("tool", `▶ ${command}`);
+        ui.broadcast({ type: "term_start", id, command });
+        ui.setStatus("running");
+        ui.broadcast({ type: "activity", text: commandActivity(command) });
+        return "approved";
+      }
+      await this.deps.gate.wait();
+    }
+  }
+
+  /** Its output, as it streams (shown in the terminal and kept on the timeline). */
+  shellOutput(id: string, text: string): void {
+    const s = this.shells.get(id);
+    if (!s || !text) return;
+    s.streamed = true;
+    this.deps.ui.broadcast({ type: "term_data", id, data: text });
+  }
+
+  /**
+   * The command reported back: its output (if none streamed), its exit, and every file it
+   * changed as a step of its own (a card, the file before and after: marks, rewind). The
+   * result is handed back at live.
+   */
+  async shellEnd(id: string, done: { output?: string; code?: number | null } = {}): Promise<void> {
+    const s = this.shells.get(id);
+    if (!s) return;
+    const after = s.before ? await snapshotContents(this.deps.workspace).catch(() => null) : null;
+    const changes = s.before && after ? contentChanges(s.before, after) : [];
+    await this.atLive("step", undefined, () => {
+      const { ui } = this.deps;
+      if (!s.streamed && done.output) ui.broadcast({ type: "term_data", id, data: done.output });
+      for (const c of changes) this.showExternalChange(c.path, c.before, c.after, `Changed by \`${capText(s.command, 60)}\``);
+      ui.broadcast({ type: "term_exit", id, code: done.code ?? null, timedOut: false, killed: false, changed: changes.map((c) => c.path), shown: true });
+      ui.transcript("tool", `■ exit ${done.code ?? "?"}`);
+      if (changes.length) ui.filesChanged();
+      ui.broadcast({ type: "activity", text: null });
+      this.shells.delete(id);
+      s.release();
+      ui.setStatus("thinking");
+      if (!this.busy) this.deps.onStepEnd?.();
+    });
+  }
+
+  /** A file a backend's command changed, as a step: a card, the file before, the file after. */
+  private showExternalChange(rel: string, before: string | null | undefined, after: string | null | undefined, title: string): void {
+    const { ui } = this.deps;
+    const from = before ?? "";
+    const to = after ?? "";
+    const hunks = editScript(from, to);
+    const op = before === null ? "create" : "overwrite";
+    const card = editCard({ path: rel, title, explanation: "" }, op, from, hunks.length ? hunks : [{ at: 0, del: 0, ins: "" }], { from, to }, from.length + to.length);
+    ui.broadcast({ type: "editor_open", path: rel, content: from, original: before === undefined ? from : before });
+    ui.broadcast({ type: "edit_card", card });
+    ui.broadcast({ type: "editor_saved", path: rel, content: to });
+  }
+
+  /**
+   * The backend's own file edit (Copilot's edit / create / apply_patch, Claude's Edit /
+   * Write / MultiEdit), applied here instead: typed in the shared editor like type_code (the
+   * card, the minimal typing, marks, rewind), with the same path safety. The backend's own
+   * write is then denied with `message` (it says the edit is done: no retry).
+   */
+  async applyExternalEdit(e: { path: string; before: string | null | undefined; after: string; explanation: string; title?: string }): Promise<{ ok: boolean; message: string }> {
+    const abs = path.isAbsolute(e.path) ? path.resolve(e.path) : path.resolve(this.deps.workspace, e.path);
+    const rel = path.relative(path.resolve(this.deps.workspace), abs).split(path.sep).join("/");
+    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return { ok: false, message: `NOT applied: ${e.path} is outside the workspace.` };
+    try {
+      await checkWritePath(this.deps.workspace, rel);
+    } catch (err) {
+      return { ok: false, message: `NOT applied: ${(err as Error).message}` };
+    }
+    if (e.before !== undefined) {
+      const now = await readOrNull(abs);
+      if (now !== e.before) return { ok: false, message: `NOT applied: ${rel} changed since you read it. Re-read it with view, then edit again.` };
+    }
+    const result = await this.typeCode({ path: rel, code: e.after, explanation: e.explanation, mode: "overwrite", ...(e.title ? { title: e.title } : {}) });
+    if (/^typed /.test(result)) return { ok: true, message: APPLIED_RESULT };
+    return { ok: false, message: result.startsWith("ERROR") ? `NOT applied: ${result}` : result };
   }
 
   /**
@@ -317,7 +437,12 @@ export class ToolHost {
 
   /** The turn ended (or was stopped): no read still in flight holds rewinds. */
   endReads(): void {
-    if (this.reads.size > 0) this.deps.ui.broadcast({ type: "activity", text: null });
+    if (this.reads.size > 0 || this.shells.size > 0) this.deps.ui.broadcast({ type: "activity", text: null });
+    // A backend's shell that never reported back stops holding rewinds too.
+    for (const [id, sh] of [...this.shells]) {
+      this.shells.delete(id);
+      sh.release();
+    }
     for (const id of [...this.reads.keys()]) this.endRead(id);
     this.lingering.clear();
     this.notifySettled();
@@ -397,7 +522,7 @@ export class ToolHost {
 
   /** The agent is mid-step: a call was requested and its result isn't handed back yet, or an approved built-in read is running. */
   get busy(): boolean {
-    return this.inFlight > 0 || this.reads.size > 0 || this.lingering.size > 0;
+    return this.inFlight > 0 || this.reads.size > 0 || this.lingering.size > 0 || this.shells.size > 0;
   }
 
   /** Calls waiting to start (held while the navigator drives). */

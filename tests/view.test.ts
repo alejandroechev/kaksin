@@ -124,7 +124,7 @@ describe("the player", () => {
   });
 
   it("names a command chip by its outcome", () => {
-    const c = { id: "t1", command: "node f.js", output: "", code: null, done: false, timedOut: false, killed: false, changed: [] };
+    const c = { id: "t1", command: "node f.js", output: "", code: null, done: false, timedOut: false, killed: false, changed: [], shown: false };
     expect(commandChipText(c)).toBe("node f.js …");
     expect(commandChipText({ ...c, done: true, code: 0 })).toBe("node f.js → exit 0");
     expect(commandChipText({ ...c, done: true, code: null, timedOut: true, killed: true })).toBe("node f.js → timed out");

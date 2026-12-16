@@ -4,9 +4,9 @@ import path from "node:path";
 import type { ModelInfo } from "../../shared/protocol";
 import { ResumeUnavailable, type AgentCreateOptions, type AgentFactory, type AgentHooks, type DriverAgent } from "./types";
 import type { ProviderSettings } from "./agentSettings";
-import { driverSystemPrompt } from "./systemPrompt";
+import { backendToolsRule, driverSystemPrompt } from "./systemPrompt";
 import { CUSTOM_TOOL_SPECS } from "./toolSpecs";
-import { CLAUDE_MCP_SERVER, CLAUDE_READ_TOOLS, CLAUDE_TOOL_NAMES, NOT_READ, permissionDecision, postToolUseGate, preToolUseDecision } from "./gating";
+import { CLAUDE_BACKEND_TOOLS, CLAUDE_MCP_SERVER, CLAUDE_READ_TOOLS, CLAUDE_TOOL_NAMES, NOT_READ, applyClaudeEdits, permissionDecision, postToolUseGate, preToolUseDecision, resultText, toolKind } from "./gating";
 import { InputQueue, TurnTracker } from "./turns";
 import { readActivity } from "../../shared/activity";
 
@@ -32,17 +32,9 @@ export const CLAUDE_TOOL_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 
 /** Built-ins the driver must never get, on top of the explicit `tools` allow-list. */
 export const CLAUDE_DISALLOWED_TOOLS = [
-  "Bash",
   "BashOutput",
   "KillShell",
-  "Write",
-  "Edit",
-  "MultiEdit",
   "NotebookEdit",
-  "WebFetch",
-  "WebSearch",
-  "Task",
-  "Agent",
   "TodoWrite",
   "Skill",
   "SlashCommand",
@@ -222,6 +214,31 @@ class ClaudeAgent implements DriverAgent {
   }
 }
 
+const kindOf = (name: string) => toolKind(name, CLAUDE_TOOL_NAMES, CLAUDE_BACKEND_TOOLS);
+
+/** Claude's own Edit / Write / MultiEdit: the result computed here and typed in the shared editor instead. What the denial says. */
+async function claudeEdit(host: AgentCreateOptions["hooks"]["tools"], workspace: string, tool: string, input: Record<string, any>): Promise<string> {
+  const file = String(input.file_path ?? "");
+  if (!file) return "NOT applied: no file_path.";
+  const abs = path.isAbsolute(file) ? file : path.join(workspace, file);
+  let current: string | null;
+  try {
+    current = await fs.readFile(abs, "utf8");
+  } catch {
+    current = null;
+  }
+  let after: string;
+  if (tool === "Write") after = String(input.content ?? "");
+  else {
+    if (current === null) return `NOT applied: ${file} doesn't exist. Use Write (or type_code) to create it.`;
+    const edits = tool === "MultiEdit" ? ((input.edits as any[]) ?? []) : [input];
+    const applied = applyClaudeEdits(current, edits);
+    if (!applied.ok) return `NOT applied: ${applied.error}`;
+    after = applied.text;
+  }
+  return (await host.applyExternalEdit({ path: abs, before: current, after, explanation: "" })).message;
+}
+
 export function createClaudeAgentFactory(cfg: ClaudeConfig, deps: { sdk?: ClaudeSdk; fetch?: typeof fetch; sessionExists?: (configDir: string, id: string) => Promise<boolean> } = {}): AgentFactory {
   const loadSdk = async (): Promise<ClaudeSdk> => deps.sdk ?? (await import("@anthropic-ai/claude-agent-sdk"));
   const doFetch = deps.fetch ?? fetch;
@@ -272,10 +289,11 @@ export function createClaudeAgentFactory(cfg: ClaudeConfig, deps: { sdk?: Claude
       const options = {
         cwd: workspace,
         model: opts.model || defaultModel,
-        systemPrompt: driverSystemPrompt("Read, Glob and Grep"),
+        systemPrompt: driverSystemPrompt("Read, Glob and Grep", backendToolsRule("Bash", "Edit, Write, MultiEdit")),
         mcpServers: { [CLAUDE_MCP_SERVER]: server },
         strictMcpConfig: true,
-        tools: [...CLAUDE_READ_TOOLS],
+        // The backend's own tools too: Bash (run at live, mirrored), the editors (typed in the shared editor instead), web and sub-agents.
+        tools: [...CLAUDE_READ_TOOLS, ...CLAUDE_BACKEND_TOOLS.shell, ...CLAUDE_BACKEND_TOOLS.edits, ...CLAUDE_BACKEND_TOOLS.others],
         allowedTools: [...CLAUDE_TOOL_NAMES.custom],
         disallowedTools: CLAUDE_DISALLOWED_TOOLS,
         permissionMode: "default",
@@ -291,6 +309,9 @@ export function createClaudeAgentFactory(cfg: ClaudeConfig, deps: { sdk?: Claude
             const d = await permissionDecision("read", () => host.readPermission());
             return d.kind === "approve-once" ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: NOT_READ };
           }
+          // Approved at live by the pre-tool-use hook (the shell, web, MCP tools, sub-agents).
+          const k = kindOf(toolName);
+          if (k === "shell" || k === "external") return { behavior: "allow", updatedInput: input };
           return { behavior: "deny", message: `${toolName} is not available in a PairPilot session.` };
         },
         hooks: {
@@ -300,6 +321,11 @@ export function createClaudeAgentFactory(cfg: ClaudeConfig, deps: { sdk?: Claude
               timeout,
               hooks: [
                 async (input: any) => {
+                  const k = kindOf(input.tool_name);
+                  const allow = { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "allow" as const } };
+                  if (k === "shell") return (await host.shellStart(input.tool_use_id, String(input.tool_input?.command ?? ""))) === "approved" ? allow : deny("Not run: the navigator interrupted or stopped. Wait for their next message.");
+                  if (k === "edit") return deny(await claudeEdit(host, workspace, input.tool_name, input.tool_input ?? {}));
+                  if (k === "external") return (await host.toolStart(input.tool_use_id, { tool: input.tool_name, args: input.tool_input })) === "approved" ? allow : deny("Not run: the navigator interrupted or stopped. Wait for their next message.");
                   if (isRead(input.tool_name) && !insideWorkspace(workspace, readTarget(input.tool_input))) return deny("Only files inside the workspace can be read.");
                   const d = await preToolUseDecision(input.tool_name, () => host.readStart(input.tool_use_id, readActivity(input.tool_name, input.tool_input)), CLAUDE_TOOL_NAMES);
                   if (!d.permissionDecision) return {};
@@ -310,12 +336,26 @@ export function createClaudeAgentFactory(cfg: ClaudeConfig, deps: { sdk?: Claude
               ],
             },
           ],
-          PostToolUse: [{ timeout, hooks: [async (input: any) => postToolUseGate(input.tool_name, () => host.readEnd(input.tool_use_id), CLAUDE_TOOL_NAMES)] }],
-          PostToolUseFailure: [{ timeout, hooks: [async (input: any) => postToolUseGate(input.tool_name, () => host.readEnd(input.tool_use_id), CLAUDE_TOOL_NAMES)] }],
+          PostToolUse: [{ timeout, hooks: [async (input: any) => postTool(input.tool_name, input.tool_use_id, input.tool_response)] }],
+          PostToolUseFailure: [{ timeout, hooks: [async (input: any) => postTool(input.tool_name, input.tool_use_id, `ERROR: ${input.error ?? "failed"}`)] }],
         },
         env: claudeEnv(cfg),
         ...(process.env.PAIRPILOT_DEBUG_CLAUDE ? { stderr: (d: string) => process.stderr.write(`[claude] ${d}`) } : {}),
       };
+      async function postTool(name: string, id: string, response: unknown): Promise<Record<string, never>> {
+        const k = kindOf(name);
+        if (k === "shell") {
+          const r = (response ?? {}) as { stdout?: unknown; stderr?: unknown };
+          const output = typeof response === "string" ? response : [r.stdout, r.stderr].filter((x) => typeof x === "string" && x).join("");
+          await host.shellEnd(id, { output });
+          return {};
+        }
+        if (k === "external") {
+          await host.toolEnd(id, resultText(response));
+          return {};
+        }
+        return postToolUseGate(name, () => host.readEnd(id), CLAUDE_TOOL_NAMES);
+      }
       return new ClaudeAgent(sdk, options, opts.hooks);
     },
     async shutdown(): Promise<void> {},

@@ -26,9 +26,12 @@ export type TimelineInput =
   | { kind: "sentence"; text: string; thinking?: boolean }
   | { kind: "sentence_end" }
   | { kind: "command"; id: string; command: string }
+  /** One of the backend's own tools (web, MCP, a sub-agent): its arguments, then its result. */
+  | { kind: "tool"; id: string; tool: string; label: string; args: string }
+  | { kind: "tool_end"; id: string; result: string }
   | { kind: "output"; id: string; data: string }
   /** `changed`: files the command changed anyway. */
-  | { kind: "exit"; id: string; code: number | null; timedOut: boolean; killed: boolean; changed?: string[] }
+  | { kind: "exit"; id: string; code: number | null; timedOut: boolean; killed: boolean; changed?: string[]; shown?: boolean }
   | { kind: "navigator"; text: string }
   | { kind: "question"; text: string }
   /** An edit's beats: the file-switch interstitial, its chapter card, the countdown before typing, and "go". */
@@ -70,9 +73,20 @@ export interface CommandState {
   timedOut: boolean;
   killed: boolean;
   changed: string[];
+  /** The backend's own shell: its changes are steps of their own, not a warning. */
+  shown: boolean;
 }
 
-export type MarkerKind = "command" | "question";
+export type MarkerKind = "command" | "question" | "tool";
+
+/** One of the backend's own tools at the playhead: what it was called with, and (once back) its result. */
+export interface ToolStepState {
+  id: string;
+  tool: string;
+  label: string;
+  args: string;
+  result: string | null;
+}
 export interface TimelineMarker {
   t: number;
   kind: MarkerKind;
@@ -298,6 +312,8 @@ export class Timeline {
       if (e.kind === "navigator") out.push({ t: e.t, kind: "question", label: e.text });
       else if (e.kind === "command") commands.set(e.id, e.command);
       else if (e.kind === "exit") out.push({ t: e.t, kind: "command", label: `${commands.get(e.id) ?? ""} → exit ${e.code ?? "?"}` });
+      else if (e.kind === "tool") commands.set(e.id, e.tool);
+      else if (e.kind === "tool_end") out.push({ t: e.t, kind: "tool", label: `${commands.get(e.id) ?? ""} → ${e.result.split("\n")[0]!.slice(0, 80)}` });
     }
     return out;
   }
@@ -377,13 +393,30 @@ export class Timeline {
     }
     if (start < 0) return null;
     const first = this.all[start] as Extract<TimelineEvent, { kind: "command" }>;
-    const cmd: CommandState = { id: first.id, command: first.command, output: "", code: null, done: false, timedOut: false, killed: false, changed: [] };
+    const cmd: CommandState = { id: first.id, command: first.command, output: "", code: null, done: false, timedOut: false, killed: false, changed: [], shown: false };
     for (let i = start + 1; i < end; i++) {
       const e = this.all[i]!;
       if (e.kind === "output" && e.id === cmd.id) cmd.output += e.data;
-      else if (e.kind === "exit" && e.id === cmd.id) Object.assign(cmd, { code: e.code, done: true, timedOut: e.timedOut, killed: e.killed, changed: e.changed ?? [] });
+      else if (e.kind === "exit" && e.id === cmd.id) Object.assign(cmd, { code: e.code, done: true, timedOut: e.timedOut, killed: e.killed, changed: e.changed ?? [], shown: e.shown === true });
     }
     return cmd;
+  }
+
+  /** The latest of the backend's own tool steps at `t`, until the agent edits or runs a command again. */
+  toolAt(t: number): ToolStepState | null {
+    const end = upTo(this.all, t);
+    for (let i = end - 1; i >= 0; i--) {
+      const e = this.all[i]!;
+      if (e.kind === "open" || e.kind === "command") return null;
+      if (e.kind !== "tool") continue;
+      const step: ToolStepState = { id: e.id, tool: e.tool, label: e.label, args: e.args, result: null };
+      for (let j = i + 1; j < end; j++) {
+        const f = this.all[j]!;
+        if (f.kind === "tool_end" && f.id === e.id) step.result = f.result;
+      }
+      return step;
+    }
+    return null;
   }
 
   /** Sentences that start after `from` and at or before `to`. */

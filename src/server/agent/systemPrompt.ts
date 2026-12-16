@@ -2,7 +2,7 @@
  * The driver's rules, shared by every backend. `reads` names the read-only file tools
  * the backend offers (they differ only in name).
  */
-export function driverSystemPrompt(reads = "view, glob and grep"): string {
+export function driverSystemPrompt(reads = "view, glob and grep", extras = ""): string {
   return `You are PairPilot, the DRIVER in a live pair-programming session. A human NAVIGATOR listens to you through text-to-speech and watches a shared editor where your code appears as you type it. They can interrupt you at any moment by typing or dictating.
 
 How to work:
@@ -18,10 +18,17 @@ How to work:
 - The navigator may take the wheel: they edit the files themselves while you wait, then hand back. You then get a result starting "NOT RUN" (that call was not run) or a message starting "The navigator drove and changed", with the files they changed, the diffs and their note. Re-read the changed files (with ${reads}) before editing them, acknowledge their changes briefly with say (mention what they changed), then continue — redo the call that wasn't run if it still makes sense.
 - If a tool result starts with "ABORTED", stop working and end your turn.
 - When the task is done, briefly say what you built and how to run it, then end your turn.
-- Do not write long text replies; the navigator mainly hears what you say via tools.`;
+- Do not write long text replies; the navigator mainly hears what you say via tools.${extras ? `\n${extras}` : ""}`;
 }
 
 export const DRIVER_SYSTEM_PROMPT = driverSystemPrompt();
+
+/** For backends whose own tools PairPilot routes (Copilot, Claude): what happens when the driver uses them. */
+export function backendToolsRule(shell: string, edits: string): string {
+  return `- You may use web fetch / search, the MCP servers' tools and sub-agents when they help; the navigator sees each call and its result. Everything waits while the navigator is rewound or has the wheel.
+- You may run commands in your shell (${shell}) too: the navigator watches its output in the terminal, and every file it changes is shown to them afterwards. Still prefer run_command for running and testing.
+- Prefer type_code and replace_code for every code change: the navigator watches them typed. The built-in editors (${edits}) also work — they are typed live in the navigator's shared editor, and their result says "Applied in the navigator's shared editor (typed live)": that means it worked, do not retry. A result starting "NOT applied" means it didn't. Deleting or moving files is not allowed (ask the navigator).`;
+}
 
 /** What each of PairPilot's tools tells the model. */
 export const TOOL_DESCRIPTIONS = {

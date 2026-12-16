@@ -98,3 +98,67 @@ export function readIdCorrelator(): (toolCallId: string | undefined, starting: b
     return id;
   };
 }
+
+/**
+ * The backend's own tools beyond reads (Copilot, Claude): its shell, its file editors, and
+ * the rest (web fetch / search, MCP tools, sub-agents). Each goes through PairPilot: the
+ * shell runs at live and is mirrored, edits are typed in the shared editor instead, the rest
+ * run at live as timeline steps.
+ */
+export interface BackendToolNames {
+  shell: readonly string[];
+  edits: readonly string[];
+  /** Offered by name (MCP tools come on top). */
+  others: readonly string[];
+  /** Never (not even re-routed). */
+  blocked: readonly string[];
+}
+export const COPILOT_BACKEND_TOOLS: BackendToolNames = {
+  shell: ["bash", "powershell"],
+  edits: ["edit", "create", "str_replace_editor", "apply_patch", "write"],
+  others: ["web_fetch", "web_search", "task"],
+  blocked: ["write_bash", "read_bash", "stop_bash", "list_bash", "write_powershell", "read_powershell", "stop_powershell", "list_powershell"],
+};
+export const CLAUDE_BACKEND_TOOLS: BackendToolNames = {
+  shell: ["Bash"],
+  edits: ["Edit", "Write", "MultiEdit"],
+  others: ["WebFetch", "WebSearch", "Task", "Agent"],
+  blocked: ["NotebookEdit", "BashOutput", "KillShell"],
+};
+
+export type ToolKind = "custom" | "read" | "shell" | "edit" | "blocked" | "external";
+export function toolKind(name: string, names: ToolNames, backend: BackendToolNames): ToolKind {
+  if (names.custom.includes(name)) return "custom";
+  if (names.reads.includes(name)) return "read";
+  if (backend.shell.includes(name)) return "shell";
+  if (backend.edits.includes(name)) return "edit";
+  if (backend.blocked.includes(name)) return "blocked";
+  return "external";
+}
+
+/** The tool result's text, for a timeline step (strings as they are, the rest as JSON). */
+export function resultText(r: unknown): string {
+  if (typeof r === "string") return r;
+  if (r && typeof r === "object") {
+    const o = r as Record<string, unknown>;
+    if (typeof o.textResultForLlm === "string") return o.textResultForLlm;
+  }
+  try {
+    return JSON.stringify(r ?? "");
+  } catch {
+    return String(r);
+  }
+}
+
+/** A Claude Edit / MultiEdit applied to the file's text; an error message if a snippet isn't there. */
+export function applyClaudeEdits(text: string, edits: ReadonlyArray<{ old_string?: unknown; new_string?: unknown; replace_all?: unknown }>): { ok: true; text: string } | { ok: false; error: string } {
+  let out = text;
+  for (const e of edits) {
+    const from = String(e.old_string ?? "");
+    const to = String(e.new_string ?? "");
+    if (!from) return { ok: false, error: "old_string is empty." };
+    if (!out.includes(from)) return { ok: false, error: `old_string not found in the file: ${JSON.stringify(from.slice(0, 80))}. Re-read it and try again.` };
+    out = e.replace_all === true ? out.split(from).join(to) : out.replace(from, () => to);
+  }
+  return { ok: true, text: out };
+}

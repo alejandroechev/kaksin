@@ -126,11 +126,11 @@ describe("Claude Agent SDK backend: resume", () => {
 });
 
 describe("Claude Agent SDK backend: what the session may use", () => {
-  it("only Read/Glob/Grep built in, PairPilot's tools from the in-process MCP server, everything else disallowed", async () => {
+  it("Read/Glob/Grep and the backend's own tools PairPilot routes built in, PairPilot's tools from the in-process MCP server, the rest disallowed", async () => {
     const { options } = await start();
-    expect(options.tools).toEqual(["Read", "Glob", "Grep"]);
+    expect(options.tools).toEqual(["Read", "Glob", "Grep", "Bash", "Edit", "Write", "MultiEdit", "WebFetch", "WebSearch", "Task", "Agent"]);
     expect(options.allowedTools).toEqual(["say", "type_code", "replace_code", "run_command", "ask_navigator"].map((t) => `mcp__pairpilot__${t}`));
-    for (const t of ["Bash", "Write", "Edit", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch", "Task", "TodoWrite"]) expect(CLAUDE_DISALLOWED_TOOLS).toContain(t);
+    for (const t of ["NotebookEdit", "BashOutput", "KillShell", "TodoWrite"]) expect(CLAUDE_DISALLOWED_TOOLS).toContain(t);
     expect(options.disallowedTools).toEqual(CLAUDE_DISALLOWED_TOOLS);
     expect(options.permissionMode).toBe("default");
     expect(options.settingSources).toEqual([]);
@@ -163,8 +163,10 @@ describe("Claude Agent SDK backend: what the session may use", () => {
     expect(await options.canUseTool("Read", { file_path: path.join(WS, "a.js") }, sig)).toMatchObject({ behavior: "allow" });
     expect(log).toContain("readPermission");
     expect(await options.canUseTool("mcp__pairpilot__say", {}, sig)).toMatchObject({ behavior: "allow" });
-    expect(await options.canUseTool("Bash", { command: "rm -rf ." }, sig)).toMatchObject({ behavior: "deny" });
+    // The shell was approved at live by the pre-tool-use hook; an editor never runs itself (it's typed in the shared editor instead).
+    expect(await options.canUseTool("Bash", { command: "ls" }, sig)).toMatchObject({ behavior: "allow" });
     expect(await options.canUseTool("Write", {}, sig)).toMatchObject({ behavior: "deny" });
+    expect(await options.canUseTool("NotebookEdit", {}, sig)).toMatchObject({ behavior: "deny" });
   });
 
   it("pre/post tool-use hooks gate reads by tool_use_id, and refuse reads outside the workspace", async () => {
@@ -181,8 +183,8 @@ describe("Claude Agent SDK backend: what the session may use", () => {
     expect(outside.hookSpecificOutput.permissionDecision).toBe("deny");
     const grepUp = await pre({ hook_event_name: "PreToolUse", tool_name: "Grep", tool_input: { pattern: "x", path: ".." }, tool_use_id: "t3" }, "t3", sig);
     expect(grepUp.hookSpecificOutput.permissionDecision).toBe("deny");
-    const bash = await pre({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "ls" }, tool_use_id: "t4" }, "t4", sig);
-    expect(bash.hookSpecificOutput.permissionDecision).toBe("deny");
+    const notebook = await pre({ hook_event_name: "PreToolUse", tool_name: "NotebookEdit", tool_input: {}, tool_use_id: "t4" }, "t4", sig);
+    expect(notebook.hookSpecificOutput.permissionDecision).toBe("deny");
     expect(await pre({ hook_event_name: "PreToolUse", tool_name: "mcp__pairpilot__say", tool_input: {}, tool_use_id: "t5" }, "t5", sig)).toEqual({});
     expect(log).toEqual(["readStart:t1", "note:🔍 Read a.js", "readEnd:t1"]);
   });

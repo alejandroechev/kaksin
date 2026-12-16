@@ -1,3 +1,6 @@
+import { spawn } from "node:child_process";
+import fs from "node:fs/promises";
+import path from "node:path";
 import { ResumeUnavailable, type AgentCreateOptions, type AgentFactory, type DriverAgent } from "./types";
 import type { ToolHost } from "../tools/toolHost";
 import { stripContext } from "../../shared/context";
@@ -232,6 +235,44 @@ export class FakeAgent implements DriverAgent {
       await sleep(Number(process.env.PAIRPILOT_FAKE_LONG_THINK_MS ?? 2500));
       if (this.aborted) return;
       await this.step("say", () => this.tools.say({ text: "I thought about it: the edge cases are covered." }));
+      return;
+    }
+    // The backend's own tools, as an SDK would route them through PairPilot:
+    // "search the web for …" (a web tool step), "use the built-in edit" (a built-in edit typed
+    // in the shared editor instead), "bash <command>" (its own shell, mirrored).
+    const web = /^search the web for (.+)$/i.exec(words.trim());
+    if (web) {
+      const id = `web-${Date.now().toString(36)}`;
+      if ((await this.tools.toolStart(id, { tool: "web_search", args: { query: web[1] } })) !== "approved") return;
+      await sleep(Number(process.env.PAIRPILOT_FAKE_TOOL_MS ?? 1500));
+      const result = `3 results for "${web[1]}": FizzBuzz is a counting game where multiples of 3 say Fizz and multiples of 5 say Buzz.`;
+      await this.tools.toolEnd(id, result);
+      this.received.push(result);
+      await this.step("say", () => this.tools.say({ text: "I searched the web: it's a counting game, which matches what we built." }));
+      return;
+    }
+    if (/\bbuilt-in edit\b/i.test(words)) {
+      const abs = path.join(this.tools.workspace, "fizzbuzz.js");
+      const before = await fs.readFile(abs, "utf8").catch(() => null);
+      if (before === null) return;
+      const out = await this.tools.applyExternalEdit({ path: abs, before, after: before.replace("const out = [];", "const out = []; // the values, in order"), explanation: "Commenting the array, with my built-in editor." });
+      this.received.push(out.message);
+      await this.step("say", () => this.tools.say({ text: out.ok ? "Done with the built-in editor." : "That edit didn't go through." }));
+      return;
+    }
+    const sh = /^bash (.+)$/i.exec(words.trim());
+    if (sh) {
+      const id = `sh-${Date.now().toString(36)}`;
+      if ((await this.tools.shellStart(id, sh[1]!)) !== "approved") return;
+      const code = await new Promise<number | null>((resolve) => {
+        const child = spawn("sh", ["-c", sh[1]!], { cwd: this.tools.workspace });
+        child.stdout.on("data", (d: Buffer) => this.tools.shellOutput(id, d.toString("utf8")));
+        child.stderr.on("data", (d: Buffer) => this.tools.shellOutput(id, d.toString("utf8")));
+        child.on("close", (c) => resolve(c));
+      });
+      await this.tools.shellEnd(id, { code });
+      this.received.push(`bash exit ${code}`);
+      await this.step("say", () => this.tools.say({ text: "The command ran." }));
       return;
     }
     // "ask me a long question" asks a question too long for two subtitle lines.

@@ -1,0 +1,91 @@
+/**
+ * The backend's own tools, routed through PairPilot (the fake driver plays an SDK's part):
+ * a web tool as a timeline step, a built-in edit typed in the shared editor, the backend's
+ * shell mirrored in the terminal with the files it changed as steps.
+ */
+import fs from "node:fs/promises";
+import path from "node:path";
+import { test, expect, type Page } from "@playwright/test";
+import { installSpeechMocks } from "./speechMocks";
+import { resetSettings } from "./settings";
+
+const WS_ROOT = path.resolve(".test-workspaces/e2e");
+type View = { behind: boolean; live: number; chapters: Array<{ t: number; card: { title: string; path: string } }> };
+type Hooks = { __pairpilot: { editorText(): string; view(): View } };
+const editorText = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__pairpilot.editorText());
+const playerView = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__pairpilot.view());
+const fakeLog = async (page: Page) => (await (await page.request.get("/api/fake/log")).json()) as { received: string[] };
+const readDisk = (file: string) => fs.readFile(file, "utf8").catch(() => null);
+const status = (page: Page) => page.locator("#player-status");
+const ask = (page: Page) => page.locator("#ask-input");
+
+test.beforeEach(async ({ request }) => {
+  await resetSettings(request);
+});
+test.describe.configure({ mode: "serial" });
+
+async function idleSession(page: Page, name: string): Promise<string> {
+  const ws = path.join(WS_ROOT, `${name}-${Date.now()}`);
+  await fs.mkdir(ws, { recursive: true });
+  await fs.writeFile(path.join(ws, "package.json"), '{ "type": "commonjs" }\n');
+  await page.addInitScript(installSpeechMocks, { msPerChar: 8 });
+  await page.goto("/");
+  await expect(page.locator("#home:visible, #start-screen:visible").first()).toBeVisible();
+  if (await page.locator("#home").isVisible()) await page.locator("#home-new").click();
+  await page.locator("#task").fill("Build FizzBuzz in JavaScript and run it");
+  await page.locator("#speed").evaluate((el) => {
+    (el as HTMLInputElement).value = "80";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await page.locator("#workspace-input").fill(ws);
+  await page.locator("#start-btn").click();
+  await expect(page.locator("#subtitle")).toHaveAttribute("data-role", "question", { timeout: 40_000 });
+  await send(page, "no runner, thanks");
+  await expect(status(page)).toHaveText("1× · Idle", { timeout: 40_000 });
+  return ws;
+}
+
+async function send(page: Page, text: string) {
+  await ask(page).fill(text);
+  await ask(page).press("Enter");
+}
+
+test("a web tool is a timeline step: the card's label while it runs, its arguments and result, there on rewind", async ({ page }) => {
+  await idleSession(page, "tool-web");
+  await send(page, "search the web for fizzbuzz history");
+  await expect(page.locator("#tc-title")).toHaveText("Searching the web…", { timeout: 10_000 });
+  await expect(page.locator("#tool-step-chip")).toHaveText("Searching the web…");
+  await expect(page.locator("#tool-step-chip")).toContainText("web_search →", { timeout: 10_000 });
+  await expect(page.locator("#tool-step-chip")).toHaveAttribute("title", /web_search \{"query":"fizzbuzz history"\}\n→ 3 results/);
+  await expect(page.locator('.tl-marker[data-kind="tool"]')).toHaveCount(1);
+  await page.locator('.rail-btn[data-pane="tools"]').click();
+  await expect(page.locator('.tool-call[data-tool="web_search"]')).toContainText("3 results");
+  // Rewound to the marker: the step is there, with its result.
+  await page.locator('.tl-marker[data-kind="tool"]').click();
+  await expect(page.locator("#behind-chip")).toBeVisible();
+  await expect(page.locator("#tool-step-chip")).toContainText("web_search → 3 results");
+});
+
+test("the backend's own file edit is typed in the shared editor (a chapter with marks), and it's told not to retry", async ({ page }) => {
+  const ws = await idleSession(page, "tool-edit");
+  await send(page, "use the built-in edit");
+  await expect.poll(() => readDisk(path.join(ws, "fizzbuzz.js")), { timeout: 20_000 }).toContain("const out = []; // the values, in order");
+  await expect.poll(async () => (await fakeLog(page)).received.some((r) => r.startsWith("Applied in the navigator's shared editor (typed live)") && /do not retry/.test(r))).toBe(true);
+  expect((await playerView(page)).chapters.at(-1)!.card.title).toBe("Commenting the array, with my built-in editor");
+  await expect.poll(() => editorText(page)).toContain("// the values, in order");
+  await expect(page.locator(".pp-gutter-mark").first()).toBeVisible();
+});
+
+test("the backend's own shell: its output in the terminal, and each file it changed a step with marks", async ({ page }) => {
+  const ws = await idleSession(page, "tool-bash");
+  await send(page, "bash echo hello from bash && printf 'made by bash\\n' > made.txt");
+  await expect(page.locator("#cmd-chip")).toContainText("echo hello from bash", { timeout: 15_000 });
+  await page.locator('.rail-btn[data-pane="tools"]').click();
+  await expect(page.locator("#terminal")).toContainText("hello from bash", { timeout: 15_000 });
+  await expect(page.locator("#terminal")).toContainText("[changed made.txt]");
+  expect(await readDisk(path.join(ws, "made.txt"))).toBe("made by bash\n");
+  await expect.poll(async () => (await playerView(page)).chapters.map((c) => c.card.path)).toContain("made.txt");
+  expect((await playerView(page)).chapters.at(-1)!.card.title).toMatch(/^Changed by `echo hello from bash/);
+  await expect.poll(() => editorText(page)).toBe("made by bash\n");
+  await expect(page.locator(".pp-gutter-mark").first()).toBeVisible();
+});

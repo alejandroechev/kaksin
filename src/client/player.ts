@@ -6,7 +6,7 @@
  * holds its gate at once and answers `rewind_ready` only when no save or command
  * is in flight, so disk never changes while I look at the past. DOM-free.
  */
-import { Playback, Timeline, applyEditorEvent, nextChapter, restartTarget, stepSpeed, type Chapter, type CommandState, type FileVersion, type EditorInput, type Overlay, type Subtitle, type TimelineDoc, type TimelineMarker } from "../shared/timeline";
+import { Playback, Timeline, applyEditorEvent, nextChapter, restartTarget, stepSpeed, type Chapter, type CommandState, type ToolStepState, type FileVersion, type EditorInput, type Overlay, type Subtitle, type TimelineDoc, type TimelineMarker } from "../shared/timeline";
 import { chipLabel, lineCount, withContext, type SelectionChip, type ViewingContext } from "../shared/context";
 import { voiceAt, type AgentStatus, type ServerMessage } from "../shared/protocol";
 import type { WheelState } from "../shared/wheel";
@@ -53,6 +53,8 @@ export interface PlayerView {
   doc: TimelineDoc | LiveDoc | null;
   subtitle: Subtitle | null;
   command: CommandState | null;
+  /** One of the backend's own tool steps (web, MCP, a sub-agent) at the playhead. */
+  tool: ToolStepState | null;
   /** The edits as chapters, and the one at the playhead (-1: before the first). */
   chapters: readonly Chapter[];
   chapter: number;
@@ -191,7 +193,11 @@ export class Player {
         tl.record({ kind: "output", id: msg.id, data: msg.data });
         break;
       case "term_exit":
-        tl.record({ kind: "exit", id: msg.id, code: msg.code, timedOut: msg.timedOut, killed: msg.killed, changed: msg.changed ?? [] });
+        tl.record({ kind: "exit", id: msg.id, code: msg.code, timedOut: msg.timedOut, killed: msg.killed, changed: msg.changed ?? [], ...(msg.shown ? { shown: true } : {}) });
+        break;
+      case "tool_step":
+        if (msg.phase === "start") tl.record({ kind: "tool", id: msg.id, tool: msg.tool, label: msg.label, args: msg.args });
+        else tl.record({ kind: "tool_end", id: msg.id, result: msg.result });
         break;
       case "waiting_for_navigator":
         tl.record({ kind: "question", text: msg.question });
@@ -263,6 +269,7 @@ export class Player {
       doc: this.playback.behind ? this.timeline.docAt(at) : this.liveDoc,
       subtitle: this.timeline.subtitleAt(at),
       command: this.timeline.commandAt(at),
+      tool: this.timeline.toolAt(at),
       wheel: this.wheel,
       driving: this.driving,
       chapters: this.timeline.chapters(),

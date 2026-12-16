@@ -586,7 +586,7 @@ function render(): void {
     // The question scrolls once it's taller than ~40% of the editor; it's never cut.
     sub.style.maxHeight = v.subtitle.role === "question" ? `${Math.round($("editor").clientHeight * 0.4)}px` : "";
   }
-  const chipsKey = v.command ? JSON.stringify([commandChipText(v.command), v.command.code, v.command.changed]) : "";
+  const chipsKey = JSON.stringify([v.command ? [commandChipText(v.command), v.command.code, v.command.changed] : null, v.tool ? [v.tool.id, v.tool.result] : null]);
   const subChips = $("sub-chips");
   if (subChips.dataset.key !== chipsKey) {
     subChips.dataset.key = chipsKey;
@@ -605,13 +605,26 @@ function render(): void {
         const w = document.createElement("button");
         w.type = "button";
         w.id = "warn-chip";
-        w.className = "tool-chip warn";
-        w.title = "The command changed files it shouldn't have — show in Tools";
-        w.innerHTML = icon("exclamation-triangle", 11);
+        // The backend's own shell: its changes are each a step (marks, rewind); run_command's are a warning.
+        w.className = v.command.shown ? "tool-chip" : "tool-chip warn";
+        w.title = v.command.shown ? "Files the command changed — each one is a step on the timeline" : "The command changed files it shouldn't have — show in Tools";
+        w.innerHTML = icon(v.command.shown ? "document-text" : "exclamation-triangle", 11);
         w.append(`changed ${v.command.changed.join(", ")}`);
         w.onclick = () => openPane("tools");
         els.push(w);
       }
+    }
+    if (v.tool) {
+      // One of the backend's own tools (web, MCP, a sub-agent): its arguments and, once back, its result.
+      const c = document.createElement("button");
+      c.type = "button";
+      c.id = "tool-step-chip";
+      c.className = "tool-chip";
+      c.title = `${v.tool.tool} ${v.tool.args}${v.tool.result !== null ? `\n→ ${v.tool.result}` : ""}`;
+      c.innerHTML = icon("globe-alt", 11);
+      c.append(v.tool.result === null ? v.tool.label : `${v.tool.tool} → ${v.tool.result.split("\n")[0]!.slice(0, 60)}`);
+      c.onclick = () => openPane("tools");
+      els.push(c);
     }
     subChips.replaceChildren(...els);
   }
@@ -658,7 +671,7 @@ function render(): void {
         el.className = "tl-marker";
         el.dataset.kind = m.kind;
         el.dataset.t = String(m.t);
-        el.title = `${m.kind === "command" ? "Command" : "You"}: ${m.label} (${formatClock(m.t)})`;
+        el.title = `${m.kind === "command" ? "Command" : m.kind === "tool" ? "Tool" : "You"}: ${m.label} (${formatClock(m.t)})`;
         el.style.left = pct(m.t);
         el.onclick = (e) => {
           e.stopPropagation();
@@ -1217,6 +1230,9 @@ function termAppend(text: string, cls?: string): void {
   terminalEl.scrollTop = terminalEl.scrollHeight;
 }
 
+/** The backend's own tool steps under way (their arguments, for the Tools pane once they end). */
+const toolSteps = new Map<string, { tool: string; args: string }>();
+
 function addToolCall(tool: string, target: string | undefined, result: string): void {
   const list = $("tool-calls");
   list.querySelector(".empty")?.remove();
@@ -1482,8 +1498,16 @@ function handle(msg: ServerMessage): void {
       break;
     case "term_exit":
       termAppend(`[exit ${msg.code ?? "?"}${msg.timedOut ? ", timed out" : ""}${msg.killed ? ", killed" : ""}]\n`, msg.code === 0 ? "exit-ok" : "exit-bad");
-      if (msg.changed?.length) termAppend(`[warning: the command changed ${msg.changed.join(", ")}]\n`, "exit-bad");
+      if (msg.changed?.length) termAppend(msg.shown ? `[changed ${msg.changed.join(", ")}]\n` : `[warning: the command changed ${msg.changed.join(", ")}]\n`, msg.shown ? "exit-ok" : "exit-bad");
       termAppend("\n");
+      break;
+    case "tool_step":
+      if (msg.phase === "start") toolSteps.set(msg.id, { tool: msg.tool, args: msg.args });
+      else {
+        const st = toolSteps.get(msg.id);
+        toolSteps.delete(msg.id);
+        addToolCall(st?.tool ?? "tool", st?.args, msg.result);
+      }
       break;
     case "tool_result":
       addToolCall(msg.tool, msg.target, msg.result);

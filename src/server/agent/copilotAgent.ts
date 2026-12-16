@@ -1,8 +1,8 @@
 import { CopilotClient, defineTool, type CopilotSession } from "@github/copilot-sdk";
 import { z } from "zod";
 import { ResumeUnavailable, type AgentCreateOptions, type AgentFactory, type DriverAgent } from "./types";
-import { DRIVER_SYSTEM_PROMPT } from "./systemPrompt";
-import { CUSTOM_TOOLS, READ_ONLY_BUILTINS, permissionDecision, postToolUseGate, preToolUseDecision, readIdCorrelator } from "./gating";
+import { backendToolsRule, driverSystemPrompt } from "./systemPrompt";
+import { COPILOT_BACKEND_TOOLS, COPILOT_TOOL_NAMES, CUSTOM_TOOLS, NOT_READ, READ_ONLY_BUILTINS, permissionDecision, postToolUseGate, preToolUseDecision, readIdCorrelator, resultText, toolKind } from "./gating";
 import { CUSTOM_TOOL_SPECS } from "./toolSpecs";
 import { PREFERRED_MODEL } from "./models";
 import type { ModelInfo } from "../../shared/protocol";
@@ -67,6 +67,10 @@ class CopilotAgent implements DriverAgent {
         hooks.onToolNote(`🔍 ${d.toolName} ${String(target)}`.trim());
       }
     });
+    // The backend's own shell: its output, as it streams, into the visible terminal.
+    session.on("tool.shell_output" as never, (e: { data: { toolCallId?: string; text?: string } }) => {
+      if (e.data.toolCallId && e.data.text) hooks.tools.shellOutput(e.data.toolCallId, e.data.text);
+    });
     session.on("session.idle", () => {
       // A read whose result never came back (denied, timed out) stops holding rewinds.
       hooks.tools.endReads();
@@ -110,31 +114,101 @@ export interface CopilotClientLike {
 }
 
 /** The session config, the same for a new session and a resumed one (the driver rules are re-supplied). */
+/** Copilot's driver rules: the shared ones, plus how its own shell, editors and other tools behave here. */
+export const COPILOT_SYSTEM_PROMPT = driverSystemPrompt("view, glob and grep", backendToolsRule("bash", "edit, create, apply_patch"));
+
+/**
+ * Copilot's own file write (edit / create / apply_patch): each file's change typed in the
+ * shared editor instead. What the denial tells the model.
+ */
+async function applyCopilotWrite(tools: AgentCreateOptions["hooks"]["tools"], request: Record<string, any>): Promise<string> {
+  const edits: Array<{ path: string; before: string | null; after: string | null }> = [];
+  for (const fe of (request.fileEdits as any[] | undefined) ?? []) {
+    const p = fe?.after?.path ?? fe?.before?.path;
+    if (typeof p === "string") edits.push({ path: p, before: typeof fe.before?.content === "string" ? fe.before.content : null, after: typeof fe.after?.content === "string" ? fe.after.content : null });
+  }
+  if (!edits.length && typeof request.newFileContents === "string" && typeof request.fileName === "string") edits.push({ path: request.fileName, before: null, after: request.newFileContents });
+  if (!edits.length) return "NOT applied: this edit can't be shown in the navigator's shared editor. Use replace_code or type_code instead.";
+  const out: string[] = [];
+  for (const e of edits) {
+    if (e.after === null) {
+      out.push(`NOT applied: deleting or moving files is not allowed (ask the navigator) — ${e.path}.`);
+      continue;
+    }
+    out.push((await tools.applyExternalEdit({ path: e.path, before: e.before, after: e.after, explanation: String(request.intention ?? "") })).message);
+  }
+  return out.join("\n");
+}
+
 export function copilotSessionConfig(opts: AgentCreateOptions) {
   const tools = opts.hooks.tools;
   // Built-in reads are correlated pre → post by tool call id (in order, on runtimes without one).
   const readId = readIdCorrelator();
+  let seq = 0;
+  const callId = (id: string | undefined) => id ?? `copilot-${++seq}`;
+  const kind = (name: string) => toolKind(name, COPILOT_TOOL_NAMES, COPILOT_BACKEND_TOOLS);
   return {
     model: opts.model || PREFERRED_MODEL,
     streaming: true,
     workingDirectory: opts.workspace,
-    // Built-in reads wait until the navigator is at live (they're held while rewound).
-    onPermissionRequest: async (request: { kind: string }) => traced(`permission ${request.kind}`, await permissionDecision(request.kind, () => tools.readPermission())),
+    // Reads, the shell and the rest wait until the navigator is at live; a file write is typed in the shared editor instead.
+    onPermissionRequest: async (request: { kind: string; [k: string]: any }) => {
+      switch (request.kind) {
+        case "shell":
+          return traced(
+            `permission shell ${request.fullCommandText}`,
+            (await tools.shellStart(callId(request.toolCallId), String(request.fullCommandText ?? ""))) === "approved" ? { kind: "approve-once" as const } : { kind: "reject" as const, feedback: NOT_READ.replace("Not read", "Not run") },
+          );
+        case "write":
+          return traced(`permission write ${request.fileName}`, { kind: "reject" as const, feedback: await applyCopilotWrite(tools, request) });
+        case "url":
+        case "mcp":
+          // Started at live by the pre-tool-use hook (a timeline step).
+          return traced(`permission ${request.kind}`, { kind: "approve-once" as const });
+        default:
+          return traced(`permission ${request.kind}`, await permissionDecision(request.kind, () => tools.readPermission()));
+      }
+    },
     hooks: {
-      // A read starts only at live and holds rewinds until its result is handed back, at live.
-      onPreToolUse: async (input: { toolName: string; toolCallId?: string; toolArgs?: unknown }) =>
-        traced(`preToolUse ${input.toolName}`, await preToolUseDecision(input.toolName, () => tools.readStart(readId(input.toolCallId, true), readActivity(input.toolName, input.toolArgs)))),
-      onPostToolUse: (input: { toolName: string; toolCallId?: string }) => postToolUseGate(input.toolName, () => tools.readEnd(readId(input.toolCallId, false))),
-      onPostToolUseFailure: (input: { toolName: string; toolCallId?: string }) => postToolUseGate(input.toolName, () => tools.readEnd(readId(input.toolCallId, false))),
+      // A read starts only at live and holds rewinds until its result is handed back, at live; so do
+      // web, MCP and sub-agent tools (timeline steps). The shell and the editors go through the permission request.
+      onPreToolUse: async (input: { toolName: string; toolCallId?: string; toolArgs?: unknown }) => {
+        switch (kind(input.toolName)) {
+          case "shell":
+          case "edit":
+            return traced(`preToolUse ${input.toolName}`, {});
+          case "external": {
+            const ok = (await tools.toolStart(callId(input.toolCallId), { tool: input.toolName, args: input.toolArgs })) === "approved";
+            return traced(`preToolUse ${input.toolName}`, ok ? { permissionDecision: "allow" as const } : { permissionDecision: "deny" as const, permissionDecisionReason: NOT_READ.replace("Not read", "Not run") });
+          }
+          default:
+            return traced(`preToolUse ${input.toolName}`, await preToolUseDecision(input.toolName, () => tools.readStart(readId(input.toolCallId, true), readActivity(input.toolName, input.toolArgs))));
+        }
+      },
+      onPostToolUse: (input: { toolName: string; toolCallId?: string; toolResult?: unknown }) => postTool(input.toolName, input.toolCallId, resultText(input.toolResult)),
+      onPostToolUseFailure: (input: { toolName: string; toolCallId?: string; error?: string }) => postTool(input.toolName, input.toolCallId, `ERROR: ${input.error ?? "failed"}`),
     },
     skipCustomInstructions: true,
     enableSkills: false,
     enableSessionStore: false,
-    mcpServers: {},
-    availableTools: [...READ_ONLY_BUILTINS, ...CUSTOM_TOOLS],
-    systemMessage: { mode: "append" as const, content: DRIVER_SYSTEM_PROMPT },
+    // The backend's own tools: the shell, the editors (typed in the shared editor instead), web, sub-agents, and any MCP tools.
+    availableTools: [...READ_ONLY_BUILTINS, ...CUSTOM_TOOLS, ...COPILOT_BACKEND_TOOLS.shell, ...COPILOT_BACKEND_TOOLS.edits, ...COPILOT_BACKEND_TOOLS.others, "mcp:*"],
+    systemMessage: { mode: "append" as const, content: COPILOT_SYSTEM_PROMPT },
     tools: buildTools(opts),
   };
+
+  async function postTool(name: string, id: string | undefined, result: string): Promise<Record<string, never>> {
+    switch (kind(name)) {
+      case "shell":
+        await tools.shellEnd(callId(id), { output: result });
+        return {};
+      case "external":
+        await tools.toolEnd(callId(id), result);
+        return {};
+      default:
+        return postToolUseGate(name, () => tools.readEnd(readId(id, false)));
+    }
+  }
 }
 
 export function createCopilotAgentFactory(deps: { client?: () => Promise<CopilotClientLike> } = {}): AgentFactory {

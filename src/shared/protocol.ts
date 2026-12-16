@@ -185,6 +185,12 @@ export type ServerMessage =
    * back was refused (a save failed); the navigator keeps the wheel.
    */
   | { type: "wheel_error"; path: string; message: string; disk?: string | null; rev?: number; conflict?: boolean; handback?: boolean }
+  /**
+   * One of the backend's own tools (web, MCP, a sub-agent) — a timeline step: its start (name,
+   * the card's label, its arguments, capped) and its end (the result, capped).
+   */
+  | { type: "tool_step"; id: string; phase: "start"; tool: string; label: string; args: string }
+  | { type: "tool_step"; id: string; phase: "end"; result: string }
   /** What the agent waits on in a tool call with nothing typed or spoken ("Running `node --test`…", "Reading a.js…"); null: nothing. */
   | { type: "activity"; text: string | null }
   /** The latest line of the model's reasoning summary (backends that stream one), shown on the thinking card. */
@@ -197,7 +203,8 @@ export type ServerMessage =
   | { type: "term_start"; id: string; command: string }
   | { type: "term_data"; id: string; data: string }
   /** `changed`: workspace files the command changed anyway (it should never). */
-  | { type: "term_exit"; id: string; code: number | null; timedOut: boolean; killed: boolean; changed?: string[] }
+  /** `shown`: the backend's own shell — the files it changed are each a step of their own (not a warning). */
+  | { type: "term_exit"; id: string; code: number | null; timedOut: boolean; killed: boolean; changed?: string[]; shown?: boolean }
   /** A spoken sentence starts / ends (subtitles, timeline beats); sent even when muted. `thinking`: a sentence of the model's reasoning summary. */
   | { type: "sentence_start"; text: string; thinking?: boolean }
   | { type: "sentence_end" }
