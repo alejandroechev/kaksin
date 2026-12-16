@@ -53,7 +53,8 @@ async function send(page: Page, text: string) {
 test("a web tool is a timeline step: the card's label while it runs, its arguments and result, there on rewind", async ({ page }) => {
   await idleSession(page, "tool-web");
   await send(page, "search the web for fizzbuzz history");
-  await expect(page.locator("#tc-title")).toHaveText("Searching the web…", { timeout: 10_000 });
+  await expect(page.locator("#tc-title")).toHaveText("Searching…", { timeout: 10_000 });
+  await expect(page.locator("#tc-detail")).toHaveText("fizzbuzz history");
   await expect(page.locator("#tool-step-chip")).toHaveText("Searching the web…");
   await expect(page.locator("#tool-step-chip")).toContainText("web_search →", { timeout: 10_000 });
   await expect(page.locator("#tool-step-chip")).toHaveAttribute("title", /web_search \{"query":"fizzbuzz history"\}\n→ 3 results/);

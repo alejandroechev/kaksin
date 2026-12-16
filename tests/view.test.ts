@@ -174,8 +174,8 @@ describe("thinking", () => {
   const base = { status: "thinking" as const, behind: false, since: 0, now: 5_000, lastAction: "node --test → exit 0", reasoning: "", activity: null };
   it("shows after a moment of thinking at live, with a timer, the last action and any reasoning", () => {
     expect(thinkingCard({ ...base, now: 300 })).toBeNull();
-    expect(thinkingCard(base)).toEqual({ title: "Thinking…", elapsed: "0:05", after: "node --test → exit 0", reasoning: "", still: false });
-    expect(thinkingCard({ ...base, now: 21_000, reasoning: "Deciding…" })).toEqual({ title: "Thinking…", elapsed: "0:21", after: "node --test → exit 0", reasoning: "Deciding…", still: true });
+    expect(thinkingCard(base)).toEqual({ title: "Thinking…", detail: "", elapsed: "0:05", after: "node --test → exit 0", reasoning: "", still: false });
+    expect(thinkingCard({ ...base, now: 21_000, reasoning: "Deciding…" })).toEqual({ title: "Thinking…", detail: "", elapsed: "0:21", after: "node --test → exit 0", reasoning: "Deciding…", still: true });
     expect(thinkingCard({ ...base, behind: true })).toBeNull();
     expect(thinkingCard({ ...base, status: "typing" })).toBeNull();
   });
@@ -183,9 +183,19 @@ describe("thinking", () => {
   it("waiting on a tool (a command, a read): the same card, with what it waits on and since when", () => {
     const run = { ...base, status: "running" as const, activity: { text: "Running `node --test`…", since: 1_000 } };
     expect(thinkingCard({ ...run, now: 1_300 })).toBeNull();
-    expect(thinkingCard({ ...run, now: 13_000 })).toMatchObject({ title: "Running `node --test`…", elapsed: "0:12", reasoning: "" });
+    // The heading, and what it runs or reads as the detail (small, monospace).
+    // The label (as the Workstreams tile), and what it runs or reads as the detail (small, monospace).
+    expect(thinkingCard({ ...run, now: 13_000 })).toMatchObject({ title: "Running a command…", detail: "node --test", elapsed: "0:12", reasoning: "" });
     const read = { ...base, activity: { text: "Reading fizzbuzz.js…", since: 2_000 } };
-    expect(thinkingCard({ ...read, now: 4_000 })).toMatchObject({ title: "Reading fizzbuzz.js…", elapsed: "0:02" });
+    expect(thinkingCard({ ...read, now: 4_000 })).toMatchObject({ title: "Reading a file…", detail: "fizzbuzz.js", elapsed: "0:02" });
+    expect(thinkingCard({ ...base, activity: { text: "Searching for `fizz`…", since: 0 } })).toMatchObject({ title: "Searching…", detail: "fizz" });
+    expect(thinkingCard({ ...base, activity: { text: "Looking for `**/*.js`…", since: 0 } })).toMatchObject({ title: "Searching…", detail: "**/*.js" });
+    expect(thinkingCard({ ...base, activity: { text: "Fetching https://x.dev/a…", since: 0 } })).toMatchObject({ title: "Fetching a page…", detail: "https://x.dev/a" });
+    expect(thinkingCard({ ...base, activity: { text: "Calling github/get_me…", since: 0 } })).toMatchObject({ title: "Calling a tool…", detail: "github/get_me" });
+    expect(thinkingCard({ ...base, activity: { text: "Running a sub-agent…", since: 0 } })).toMatchObject({ title: "Running a sub-agent…", detail: "" });
+    // A label with nothing to split takes the tool step's arguments, when given: its query, URL, path or command.
+    expect(thinkingCard({ ...base, activity: { text: "Searching the web…", since: 0, detail: '{"query":"fizz history"}' } })).toMatchObject({ title: "Searching…", detail: "fizz history" });
+    expect(thinkingCard(base)).toMatchObject({ title: "Thinking…", detail: "" });
     // A command without a known activity, and nothing at all while it types, speaks or waits for my answer.
     expect(thinkingCard({ ...base, status: "running" })).toMatchObject({ title: "Running a command…" });
     for (const status of ["typing", "speaking", "waiting", "idle"] as const) expect(thinkingCard({ ...read, status, now: 9_000 })).toBeNull();

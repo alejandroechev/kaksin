@@ -348,28 +348,48 @@ test("thinking: a centred card over the dimmed editor, with a timer, the last ac
   await expect(card).toBeHidden();
 });
 
-test("the agent's question is always readable in full: no 2-line clamp, its own scroll past ~40% of the editor", async ({ page }) => {
+test("the agent's question is a centred card (needs you): readable in full, its own scroll past ~40% of the editor, and a Copy button", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const ws = await freshWorkspace("long-question");
   await startSession(page, ws, { cps: 80 });
   await scriptedToIdle(page);
   await send(page, "ask me a long question");
-  const sub = page.locator("#subtitle");
-  await expect(sub).toHaveAttribute("data-role", "question", { timeout: 20_000 });
-  await expect(sub).toContainText("Which of these do you want first?");
-  const box = await sub.evaluate((el) => {
-    const cs = getComputedStyle(el);
-    return { clamp: cs.getPropertyValue("-webkit-line-clamp"), overflowY: cs.overflowY, height: el.getBoundingClientRect().height, scroll: el.scrollHeight, client: el.clientHeight, editor: document.getElementById("editor")!.getBoundingClientRect().height };
+  await expect(page.locator("#subtitle")).toHaveAttribute("data-role", "question", { timeout: 20_000 });
+  const card = page.locator("#ask-card");
+  const text = page.locator("#ac-text");
+  await expect(card).toBeVisible();
+  await expect(page.locator("#subtitle")).toBeHidden();
+  await expect(text).toContainText("Which of these do you want first?");
+  await expect(page.locator('[data-testid="pp-question-icon"] svg')).toHaveCount(1);
+  await expect(page.locator("#ac-title")).toHaveText("Needs your input");
+  await expect(page.locator('[data-testid="pp-question-card"] [data-testid="pp-subtitle"][data-role="question"]')).toContainText("Which of these");
+  const look = await page.evaluate(() => {
+    const c = document.getElementById("ask-card")!.getBoundingClientRect();
+    const e = document.getElementById("editor")!.getBoundingClientRect();
+    const cs = getComputedStyle(document.getElementById("ask-card")!);
+    const ts = getComputedStyle(document.getElementById("ac-text")!);
+    const tc = getComputedStyle(document.querySelector(".tc-big")!);
+    const t = document.getElementById("ac-text")!.getBoundingClientRect();
+    return { cx: c.left + c.width / 2, ex: e.left + e.width / 2, border: cs.borderTopColor, color: ts.color, font: ts.fontFamily, thinkingFont: tc.fontFamily, overflowY: ts.overflowY, textHeight: t.height, editor: e.height };
   });
-  expect(box.clamp).toBe("none");
-  expect(box.overflowY).toBe("auto");
-  expect(box.height).toBeLessThanOrEqual(box.editor * 0.42);
-  expect(box.height).toBeGreaterThan(21 * 2 + 10);
+  expect(Math.abs(look.cx - look.ex)).toBeLessThan(4);
+  expect(look.border).toBe("rgb(249, 226, 175)");
+  expect(look.color).toBe("rgb(255, 255, 255)");
+  expect(look.font).toBe(look.thinkingFont);
+  expect(look.overflowY).toBe("auto");
+  expect(look.textHeight).toBeLessThanOrEqual(look.editor * 0.42);
   // Scrolled to the end, its last sentence is there to read.
-  await sub.evaluate((el) => (el.scrollTop = el.scrollHeight));
-  await expect(sub).toContainText("Tell me which one, or say all.");
+  await text.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await expect(text).toContainText("Tell me which one, or say all.");
   await page.screenshot({ path: path.join(SHOTS, "22-long-question.png") });
-  // Ordinary subtitles keep the 2-line rule.
+  // Copy: the question, as text.
+  await page.locator("#ac-copy").click();
+  await expect(page.locator("#ac-copy")).toHaveText("Copied");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^Before I go on, I want to check a few things[\s\S]*Tell me which one, or say all\.$/);
+  // Answered: the card goes; ordinary subtitles keep the 2-line rule.
   await send(page, "fine");
+  await expect(card).toBeHidden({ timeout: 15_000 });
+  const sub = page.locator("#subtitle");
   await expect(sub).toHaveAttribute("data-role", "agent", { timeout: 15_000 });
   expect(await sub.evaluate((el) => getComputedStyle(el).getPropertyValue("-webkit-line-clamp"))).toBe("2");
 });
@@ -381,7 +401,13 @@ test("waiting on a tool shows the card too: the command it runs and for how long
   await send(page, "run sleep 2");
   const card = page.locator("#thinking-card");
   await expect(card).toBeVisible({ timeout: 10_000 });
-  await expect(page.locator("#tc-title")).toHaveText("Running `sleep 2`…");
+  await expect(page.locator("#tc-title")).toHaveText("Running a command…");
+  // What it runs: smaller, dimmer, monospace.
+  await expect(page.locator("#tc-detail")).toHaveText("sleep 2");
+  const [title, detail] = await Promise.all(["#tc-title", "#tc-detail"].map((sel) => page.locator(sel).evaluate((el) => ({ size: parseFloat(getComputedStyle(el).fontSize), font: getComputedStyle(el).fontFamily, color: getComputedStyle(el).color }))));
+  expect(detail!.size).toBeLessThan(title!.size);
+  expect(detail!.font).toMatch(/mono|Menlo|Consolas/i);
+  expect(detail!.color).not.toBe(title!.color);
   await expect(page.locator("#tc-time")).toHaveText(/^0:0\d$/);
   await expect(page.locator("#transcript")).toContainText("Done.", { timeout: 15_000 });
   await expect(card).toBeHidden();

@@ -108,14 +108,39 @@ export function thinkingCard(p: {
   now: number;
   lastAction: string;
   reasoning: string;
-  activity: { text: string; since: number } | null;
-}): { title: string; elapsed: string; after: string; reasoning: string; still: boolean } | null {
+  activity: { text: string; since: number; detail?: string } | null;
+}): { title: string; detail: string; elapsed: string; after: string; reasoning: string; still: boolean } | null {
   if (p.behind || (p.status !== "thinking" && p.status !== "running")) return null;
   const act = p.activity;
-  const title = act ? act.text : p.status === "running" ? "Running a command…" : "Thinking…";
+  const split = act ? splitActivity(act.text) : { heading: p.status === "running" ? "Running a command…" : "Thinking…", detail: "" };
   const ms = p.now - (act ? act.since : p.since);
   if (ms < THINKING_DELAY_MS) return null;
-  return { title, elapsed: formatClock(ms), after: p.lastAction, reasoning: act ? "" : p.reasoning, still: ms >= STILL_WORKING_MS };
+  return { title: split.heading, detail: split.detail || (act?.detail ? argsDetail(act.detail) : ""), elapsed: formatClock(ms), after: p.lastAction, reasoning: act ? "" : p.reasoning, still: ms >= STILL_WORKING_MS };
+}
+
+/**
+ * A wait's label as the card's heading and its detail (the command, the path, the URL, the
+ * tool: shown smaller, in monospace): "Running `node --test`…" → "Running…" + "node --test".
+ */
+export function splitActivity(text: string): { heading: string; detail: string } {
+  const verb = /^(Running|Reading|Searching(?: for| the web)?|Looking for|Fetching|Calling)\b\s*(.*?)…?$/.exec(text);
+  if (!verb) return { heading: text, detail: "" };
+  const [, v, rest] = verb;
+  // The Workstreams tile's labels.
+  const heading = v === "Running" ? (rest === "a sub-agent" ? "Running a sub-agent…" : "Running a command…") : v === "Reading" ? "Reading a file…" : v === "Fetching" ? "Fetching a page…" : v === "Calling" ? "Calling a tool…" : "Searching…";
+  const detail = rest!.replace(/^`(.*)`$/, "$1").trim();
+  return { heading, detail: /^(a file|a page|a tool|a command|a sub-agent|files)$/.test(detail) ? "" : detail };
+}
+
+/** A tool step's arguments (JSON) as the card's detail: its query, URL, path or command, else the arguments as they are. */
+export function argsDetail(args: string): string {
+  try {
+    const o = JSON.parse(args) as Record<string, unknown>;
+    for (const k of ["query", "url", "path", "file_path", "command", "pattern", "prompt", "description"]) if (typeof o?.[k] === "string" && o[k]) return o[k] as string;
+  } catch {
+    /* not JSON */
+  }
+  return args;
 }
 
 /** What the driver just did, from its latest tool result ("node --test → exit 0"). */

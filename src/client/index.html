@@ -80,9 +80,9 @@
               <div id="tc-reasoning" class="tc-sm tc-reasoning" hidden></div>
               <div id="tc-still" class="tc-sm tc-still" hidden>Still working — type to steer</div>
             </div>
-            <div id="ask-card" class="ask-card" role="alertdialog" aria-labelledby="ac-title" data-keep-focus hidden>
-              <div class="ac-head"><span id="ac-icon" class="ac-icon"></span><span id="ac-title" class="ac-title">The driver needs you</span><button id="ac-copy" class="chip-btn ac-copy" type="button" title="Copy the question">Copy</button></div>
-              <div id="ac-text" class="ac-text"></div>
+            <div id="ask-card" class="ask-card" role="alertdialog" aria-labelledby="ac-title" data-testid="pp-question-card" data-keep-focus hidden>
+              <div class="ac-head"><span id="ac-icon" class="ac-icon" data-testid="pp-question-icon"></span><span id="ac-title" class="ac-title">Needs your input</span><button id="ac-copy" class="chip-btn ac-copy" type="button" data-testid="pp-question-copy" title="Copy the question">Copy</button></div>
+              <div id="ac-text" class="ac-text" data-testid="pp-subtitle" data-role="question"></div>
             </div>
             <div id="subtitles" class="subtitles">
               <div id="subtitle" class="subtitle" hidden></div>
