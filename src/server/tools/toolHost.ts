@@ -1093,7 +1093,9 @@ export class ToolHost {
         ui.setStatus("speaking");
         await this.speak(args.explanation ?? "", run.signal);
         if (run.signal.aborted) return "aborted";
-        const files = kind === "dir" ? await filesIn(abs, rel) : [rel];
+        const listing = kind === "dir" ? await filesIn(abs, rel) : { listed: [rel], total: 1 };
+        // A folder with nothing listed (empty, or only dependency folders) is one step of its own.
+        const files = listing.listed.length ? listing.listed : [rel];
         const texts = new Map<string, string>();
         for (const f of files) texts.set(f, this.known.get(f) ?? (await smallText(path.join(ws, f))) ?? "");
         const title = String(args.title ?? "").trim();
@@ -1101,7 +1103,7 @@ export class ToolHost {
         const shownFirst = await this.atLive("step", run.signal, () => {
           for (const f of files) {
             const content = texts.get(f) ?? "";
-            const card = editCard({ path: f, title: files.length === 1 && kind === "file" && title ? title : `Deleted \`${f}\``, explanation: args.explanation ?? "" }, "delete", content, content ? [{ at: 0, del: content.length, ins: "" }] : [], { from: content, to: "" }, content.length);
+            const card = editCard({ path: f, title: kind === "file" && title ? title : `Deleted \`${f}\``, explanation: args.explanation ?? "" }, "delete", content, content ? [{ at: 0, del: content.length, ins: "" }] : [], { from: content, to: "" }, content.length);
             ui.broadcast({ type: "editor_open", path: f, content });
             ui.broadcast({ type: "edit_card", card });
           }
@@ -1121,15 +1123,9 @@ export class ToolHost {
               ui.broadcast({ type: "editor_removed", path: f });
               this.known.delete(f);
             }
-            if (kind === "dir") {
-              const label = `Deleted \`${rel}/\` (${files.length} file${files.length === 1 ? "" : "s"})`;
-              const id = `del-${++this.termSeq}-${Date.now().toString(36)}`;
-              ui.broadcast({ type: "tool_step", id, phase: "start", tool: "delete_file", label, args: JSON.stringify({ path: rel }) });
-              ui.broadcast({ type: "tool_step", id, phase: "end", result: files.length ? files.join("\n") : "(empty)" });
-              ui.transcript("tool", label);
-            } else ui.transcript("tool", `Deleted \`${rel}\``);
+            ui.transcript("tool", kind === "dir" ? `Deleted \`${rel}/\` (${listing.total} files)` : `Deleted \`${rel}\``);
             ui.filesChanged();
-            return kind === "dir" ? `deleted directory ${rel} (${files.length} file${files.length === 1 ? "" : "s"})` : `deleted ${rel}`;
+            return kind === "dir" ? `deleted directory ${rel} (${listing.total} files)` : `deleted ${rel}`;
           })(),
         );
         if (!done) return "aborted";
@@ -1340,19 +1336,30 @@ function normalizeRel(p: string): string {
   return path.posix.normalize(String(p).replace(/\\/g, "/")).replace(/^\.\//, "");
 }
 
-/** The regular files under a folder (links not followed), workspace-relative, sorted. */
-async function filesIn(absDir: string, relDir: string): Promise<string[]> {
-  const out: string[] = [];
-  async function walk(abs: string, rel: string): Promise<void> {
+/** Deleted with their folder but never listed as steps. */
+const UNLISTED_DIRS = new Set(["node_modules", ".git", "dist", "build", "target"]);
+const MAX_LISTED = 200;
+
+/**
+ * The regular files under a folder (links not followed), workspace-relative, sorted:
+ * the ones shown as steps (at most 200, none in dependency/build folders) and the total.
+ */
+async function filesIn(absDir: string, relDir: string): Promise<{ listed: string[]; total: number }> {
+  const listed: string[] = [];
+  let total = 0;
+  async function walk(abs: string, rel: string, unlisted: boolean): Promise<void> {
     const entries = await fs.readdir(abs, { withFileTypes: true }).catch(() => []);
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const e of entries) {
-      if (e.isDirectory()) await walk(path.join(abs, e.name), `${rel}/${e.name}`);
-      else if (e.isFile()) out.push(`${rel}/${e.name}`);
+      if (e.isDirectory()) await walk(path.join(abs, e.name), `${rel}/${e.name}`, unlisted || UNLISTED_DIRS.has(e.name));
+      else if (e.isFile()) {
+        total++;
+        if (!unlisted && listed.length < MAX_LISTED) listed.push(`${rel}/${e.name}`);
+      }
     }
   }
-  await walk(absDir, relDir);
-  return out;
+  await walk(absDir, relDir, false);
+  return { listed, total };
 }
 
 /** A small text file's content (null: too big, binary or unreadable). */

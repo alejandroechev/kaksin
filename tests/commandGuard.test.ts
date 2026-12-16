@@ -3,7 +3,7 @@ import { fileWritingReason, refusedCommand } from "../src/server/tools/commandGu
 
 describe("refusedCommand points deletions to delete_file", () => {
   it("names delete_file", () => {
-    expect(refusedCommand("rm a.js", "it uses rm")).toContain("To delete a file or folder, use delete_file");
+    expect(refusedCommand("rm a.js", "it uses rm")).toContain("To move or rename a file use `git mv`; to delete a file or a folder use delete_file.");
     expect(fileWritingReason("git rm a.js")).not.toBeNull();
   });
 });

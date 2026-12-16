@@ -1146,7 +1146,7 @@ describe("ToolHost: delete_file", () => {
     expect(t.ui.transcriptLog.some((e) => e.role === "agent" && e.text === "We don't need it.")).toBe(true);
   });
 
-  it("a folder: each file it held is a step, then one entry for the folder", async () => {
+  it("a folder: each file it held is a step", async () => {
     await fs.mkdir(path.join(ws, "lib/deep"), { recursive: true });
     await fs.writeFile(path.join(ws, "lib/a.js"), "a\n");
     await fs.writeFile(path.join(ws, "lib/deep/b.js"), "b\n");
@@ -1159,7 +1159,22 @@ describe("ToolHost: delete_file", () => {
       ["lib/deep/b.js", "Deleted `lib/deep/b.js`"],
     ]);
     expect(t.ui.of("editor_removed").map((m) => m.path)).toEqual(["lib/a.js", "lib/deep/b.js"]);
-    expect(t.ui.of("tool_step").filter((s) => s.phase === "start")).toEqual([expect.objectContaining({ tool: "delete_file", label: "Deleted `lib/` (2 files)" })]);
+  });
+
+  it("dependency folders are deleted but not listed (the count is the total); a folder with nothing listed is one step", async () => {
+    await fs.mkdir(path.join(ws, "app/node_modules/x"), { recursive: true });
+    await fs.writeFile(path.join(ws, "app/node_modules/x/index.js"), "x\n");
+    await fs.writeFile(path.join(ws, "app/main.js"), "m\n");
+    await fs.mkdir(path.join(ws, "deps/node_modules/y"), { recursive: true });
+    await fs.writeFile(path.join(ws, "deps/node_modules/y/a.js"), "y\n");
+    const t = setup({ speed: 0 });
+    expect(await t.run(t.host.deleteFile({ path: "app", explanation: "" }))).toBe("deleted directory app (2 files)");
+    expect(t.ui.of("edit_card").map((c) => c.card.path)).toEqual(["app/main.js"]);
+    expect(await t.run(t.host.deleteFile({ path: "deps", explanation: "" }))).toBe("deleted directory deps (1 files)");
+    expect(t.ui.of("edit_card").at(-1)?.card).toMatchObject({ path: "deps", title: "Deleted `deps`", op: "delete" });
+    expect(t.ui.of("editor_removed").map((m) => m.path)).toEqual(["app/main.js", "deps"]);
+    expect(await exists("app")).toBe(false);
+    expect(await exists("deps")).toBe(false);
   });
 
   it("refuses what it may not delete: missing, outside, the root, .git, a symbolic link", async () => {
