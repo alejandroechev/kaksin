@@ -1,10 +1,10 @@
 # PairPilot
 
-**Voice-first pair programming where the AI drives and you navigate.**
+**Pair programming where the AI drives — out loud — and you navigate.**
 
 🌐 **Website:** https://alejandroechev.github.io/pairpilot/
 
-PairPilot's driver is an AI model at the keyboard, reached one of two ways: the **LLM API** mode talks to a provider's API directly — **just an API key** (Anthropic, OpenAI, Google Gemini, OpenRouter, Groq, Azure OpenAI) **or a local model** (Ollama, LM Studio), no SDK — or an **Agent SDK** drives: **GitHub Copilot** (via the [Copilot SDK](https://www.npmjs.com/package/@github/copilot-sdk)), **Claude** (via the [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk), on the Anthropic API, Amazon Bedrock or Google Vertex AI) or **any OpenAI model** (via the [OpenAI Agents SDK](https://www.npmjs.com/package/@openai/agents), on OpenAI, Azure OpenAI or an OpenAI-compatible server such as Ollama, LM Studio or OpenRouter). You pick it on the start screen; see [Choose your agent](#choose-your-agent). It types code into a shared editor **at human pace** — character by character — while **explaining out loud** what it's doing and why. Every edit is a **chapter**: a card announces it ("Edit 3 of 7 · fizzbuzz.js · lines 4–5 · Handle 15 first"), the editor glides to the lines it will change, the explanation is spoken **before** anything is typed, and then only what actually changes is typed. Its words appear as **subtitles over the code**, and the editor keeps **marking what the driver changed** (gutter bars, deletion markers, an inline diff). You watch, listen, and steer from one **ask box**: the first keystroke (or word you dictate) pauses the driver, Enter interrupts it with your question and resumes. A **video-player bar** with a chapter timeline lets you pause, change the speed, go back to the start of an edit and replay it — and while you look back, **the driver waits**. A **Changes** pane lists every edit by file. Select code to attach it to your next message. And when it's quicker to just do it yourself, **take the wheel**: you edit the code directly while the agent waits, then hand back with a note and it carries on from your changes.
+PairPilot's driver is an AI model at the keyboard, reached one of two ways: the **LLM API** mode talks to a provider's API directly — **just an API key** (Anthropic, OpenAI, Google Gemini, OpenRouter, Groq, Azure OpenAI) **or a local model** (Ollama, LM Studio), no SDK — or an **Agent SDK** drives: **GitHub Copilot** (via the [Copilot SDK](https://www.npmjs.com/package/@github/copilot-sdk)), **Claude** (via the [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk), on the Anthropic API, Amazon Bedrock or Google Vertex AI) or **any OpenAI model** (via the [OpenAI Agents SDK](https://www.npmjs.com/package/@openai/agents), on OpenAI, Azure OpenAI or an OpenAI-compatible server such as Ollama, LM Studio or OpenRouter). You pick it on the start screen; see [Choose your agent](#choose-your-agent). It types code into a shared editor **at human pace** — character by character — while **explaining out loud** what it's doing and why. Every edit is a **chapter**: a card announces it ("Edit 3 of 7 · fizzbuzz.js · lines 4–5 · Handle 15 first"), the editor glides to the lines it will change, the explanation is spoken **before** anything is typed, and then only what actually changes is typed. Its words appear as **subtitles over the code**, and the editor keeps **marking what the driver changed** (gutter bars, deletion markers, an inline diff). You watch, listen, and steer from one **ask box**: the first keystroke pauses the driver (your OS's dictation, typing into the box, works the same), Enter interrupts it with your question and resumes. A **video-player bar** with a chapter timeline lets you pause, change the speed, go back to the start of an edit and replay it — and while you look back, **the driver waits**. A **Changes** pane lists every edit by file. Select code to attach it to your next message. And when it's quicker to just do it yourself, **take the wheel**: you edit the code directly while the agent waits, then hand back with a note and it carries on from your changes.
 
 ![An edit's chapter card and its narration, before it types](docs/screenshots/02-typing-with-subtitles.png)
 
@@ -34,7 +34,7 @@ PairPilot's driver is an AI model at the keyboard, reached one of two ways: the 
   - **OpenAI Agents SDK:** an OpenAI API key, an Azure OpenAI deployment, or an OpenAI-compatible server (Ollama, LM Studio, OpenRouter, Groq, vLLM…).
 
   See [Choose your agent](#choose-your-agent) for the setup of each.
-- **Google Chrome** for voice (Web Speech API for speech recognition and synthesis). Other browsers work without voice: you'll see a banner, and you type instead. On macOS, Chrome also offers the Premium and Enhanced system voices, which Safari hides (see [Voices](#voices)).
+- **Google Chrome** for the best voices (the driver speaks through the browser's speech synthesis). Any browser works; one without speech synthesis shows a banner and you get subtitles only. On macOS, Chrome offers the Premium and Enhanced system voices, which Safari hides (see [Voices](#voices)). PairPilot has no speech input of its own: you type, or use your system's dictation (or any dictation tool) to type into the ask box.
 
 ## Quick start
 
@@ -45,7 +45,7 @@ npm start          # builds the UI, serves http://localhost:4317 and opens it in
 
 0. **Coming back?** The first screen is the **sessions home**: your recent sessions with their status — **Resume** one, or press **New session** (see [Sessions](#sessions)).
 1. **The first time, pick your agent.** The start screen opens the **Agent** step with whatever already works on this machine pre-selected — a Copilot login, an API key in your environment, a running Ollama or LM Studio — so usually you just press Start (see [Choose your agent](#choose-your-agent)). If nothing is set up, the **scripted demo** is selected, so you can try PairPilot right away.
-2. Type (or hold **Hold to dictate**) **what to build**. Optionally pick a workspace folder (default: a new `~/PairPilotWorkspace/<timestamp>`) and a model.
+2. Type **what to build**. Optionally pick a workspace folder (default: a new `~/PairPilotWorkspace/<timestamp>`) and a model.
 3. Press **Start pairing**. The driver greets you, then works in small steps: it types, explains, runs commands, and asks you at decision points.
 
 Environment variables: `PAIRPILOT_PORT` (default 4317), `PAIRPILOT_NO_OPEN=1` (don't open a browser), `PAIRPILOT_WORKSPACE_ROOT` (the parent folder for new workspaces), `PAIRPILOT_MAX_RUNNING` (how many sessions may have a live driver at once, default 4), and the [agent variables](#environment-variables) (`PAIRPILOT_AGENT`, `PAIRPILOT_PROVIDER`, `PAIRPILOT_MODEL`, `PAIRPILOT_BASE_URL`, …).
@@ -288,7 +288,7 @@ The change bar sums it up (`+3 −1 ~2 since session start`) and picks the **bas
 
 ![The ask box: chips above a taller text box](docs/screenshots/17-ask-box.png)
 
-- A text box that **grows with what you type, from 3 to 8 lines**; selection chips sit on **their own row above it**, and the mic and Send buttons are stacked on its right.
+- A text box that **grows with what you type, from 3 to 8 lines**; selection chips sit on **their own row above it**, and the Send button is on its right.
 - **The first keystroke pauses** the driver's typing and speech.
 - **Enter** sends your words, and always resumes; **Shift+Enter** starts a new line. What your words do depends on the driver:
   - **Typing, speaking or running a command:** they interrupt it. The code typed so far is kept and saved, and the command is killed. The driver gets your words, plus exactly what was applied and how to finish. It answers you, then finishes the edit or adjusts it.
@@ -297,10 +297,7 @@ The change bar sums it up (`+3 −1 ~2 since session start`) and picks the **bas
   - **Idle:** they start a new turn.
 - **Clearing the box** resumes without sending.
 - **The ask box keeps the focus.** Clicking the editor or the player gives the focus back to it, so you can always just type.
-- **Voice:** hold the **mic button** next to the box (push-to-talk), or turn on **Hands-free** in Settings.
-  - Dictation goes **into the ask box**, so it pauses the driver just like typing does.
-  - A final result is sent like Enter.
-  - In hands-free mode, the driver's own voice is filtered out. While it talks, your speech only cuts in once at least two words don't match what it is saying.
+- **Talking instead of typing:** use your system's dictation (macOS Dictation, Windows voice typing) or any dictation tool that types into the focused box. It pauses the driver just like typing does; press Enter to send.
 
 ### Take the wheel
 
@@ -349,7 +346,7 @@ While the model is working out its next step, the editor dims and a card in the 
 Every frame the browser receives is recorded on a timeline: each sentence, every typing chunk, each edit's card and countdown, each save, each command's start, output and exit, and your messages and the driver's questions. Recording happens in memory, so a reload starts an empty timeline (the chat history is restored from the server).
 
 - **Play / Pause.** Typing in the ask box pauses too.
-- **Speed: − 1× +** steps through 0.5×, 0.75×, 1×, 1.25×, 1.5×, 2×, 3×, 4×, 6×, 8×, 12× and 16×. It applies to replaying the past **and to the live driver**: at 2× it types twice as fast and its pauses are half as long (at 16×, a 1.2 s pause between edits is 75 ms). However fast, typing goes out in chunks of at least one 30 ms tick (several lines at once at high speeds), so neither the page nor the server is flooded. **1× is the base typing speed** set in Settings. The voice follows up to **1.5×** (its rate scaled with it); above that you get **subtitles only**, and the driver paces by reading time.
+- **Speed: − 1× +** steps through 0.5×, 0.75×, 1×, 1.25×, 1.5×, 2×, 3×, 4×, 6×, 8×, 12× and 16×. It applies to replaying the past **and to the live driver**: at 2× it types twice as fast and its pauses are half as long (at 16×, a 1.2 s pause between edits is 75 ms). However fast, typing goes out in chunks of at least one 30 ms tick (several lines at once at high speeds), so neither the page nor the server is flooded. **1× is the base typing speed** set in Settings. The voice speaks **only at 1×**; at every other speed (0.5×, 0.75×, 1.25× and up) you get **subtitles only**, and the driver paces by reading time. Leaving 1× silences what's being said (or queued) at once.
 - **↺ Start of this edit** goes back to the start of the current edit's chapter (its card). Pressed twice within about 1.5 s, it goes to the edit before.
 - **⏭ Next edit** jumps to the next edit's chapter; past the last one, to live.
 - **Live:** `● live 1:23` at the live edge; behind it, **`0:12 behind · Back to live`**.
@@ -410,7 +407,7 @@ SELECTION>>>
 - **Changes pane:** the edits grouped by file (see above).
 - **Chat pane:** the full transcript, including warnings.
 - **Tools pane:** the terminal output, and every tool call with its result.
-- **Settings pane:** voice (Premium and Enhanced voices first; novelty voices filtered out) and the **voice lab**, speech rate (0.7–1.6), mute, base typing speed, **pause between edits**, **narrate before typing**, the **driver** (the same Agent step as the start screen), model (both apply to the next session), hands-free dictation and the workspace path.
+- **Settings pane:** voice (Premium and Enhanced voices first; novelty voices filtered out) and the **voice lab**, speech rate (0.7–1.6), mute, base typing speed, **pause between edits**, **narrate before typing**, the **driver** (the same Agent step as the start screen), model (both apply to the next session) and the workspace path.
 - **Pane layout:** one pane opens at a time and pushes the editor narrower; it overlays the editor in windows narrower than 760 px. The open pane (or none) is remembered across reloads.
 
 ### Voices
@@ -420,6 +417,7 @@ SELECTION>>>
 PairPilot speaks with the browser's own voices (the Web Speech API). Their quality varies a lot, so the voice list puts the best first and labels them: **Premium**, then **Enhanced**, then the others (matched by name, like "Ava (Premium)", or by the voice's id, like `com.apple.voice.premium.en-US.Evan`). Your choice is remembered.
 
 - **The voice lab** (Settings → Voice lab) plays a sample sentence — edit it — at a rate you pick, in any voice: **Play** to listen, **Use** to choose it. A sample holds the driver until it ends (or you press Stop sample); a blank sample plays nothing and holds nothing.
+- **The chosen voice speaks everything**: every sentence, live or replayed after a rewind, is looked up in the browser's current voice list, so it never falls back to the default voice (Chrome replaces its voice objects when the list changes). If the browser hasn't listed its voices yet when the first sentence comes, that sentence waits for them (a second at most).
 - **On macOS, use Chrome for the best voices.** macOS's Premium and Enhanced voices are much more natural than the defaults, but **Safari doesn't offer them to web pages**: WebKit lists only the compact voices, while Chrome lists "Ava (Premium)", "Jamie (Premium)" and the like.
 - **To get Premium voices:** System Settings → Accessibility → Spoken Content → System voice → **Manage Voices…**, then download a few (for example Ava, Zoe, Evan, Nathan or Jamie, Premium). Reload PairPilot afterwards. Chrome also offers its own online "Google" voices.
 
@@ -444,7 +442,7 @@ PairPilot speaks with the browser's own voices (the Web Speech API). Their quali
 ```mermaid
 flowchart LR
   subgraph Browser["Browser UI (Vite + TypeScript)"]
-    ASK["Ask box + mic<br/>(first key pauses, Enter sends)"]
+    ASK["Ask box<br/>(first key pauses, Enter sends)"]
     PL["Player<br/>timeline · chapters · speed · holds"]
     ED["CodeMirror 6<br/>read-only, caret, selections<br/>change marks · inline diff · target"]
     NAV["File header · Open file…<br/>Changes pane · chapter cards"]
@@ -532,7 +530,7 @@ Source map:
 - `src/server/tools`: ToolHost, the command guard, snapshots, speech and the shell.
 - `src/server/agent`: the LLM API loop and protocols (`apiAgent`, `llmApi`), the Copilot, Claude, OpenAI and fake drivers, the shared prompt, tool specs, read tools, gating and turns, and the agent choice (`agentSettings`, `detect`, `service`).
 - `src/server/{hub,room,session,sessionStore,app,main}.ts`.
-- `src/shared`: the protocol, the agent / provider catalogue (`agents.ts`), session summaries (`sessions.ts`), the timeline (chapters, cards, playback speeds), minimal edit scripts (`editScript.ts`), change hunks (`changes.ts`), the navigator context, CRLF offsets, sentences and the echo filter.
+- `src/shared`: the protocol, the agent / provider catalogue (`agents.ts`), session summaries (`sessions.ts`), the timeline (chapters, cards, playback speeds), minimal edit scripts (`editScript.ts`), change hunks (`changes.ts`), the navigator context, CRLF offsets and sentences.
 - `src/client`: the player, the editor and its change marks (`changeMarks.ts`), voice and voices (`tts.ts`, `voices.ts`), view helpers (header, chapters, Changes pane, thinking card, keys), icons, the Agent step (`agentSetup.ts`, `agentView.ts`), the sessions home (`sessionsHome.ts`, `sessionsView.ts`) and `main.ts`.
 
 ## Development
@@ -554,7 +552,7 @@ Source map:
   - snapshots, the hub's holds and rewind handshake, the default model, the prompt and the tool configuration
   - sessions: the store (0700/0600, atomic writes, corrupt files skipped, caps, debounce), the hub's isolation between sessions (holds, frames, interruptions, speech to the focused tab only), the running limit, rename / end / delete and the sessions API, restart → resume with each backend's handle, and the summary fallback when a backend can't resume
   - resume per backend: Copilot (session id → `resumeSession` with the config re-supplied, a stub client), Claude (session id → `resume`), the OpenAI Agents SDK and the LLM API (history restored, cut-off calls answered `ABORTED`, trimmed when large); **integration tests resume through the real Claude Agent SDK, the real OpenAI Agents SDK and the LLM API loop (Anthropic, OpenAI-compatible and Gemini) against the fake servers**
-  - the timeline and playback, the player: handshake, replay, speeds (voice up to 1.5×), start of this edit (twice: the one before), next edit, chapters, cards and the interstitial at any moment, ask-box pause, context on send
+  - the timeline and playback, the player: handshake, replay, speeds (voice only at 1×), start of this edit (twice: the one before), next edit, chapters, cards and the interstitial at any moment, ask-box pause, context on send
   - minimal edits: `editScript` against every pair of short texts (exhaustively) and seeded random ones (CRLF, emoji), bottom-up order, unchanged lines untouched; the ToolHost typing only the differences (replace and overwrite) and finishing an interrupted overwrite
   - the edit beats: card → narration → countdown → typing, the interstitial for another file, narration during typing when it doesn't come first, beats shrinking with the speed, and nothing shown — no interstitial, card, countdown or typing — while held
   - change hunks (added / modified / deleted with the removed text, next / previous), the view helpers (when the editor may scroll by itself, a hand scroll turning Follow scroll off, where a file coming into view scrolls, file header, chapter segments, Changes groups, card headings, the quick switcher's filter, the thinking card, the ask box's rows, the player's keys) and voices (Premium / Enhanced detection, order, labels, rate at a speed)
@@ -567,7 +565,7 @@ Source map:
   - the Claude and OpenAI adapters with stub SDKs (tool gating, aborts, history), and **integration tests with the real Claude Agent SDK and OpenAI Agents SDK** against local fake Anthropic and OpenAI servers (`tests/fakes/`): Messages, Responses, Chat Completions and Azure routes, held reads while rewound, interrupts and conversation continuity
 - **E2E (Playwright):**
   - take the wheel (`e2e/wheel.spec.ts`): after the current step ("Handing over after this step…", the step completes), the agent held (nothing reaches it, no thinking card), rewind off, editing with autosave and "Saved", navigator chapters and marks, creating a file from the switcher, the note and ⌘/Ctrl+Enter, the NOT RUN summary reaching the driver and the driver carrying on; Take it now; an idle agent prompted; a file changed on disk under a draft (the draft kept, Keep mine, Take disk, the hand back refused until resolved, then waiting for the last save); two tabs (read-only watcher, a reload keeps driving, closing hands back after the grace period)
-  - feedback round 1 (`e2e/feedback.spec.ts`): the card, narration before typing, the countdown and the file-switch interstitial (and their replay, and the settings that turn them down); change marks against each baseline, the inline diff, the deletion marker's tooltip, next change, the ruler, and marks after a reload; chapter segments with hover cards, the Changes pane, the header and seeking from an edit; a replacement typing only `count` twice (checked on the wire); the voice at 1.5× and subtitles only at 2×; the thinking card with the reasoning summary; the ask box growing to 8 lines with chips above; the voice order, the voice lab and the remembered voice
+  - feedback round 1 (`e2e/feedback.spec.ts`): the card, narration before typing, the countdown and the file-switch interstitial (and their replay, and the settings that turn them down); change marks against each baseline, the inline diff, the deletion marker's tooltip, next change, the ruler, and marks after a reload; chapter segments with hover cards, the Changes pane, the header and seeking from an edit; a replacement typing only `count` twice (checked on the wire); the voice only at 1× and subtitles only at 1.25×, 0.75× and 2×; every utterance in the chosen voice (before the voice list loads, live, and replayed after a rewind); the thinking card with the reasoning summary; the ask box growing to 8 lines with chips above; the voice order, the voice lab and the remembered voice
   - the focus layout and panes (persisted, overlaying when narrow), subtitles (sentence, my message, sticky question)
   - the command chip opening the Tools pane
   - the player: pause and play, the speed stepper, start of this edit (and twice), next edit, live, the Option keys, a 1× replay re-speaking past sentences
@@ -575,7 +573,7 @@ Source map:
   - a rewound question carrying the viewing block, selection chips (including a past version)
   - `run_command` refusal and the changed-files warning
   - the ask box pausing, interrupting and resuming; the quick switcher (⌘P / Ctrl+P) and Follow file; Follow scroll (scrolling with the driver, off after a hand scroll while playing and remembered, back on jumping to the driver); nothing scrolling the editor while paused — seeks, ↺, the timeline, the Changes pane, going live; the two-row header wrapping on a phone
-  - push-to-talk and hands-free dictation into the ask box, the echo filter, an unsupported browser
+  - no speech input (no mic, hands-free or dictate controls; text typed into the box as a dictation tool would pauses and sends), a browser without speech synthesis
   - sessions (`e2e/sessions.spec.ts`, its own server and an isolated `HOME`): two sessions running at once in two tabs, typing or rewinding in one never holding the other, only the focused tab speaking; the home listing both with their status; rename; a **server restart** → both listed as Ended, resume restoring Chat and its files and continuing the conversation; the Sessions menu; delete keeping the workspace
   - the first-run Agent step (`e2e/agent.spec.ts`, isolated `HOME`): the LLM API / Agent SDK choice, readiness badges and fix hints, pre-selection (a new user just presses Start and the LLM API mode drives a whole session against a fake Anthropic API), Test connection listing models and showing real errors (bad key, bad URL), the remembered choice after a reload, the Settings-pane selector switching to Gemini for a second session, a full session driven by the OpenAI Agents SDK, and no API key in any WebSocket message, HTTP response or the page HTML
 - **Real smoke (`npm run smoke:real`):**
@@ -597,11 +595,10 @@ Source map:
 
 ## Limitations
 
-- **Voice quality depends on the browser.** Chrome's voices and cloud recognition are best; on macOS, Safari hides the Premium and Enhanced voices. Recognition needs network access and microphone permission (allowed on `localhost`). Neural or cloud voices aren't built in.
+- **Voice quality depends on the browser.** Chrome's voices are best; on macOS, Safari hides the Premium and Enhanced voices. Neural or cloud voices aren't built in.
 - **Edit transitions add time:** a pause between edits (1.2 s by default) and the narration before typing. Turn them down in Settings, or raise the speed.
 - **"Edit n of m" counts the edits so far:** at live the latest edit is "of" itself; the totals grow as the session goes on.
 - **Change marks after a server restart** start from the file as it was when the session was reopened (the baselines are kept in memory, not stored).
-- **Echo filtering is a heuristic.** With loudspeakers in hands-free mode, an echo can occasionally slip through. Use headphones or push-to-talk.
 - **A rewound sentence replays from its start when you go live.** Chrome's pause and resume for speech is unreliable, so the live voice is cut and replayed instead.
 - **A forgotten rewind holds the driver indefinitely.** The behind chip and the status label make it visible.
 - **The timeline lives in memory** and grows with the session; a reload starts it empty. It records only frames this browser saw.
