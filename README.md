@@ -233,7 +233,7 @@ Every pairing session is saved, and several can run at once.
 
 A tool call that was cut off (by Stop, or by quitting mid-step) is answered `ABORTED` so the conversation stays valid. If a driver can't resume — its session expired or was deleted, the stored history was too large, or the backend changed — PairPilot starts a fresh one, gives it a compact summary of the transcript and the workspace's files with your next message, and says so in Chat.
 
-**Where they're stored.** `~/.pairpilot/sessions/<id>.json` (folder `0700`, files `0600`, written atomically): title, timestamps, workspace path, driver (SDK, provider, model — never an API key), task, the transcript (last 1,000 entries), the files being worked on, status, the settings (typing speed, player speed, pause between edits, narrate-first, mute), the resume handle, and — if PairPilot stopped while you were at the wheel — the summary the agent hears when it resumes (a session id, or the conversation history, up to 4 MB). Unreadable files are skipped with a warning. **Privacy:** transcripts — including what you said and the code discussed — are stored locally in plain text, readable only by your user. Delete a session from the home (or delete its file) to remove it; delete `~/.pairpilot/sessions` to remove them all.
+**Where they're stored.** `~/.pairpilot/sessions/<id>.json` (folder `0700`, files `0600`, written atomically): title, timestamps, workspace path, driver (SDK, provider, model — never an API key), task, the transcript (last 1,000 entries), the files being worked on, status, the settings as they were (the settings themselves are [global](#settings-are-global)), the resume handle, and — if PairPilot stopped while you were at the wheel — the summary the agent hears when it resumes (a session id, or the conversation history, up to 4 MB). Unreadable files are skipped with a warning. **Privacy:** transcripts — including what you said and the code discussed — are stored locally in plain text, readable only by your user. Delete a session from the home (or delete its file) to remove it; delete `~/.pairpilot/sessions` to remove them all.
 
 ## How to use it
 
@@ -280,7 +280,7 @@ The change bar sums it up (`+3 −1 ~2 since session start`) and picks the **bas
   - row 1: `fizzbuzz.js · edit 4 of 7 · Handle 15 first`, a ✎ while the driver is typing that file, ⚠ when an interruption left it unfinished, and the change counts;
   - row 2: the toggles and actions below.
   - **Follow file** keeps the editor on the driver's file; opening another file turns it off.
-  - **Follow scroll** (on by default) keeps the driver's caret — or the next edit's outlined target — in view. Scrolling the editor by hand (wheel, touch, the scrollbar, keys) while the player plays turns it off, and nothing scrolls the editor for you until you turn it back on, which jumps to where the driver is. **While paused, nothing ever scrolls the editor**: not a seek (the timeline, a chapter, the Changes pane, ↺, <kbd>Option</kbd>+<kbd>←</kbd>/<kbd>→</kbd>), not a replayed frame. A file that comes into view then keeps where you left it (or starts at the top). Both toggles are remembered in this browser.
+  - **Follow scroll** (on by default) keeps the driver's caret — or the next edit's outlined target — in view. Scrolling the editor by hand (wheel, touch, the scrollbar, keys) while the player plays turns it off, and nothing scrolls the editor for you until you turn it back on, which jumps to where the driver is. **While paused, nothing ever scrolls the editor**: not a seek (the timeline, a chapter, the Changes pane, ↺, <kbd>Option</kbd>+<kbd>←</kbd>/<kbd>→</kbd>), not a replayed frame. A file that comes into view then keeps where you left it (or starts at the top). Both toggles are [global settings](#settings-are-global).
   - **Open file…** (<kbd>⌘</kbd>+<kbd>P</kbd>, <kbd>Ctrl</kbd>+<kbd>P</kbd> elsewhere) is a quick switcher over the workspace's files and the driver's (even before they exist on disk): type to filter, <kbd>↑</kbd>/<kbd>↓</kbd>, <kbd>Enter</kbd>.
   - **Sessions** lists your other sessions (with their status), **All sessions** and **New session**.
 
@@ -331,11 +331,18 @@ Sometimes it's quicker to type the change yourself. **Take the wheel** (in the h
 
 While the model is working out its next step, the editor dims and a card in the middle says so: **Thinking… 0:07**, what it did last (`after: node --test → exit 0`), and — for backends that stream a reasoning summary (Copilot, Claude) — its latest line. A thin shimmer runs along the top of the editor. After 20 s the card adds "Still working — type to steer". It shows after a moment of thinking, so quick steps don't flash it.
 
+**Waiting on a tool** shows the same card, saying what on and since when: **Running `node --test`… 0:12** while a command runs, **Reading fizzbuzz.js…**, **Searching for `fizzbuzz`…** or **Looking for `**/*.js`…** during a built-in read, and **Waiting for a tool…** otherwise. It has the same delay, and it doesn't show while the driver types or speaks, while it waits for your answer (the question has its own subtitle), while you look back, or while you're at the wheel.
+
+### Settings are global
+
+Every setting is one global record, for every session and every tab: the base typing speed, the player's speed, mute, the pause between edits, narrate before typing, the voice and its speech rate, Follow file and Follow scroll, the change marks' view and baseline, the open pane and the model new sessions start with. Change one anywhere and every open tab — of any session, and the home — updates at once; new sessions and stored ones use it. It's kept in `~/.pairpilot/settings.json` (`0600`, written atomically); the first time, it starts from the most recently used session's settings, and a browser's own older choices (it keeps a copy in its storage, as a cache) fill in what the server doesn't have yet. Scripts can read it with `GET /api/settings` and change it with `POST /api/settings` (JSON; `{"reset": true}` for the defaults), with the local token.
+
 ### Subtitles
 
 - **The driver's sentence:** white, over the bottom of the editor, at most two lines. Subtitles show even when you've muted the voice.
 - **Your last message:** blue, until the driver speaks again.
-- **The driver's question:** highlighted, and it stays up until you answer.
+- **The driver's question:** highlighted, and it stays up until you answer. It's never cut: a long question wraps, and past about 40% of the editor's height it scrolls on its own.
+- **Its reasoning:** for backends that stream a reasoning summary (Copilot, Claude), each new complete sentence is shown in italics, dimmer, as **"Thinking: …"**, and read aloud like the narration (at 1×; muted or at another speed, subtitles only) — each sentence once, at most two per update. The driver's own words come first: when it starts speaking, the reasoning stops and what's queued is dropped. It's on the timeline, so a replay shows (and speaks) it too.
 - **Tool chips** under the subtitle:
   - a command, e.g. `▶ node fizzbuzz.js → exit 0` (click it to open the Tools pane)
   - a warning chip when a command changed files (see Safety)
@@ -407,7 +414,7 @@ SELECTION>>>
 - **Changes pane:** the edits grouped by file (see above).
 - **Chat pane:** the full transcript, including warnings.
 - **Tools pane:** the terminal output, and every tool call with its result.
-- **Settings pane:** voice (Premium and Enhanced voices first; novelty voices filtered out) and the **voice lab**, speech rate (0.7–1.6), mute, base typing speed, **pause between edits**, **narrate before typing**, the **driver** (the same Agent step as the start screen), model (both apply to the next session) and the workspace path.
+- **Settings pane** ([global](#settings-are-global)): voice (Premium and Enhanced voices first; novelty voices filtered out) and the **voice lab**, speech rate (0.7–1.6), mute, base typing speed, **pause between edits**, **narrate before typing**, the **driver** (the same Agent step as the start screen), model (both apply to the next session) and the workspace path.
 - **Pane layout:** one pane opens at a time and pushes the editor narrower; it overlays the editor in windows narrower than 760 px. The open pane (or none) is remembered across reloads.
 
 ### Voices
