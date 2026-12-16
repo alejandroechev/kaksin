@@ -10,7 +10,7 @@ import type { SessionStore, StoredSession } from "./sessionStore";
 import type { AgentKind, ProviderId } from "../shared/agents";
 import { listStatus, type SessionSummary } from "../shared/sessions";
 import { API_OWNER, WheelController, DEFAULT_WHEEL_GRACE_MS } from "./wheelController";
-import { type AgentStatus, type ClientMessage, type ServerMessage, type SessionInfo, type Settings, type TranscriptEntry, type TranscriptRole, type WorkFiles } from "../shared/protocol";
+import { applySettings, type AgentStatus, type ClientMessage, type ServerMessage, type SessionInfo, type Settings, type TranscriptEntry, type TranscriptRole, type WorkFiles } from "../shared/protocol";
 
 export const MAX_TRANSCRIPT_IN_MEMORY = 1000;
 
@@ -52,7 +52,9 @@ export class Room implements UiPort {
   readonly clients = new Set<WebSocket>();
   private holds = new Map<WebSocket, boolean>();
   private audible = new Map<WebSocket, boolean>();
-  settings: Settings;
+  private readonly globalSettings: Settings;
+  /** The player's speed: this session's own (its tabs share one driver), not a global setting. */
+  private rate: number;
   status: AgentStatus = "idle";
   private transcriptLog: TranscriptEntry[] = [];
   private seq = 0;
@@ -80,8 +82,9 @@ export class Room implements UiPort {
     this.title = deps.title;
     this.createdAt = deps.createdAt;
     this.updatedAt = deps.stored?.updatedAt ?? Date.now();
-    // The global settings object itself: a change anywhere applies here too.
-    this.settings = deps.settings;
+    // The global settings object itself (a change anywhere applies here too), plus this session's player speed.
+    this.globalSettings = deps.settings;
+    this.rate = typeof deps.stored?.settings?.rate === "number" ? deps.stored.settings.rate : 1;
     const s = deps.stored;
     if (s) {
       this.transcriptLog = s.transcript.slice(-MAX_TRANSCRIPT_IN_MEMORY);
@@ -380,6 +383,25 @@ export class Room implements UiPort {
     const ok = await this.wheel.handBack(owner, note);
     if (ok && this.wheel.pendingNotice && !this.live) this.persist();
     return ok;
+  }
+
+  /** The settings this session runs with: the global ones and its own player speed. */
+  get settings(): Settings {
+    return { ...this.globalSettings, rate: this.rate };
+  }
+
+  /** Its tabs' player speed (clamped like any setting); they all hear it. */
+  setRate(rate: unknown): void {
+    const s = { ...this.settings };
+    applySettings(s, { rate });
+    this.rate = s.rate ?? 1;
+    this.settingsChanged();
+    this.persist();
+  }
+
+  /** The settings changed (global, or this session's speed): its tabs hear them. */
+  settingsChanged(): void {
+    this.broadcast({ type: "settings", settings: this.settings });
   }
 
   /** A stored (or ended) session: re-create its backend, continuing the conversation if it can. */

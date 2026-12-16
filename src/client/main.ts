@@ -1289,15 +1289,6 @@ function applyPrefs(p: Settings): void {
       $<HTMLInputElement>("rate").value = String(speaker.rate);
       setText($("rate-label"), `${speaker.rate.toFixed(2)}×`);
     } else if (speaker.rate !== 1) missing.speechRate = speaker.rate;
-    if (p.changeView) {
-      state.changeView = readView(p.changeView);
-      localStorage.setItem(VIEW_KEY, state.changeView);
-    } else if (localStorage.getItem(VIEW_KEY) !== null) missing.changeView = state.changeView;
-    if (p.baseline) {
-      state.baseline = readBaseline(p.baseline);
-      localStorage.setItem(BASELINE_KEY, state.baseline);
-    } else if (localStorage.getItem(BASELINE_KEY) !== null) missing.baseline = state.baseline;
-    renderChangeBar();
     if (p.model) {
       const start = $<HTMLSelectElement>("start-model");
       if ([...start.options].some((o) => o.value === p.model)) start.value = p.model;
@@ -1610,8 +1601,8 @@ function wireControls(): void {
   for (const b of document.querySelectorAll<HTMLButtonElement>("#change-bar .seg-btn")) {
     b.onclick = () => {
       state.changeView = readView(b.dataset.view ?? null);
+      // This tab's own (remembered in this browser, not a global setting).
       localStorage.setItem(VIEW_KEY, state.changeView);
-      pushSetting({ changeView: state.changeView });
       renderChangeBar();
       scheduleRender();
     };
@@ -1619,7 +1610,6 @@ function wireControls(): void {
   $<HTMLSelectElement>("chg-baseline").addEventListener("change", (e) => {
     state.baseline = readBaseline((e.target as HTMLSelectElement).value);
     localStorage.setItem(BASELINE_KEY, state.baseline);
-    pushSetting({ baseline: state.baseline });
     scheduleRender();
   });
   $("chg-prev").innerHTML = icon("arrow-up", 13);

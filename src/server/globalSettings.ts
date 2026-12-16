@@ -9,9 +9,22 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { applySettings, defaultSettings, type Settings } from "../shared/protocol";
 
+/** Each session's own, not global: the player's speed. */
+const NOT_GLOBAL = ["rate"] as const;
+const globalOnly = (msg: Partial<Record<keyof Settings, unknown>>) => {
+  const out = { ...msg };
+  for (const k of NOT_GLOBAL) delete out[k];
+  return out;
+};
+
+/** The defaults, without what's each session's own. */
+function globalDefaults(): Settings {
+  return globalOnly(defaultSettings() as Partial<Record<keyof Settings, unknown>>) as unknown as Settings;
+}
+
 export class GlobalSettings {
   /** The one settings object (rooms and the tool host read it live). */
-  readonly settings: Settings = defaultSettings();
+  readonly settings: Settings = globalDefaults();
   private timer: NodeJS.Timeout | undefined;
   private writing: Promise<void> = Promise.resolve();
 
@@ -33,11 +46,11 @@ export class GlobalSettings {
     } catch {
       saved = undefined;
     }
-    if (saved && typeof saved === "object") applySettings(g.settings, saved as Record<string, unknown>);
+    if (saved && typeof saved === "object") applySettings(g.settings, globalOnly(saved as Record<string, unknown>));
     else {
       const seed = await opts.seed?.().catch(() => undefined);
       if (seed) {
-        applySettings(g.settings, seed as Record<string, unknown>);
+        applySettings(g.settings, globalOnly(seed as Record<string, unknown>));
         g.schedule();
       }
     }
@@ -47,12 +60,12 @@ export class GlobalSettings {
   /** Back to the defaults (the page's preferences forgotten). */
   reset(): void {
     for (const k of Object.keys(this.settings)) delete (this.settings as unknown as Record<string, unknown>)[k];
-    Object.assign(this.settings, defaultSettings());
+    Object.assign(this.settings, globalDefaults());
     this.schedule();
   }
 
   apply(msg: Partial<Record<keyof Settings, unknown>>): void {
-    applySettings(this.settings, msg);
+    applySettings(this.settings, globalOnly(msg));
     this.schedule();
   }
 
@@ -69,7 +82,7 @@ export class GlobalSettings {
     this.timer = undefined;
     const file = this.file;
     if (!file) return;
-    const text = `${JSON.stringify(this.settings, null, 2)}\n`;
+    const text = `${JSON.stringify(globalOnly(this.settings), null, 2)}\n`;
     this.writing = this.writing.then(async () => {
       await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
       const tmp = `${file}.${process.pid}.tmp`;

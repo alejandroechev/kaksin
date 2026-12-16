@@ -19,14 +19,13 @@ export interface Settings {
   editPauseMs?: number;
   /** "Narrate before typing": the explanation is spoken in full before the edit types. Default false when absent; new sessions get true. */
   narrateFirst?: boolean;
-  // The rest of the Settings panel (and the change marks' view), global like the rest; the page applies them.
-  // Follow file, Follow scroll and the open pane aren't settings: they're each tab's own.
+  // The rest of the Settings panel, global like the rest; the page applies them. Follow file,
+  // Follow scroll, the open pane and the change marks' view and baseline aren't settings: they're
+  // each tab's own. The player's speed (`rate`) is each session's own (see Room).
   /** The chosen voice's key (voiceURI or name). */
   voice?: string;
   /** The voice's speech rate (0.7–1.6). */
   speechRate?: number;
-  changeView?: "marks" | "diff" | "off";
-  baseline?: "session" | "message" | "edit";
   /** The model new sessions start with. */
   model?: string;
 }
@@ -231,11 +230,8 @@ export function voiceAt(speed: number): boolean {
 export function applySettings(settings: Settings, msg: Partial<Record<keyof Settings, unknown>>): void {
   const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
   const text = (v: unknown, max = 300): v is string => typeof v === "string" && v.trim().length > 0 && v.length <= max;
-  const oneOf = <T extends string>(v: unknown, all: readonly T[]): v is T => all.includes(v as T);
   if (text(msg.voice)) settings.voice = msg.voice;
   if (num(msg.speechRate)) settings.speechRate = Math.round(Math.max(0.7, Math.min(1.6, msg.speechRate)) * 100) / 100;
-  if (oneOf(msg.changeView, ["marks", "diff", "off"] as const)) settings.changeView = msg.changeView;
-  if (oneOf(msg.baseline, ["session", "message", "edit"] as const)) settings.baseline = msg.baseline;
   if (text(msg.model, 200)) settings.model = msg.model;
   if (num(msg.speed)) settings.speed = Math.max(0, Math.min(1000, msg.speed));
   if (typeof msg.muted === "boolean") settings.muted = msg.muted;

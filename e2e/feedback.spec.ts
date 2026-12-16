@@ -484,7 +484,7 @@ test("every utterance uses the chosen voice: before the voice list has loaded, l
   expect(all.filter((u) => u.voice !== "Daniel")).toEqual([]);
 });
 
-test("the Settings panel is global (live in other tabs, kept by the server); Follow file, Follow scroll and the open pane stay per tab", async ({ page, context }) => {
+test("the Settings panel is global (live in other tabs, kept by the server); Follow, the open pane and the change marks stay per tab", async ({ page, context }) => {
   const ws = await freshWorkspace("global-settings");
   await startSession(page, ws, { cps: 80 });
   await scriptedToIdle(page);
@@ -502,7 +502,6 @@ test("the Settings panel is global (live in other tabs, kept by the server); Fol
   await page.locator("#narrate-btn").click();
   await page.locator("#rate").fill("1.3");
   // The other tab follows the settings, live…
-  await expect(other.locator('#change-bar .seg-btn[data-view="off"]')).toHaveAttribute("aria-pressed", "true");
   await other.locator('.rail-btn[data-pane="settings"]').click();
   await expect(other.locator("#voice-select")).toHaveValue("Daniel");
   await expect(other.locator("#narrate-btn")).toHaveAttribute("aria-pressed", "false");
@@ -510,14 +509,14 @@ test("the Settings panel is global (live in other tabs, kept by the server); Fol
   // …but not the first tab's own toggles, which aren't saved either.
   await expect(other.locator("#follow-btn")).toHaveAttribute("aria-pressed", "true");
   await expect(other.locator("#follow-scroll-btn")).toHaveAttribute("aria-pressed", "true");
+  await expect(other.locator('#change-bar .seg-btn[data-view="marks"]')).toHaveAttribute("aria-pressed", "true");
   const saved = (await (await page.request.get("/api/settings", { headers: { "x-pairpilot-token": E2E_TOKEN } })).json()) as Record<string, unknown>;
-  for (const k of ["followFile", "followScroll", "pane"]) expect(saved).not.toHaveProperty(k);
+  for (const k of ["followFile", "followScroll", "pane", "changeView", "baseline", "rate"]) expect(saved).not.toHaveProperty(k);
   await other.locator('.rail-btn[data-pane="changes"]').click();
   await expect(page.locator("#pane")).toHaveAttribute("data-pane", "settings");
   // A fresh page (its own storage cleared) gets them from the server.
   await other.evaluate(() => localStorage.clear());
   await other.reload();
-  await expect(other.locator('#change-bar .seg-btn[data-view="off"]')).toHaveAttribute("aria-pressed", "true");
   await other.locator('.rail-btn[data-pane="settings"]').click();
   await expect(other.locator("#voice-select")).toHaveValue("Daniel");
   await expect(other.locator("#narrate-btn")).toHaveAttribute("aria-pressed", "false");

@@ -16,18 +16,18 @@ describe("settings messages", () => {
     expect(s).toMatchObject({ rate: 0.5, editPauseMs: 0, speed: defaultSettings().speed, muted: false });
   });
 
-  it("takes the Settings panel's other choices too (validated): voice, speech rate, model; change view and baseline", () => {
+  it("takes the Settings panel's other choices too (validated): voice, speech rate, model", () => {
     const s = defaultSettings();
-    applySettings(s, { voice: "Ava (Premium)", speechRate: 1.3, changeView: "diff", baseline: "edit", model: "gpt-x" });
-    expect(s).toMatchObject({ voice: "Ava (Premium)", speechRate: 1.3, changeView: "diff", baseline: "edit", model: "gpt-x" });
-    applySettings(s, { speechRate: 9, changeView: "bogus", baseline: 3, voice: 7, model: "" });
-    expect(s).toMatchObject({ speechRate: 1.6, changeView: "diff", baseline: "edit", voice: "Ava (Premium)", model: "gpt-x" });
+    applySettings(s, { voice: "Ava (Premium)", speechRate: 1.3, model: "gpt-x" });
+    expect(s).toMatchObject({ voice: "Ava (Premium)", speechRate: 1.3, model: "gpt-x" });
+    applySettings(s, { speechRate: 9, voice: 7, model: "" });
+    expect(s).toMatchObject({ speechRate: 1.6, voice: "Ava (Premium)", model: "gpt-x" });
   });
 
-  it("Follow file, Follow scroll and the open pane aren't settings (they're per tab): ignored", () => {
+  it("Follow file, Follow scroll, the open pane and the change marks' view and baseline aren't settings (they're per tab): ignored", () => {
     const s = defaultSettings();
-    applySettings(s, { followFile: false, followScroll: false, pane: "chat" } as never);
-    for (const k of ["followFile", "followScroll", "pane"]) expect(s).not.toHaveProperty(k);
+    applySettings(s, { followFile: false, followScroll: false, pane: "chat", changeView: "off", baseline: "edit" } as never);
+    for (const k of ["followFile", "followScroll", "pane", "changeView", "baseline"]) expect(s).not.toHaveProperty(k);
   });
 
   it("paces by the player's speed (1 when unset)", () => {

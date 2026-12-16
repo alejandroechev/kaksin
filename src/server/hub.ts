@@ -203,8 +203,10 @@ export class Hub {
       return;
     }
     if (msg.type === "settings") {
-      const { type: _t, ...change } = msg;
-      this.changeSettings(change);
+      const { type: _t, rate, ...change } = msg;
+      // The player's speed is the session's own (its tabs share one driver); the rest is global.
+      if (rate !== undefined) this.roomOf.get(from)?.setRate(rate);
+      if (Object.keys(change).length) this.changeSettings(change);
       return;
     }
     await this.roomOf.get(from)?.handle(msg, from);
@@ -321,7 +323,8 @@ export class Hub {
   changeSettings(change: Partial<Record<keyof Settings, unknown>>, reset = false): Settings {
     if (reset) this.global.reset();
     this.global.apply(change);
-    for (const c of this.allClients()) this.send(c, { type: "settings", settings: this.defaults });
+    for (const c of this.lobby) this.send(c, { type: "settings", settings: this.defaults });
+    for (const r of this.rooms.values()) r.settingsChanged();
     return this.defaults;
   }
 

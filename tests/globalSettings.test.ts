@@ -54,11 +54,11 @@ describe("one global settings record (every session and tab)", () => {
   it("is saved to its own file (0600) and read back", async () => {
     const file = path.join(ROOT, `cfg-${++n}`, "settings.json");
     const g = await GlobalSettings.open(file, { debounceMs: 1 });
-    g.apply({ rate: 2, voice: "Daniel" });
+    g.apply({ speed: 33, voice: "Daniel" });
     await g.flush();
     expect(((await fs.stat(file)).mode & 0o777).toString(8)).toBe("600");
     const again = await GlobalSettings.open(file);
-    expect(again.settings).toMatchObject({ rate: 2, voice: "Daniel" });
+    expect(again.settings).toMatchObject({ speed: 33, voice: "Daniel" });
   });
 
   it("with no file yet, starts from the most recently used stored session's settings", async () => {
@@ -81,13 +81,13 @@ describe("one global settings record (every session and tab)", () => {
     const b = await start(hub);
     const home = new FakeSocket();
     hub.attach(home as unknown as WebSocket);
-    a.ws.msg({ type: "settings", rate: 2, changeView: "off", voice: "Ava (Premium)" });
-    await waitFor(() => b.ws.last("settings")?.settings.rate === 2);
-    expect(b.ws.last("settings")!.settings).toMatchObject({ rate: 2, changeView: "off", voice: "Ava (Premium)" });
-    expect(home.last("settings")!.settings).toMatchObject({ rate: 2 });
-    expect(b.room.settings.rate).toBe(2);
+    a.ws.msg({ type: "settings", editPauseMs: 400, voice: "Ava (Premium)" });
+    await waitFor(() => b.ws.last("settings")?.settings.editPauseMs === 400);
+    expect(b.ws.last("settings")!.settings).toMatchObject({ editPauseMs: 400, voice: "Ava (Premium)" });
+    expect(home.last("settings")!.settings).toMatchObject({ editPauseMs: 400 });
+    expect(b.room.settings.editPauseMs).toBe(400);
     const c = await start(hub);
-    expect(c.room.settings).toMatchObject({ rate: 2, changeView: "off" });
+    expect(c.room.settings).toMatchObject({ editPauseMs: 400, voice: "Ava (Premium)" });
     await hub.shutdown();
   });
 });
@@ -121,5 +121,38 @@ describe("only the Settings panel is global: Follow file, Follow scroll and the 
     const g = await GlobalSettings.open(file);
     expect(g.settings.speed).toBe(25);
     for (const k of ["followFile", "followScroll", "pane"]) expect(g.settings).not.toHaveProperty(k);
+  });
+});
+
+describe("the player's speed and the change marks are each session's own, not global", () => {
+  it("a speed set in one session paces that session (its tabs see it) — not another one, nor the saved settings", async () => {
+    const file = path.join(ROOT, `cfg-${++n}`, "settings.json");
+    const hub = new Hub({ factory: fakeAgentFactory, workspaceRoot: ROOT, settings: await GlobalSettings.open(file, { debounceMs: 1 }) });
+    await hub.init();
+    const a = await start(hub);
+    const b = await start(hub);
+    const twin = new FakeSocket();
+    hub.attach(twin as unknown as WebSocket, a.room.id);
+    a.ws.msg({ type: "settings", rate: 2 });
+    a.ws.msg({ type: "settings", changeView: "off", baseline: "edit" } as unknown as ClientMessage);
+    await waitFor(() => twin.last("settings")?.settings.rate === 2);
+    expect(a.room.settings.rate).toBe(2);
+    expect(b.room.settings.rate ?? 1).toBe(1);
+    expect(b.ws.received.filter((m) => m.type === "settings").every((m) => (m as { settings: { rate?: number } }).settings.rate !== 2)).toBe(true);
+    const c = await start(hub);
+    expect(c.room.settings.rate ?? 1).toBe(1);
+    await hub.shutdown();
+    const saved = JSON.parse(await fs.readFile(file, "utf8")) as Record<string, unknown>;
+    for (const k of ["rate", "changeView", "baseline"]) expect(saved).not.toHaveProperty(k);
+  });
+
+  it("an older settings file with them: ignored on load", async () => {
+    const file = path.join(ROOT, `cfg-${++n}`, "settings.json");
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, JSON.stringify({ speed: 25, rate: 4, changeView: "off", baseline: "edit" }));
+    const g = await GlobalSettings.open(file);
+    expect(g.settings.speed).toBe(25);
+    for (const k of ["changeView", "baseline"]) expect(g.settings).not.toHaveProperty(k);
+    expect(g.settings).not.toHaveProperty("rate");
   });
 });
