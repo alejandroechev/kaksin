@@ -769,9 +769,11 @@ describe("ToolHost: interruptions never cut a code point or a CRLF", () => {
     await fs.writeFile(path.join(ws, "e.txt"), `A\n${find}Z\n`);
     const t = setup({ speed: 10 });
     const p = t.host.replaceCode({ path: "e.txt", find, replace: "x\n", explanation: "" });
-    await settle();
-    await t.clock.advance(400);
-    await settle();
+    // Interrupt once the erasing is under way (however slow the machine is).
+    for (let i = 0; i < 200 && t.ui.of("editor_delete").length < 3; i++) {
+      await settle();
+      await t.clock.advance(50);
+    }
     t.router.onUtterance("wait");
     const result = await t.run(p);
     const saved = await fs.readFile(path.join(ws, "e.txt"), "utf8");
