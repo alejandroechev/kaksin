@@ -108,7 +108,6 @@
             <div class="ask-grid">
               <textarea id="ask-input" rows="3" placeholder="Ask or instruct… (typing pauses the driver; Enter sends, Shift+Enter new line)"></textarea>
               <div class="ask-side">
-                <button id="mic-btn" class="mic-btn" type="button" title="Hold to talk" aria-label="Hold to talk"><span class="ring"></span></button>
                 <button id="send-btn" class="send-btn" type="submit">Send</button>
               </div>
             </div>
@@ -145,7 +144,6 @@
             </details>
             <div class="setting" id="settings-agent">Driver</div>
             <label class="setting">Model <select id="model-select"></select><span class="hint">Applies to the next session.</span></label>
-            <div class="setting">Microphone <span class="hint">Hold the mic button next to the ask box to dictate; release to send.</span><button id="handsfree-btn" class="chip-btn" type="button" aria-pressed="false" title="Hands-free: always listening; a pause sends">Hands-free</button></div>
             <div class="setting">Workspace <code id="workspace-path" class="workspace">no session</code></div>
           </div>
         </aside>
@@ -187,10 +185,6 @@
             <span>What should we build?</span>
             <textarea id="task" rows="3" placeholder="e.g. Create fizzbuzz.js exporting fizzbuzz(n) with a tiny node:test test, then run it"></textarea>
           </label>
-          <div class="row">
-            <button class="btn ghost" id="task-mic" type="button" title="Hold to dictate">Hold to dictate</button>
-            <span class="hint" id="task-interim"></span>
-          </div>
           <label class="field">
             <span>Workspace folder</span>
             <input id="workspace-input" placeholder="~/PairPilotWorkspace/&lt;timestamp&gt; (new folder)" />
@@ -200,7 +194,7 @@
             <select id="start-model"></select>
           </label>
           <button class="btn primary big" id="start-btn" type="button">Start pairing</button>
-          <p class="hint">Best in Chrome (Web Speech API). Type or dictate into the ask box at any time: the first keystroke pauses the driver, Enter sends.</p>
+          <p class="hint">Type into the ask box at any time (or use your system's dictation): the first keystroke pauses the driver, Enter sends. Chrome has the best voices.</p>
           <p class="hint error" id="start-error" hidden></p>
         </div>
       </div>

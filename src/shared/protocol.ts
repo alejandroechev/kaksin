@@ -13,7 +13,7 @@ export type Speed = number;
 export interface Settings {
   speed: Speed;
   muted: boolean;
-  /** The player's speed (0.5–4): live typing and pauses scale with it; voice above 1.5× is subtitles only. Default 1. */
+  /** The player's speed (0.5–4): live typing and pauses scale with it; the voice speaks only at 1×. Default 1. */
   rate?: number;
   /** "Pause between edits" (ms, 0–3000): the countdown before typing and the file-switch interstitial. Default 0 when absent (tests); new sessions get {@link DEFAULT_EDIT_PAUSE_MS}. */
   editPauseMs?: number;
@@ -80,7 +80,7 @@ export type ClientMessage =
    * `[Navigator context]` block: what they were viewing while rewound, their selections);
    * `label` is how the transcript shows it. Both default to `text`.
    */
-  | { type: "utterance"; text: string; via: "voice" | "text"; message?: string; label?: string }
+  | { type: "utterance"; text: string; message?: string; label?: string }
   | { type: "speech_started"; id: string }
   | { type: "speech_done"; id: string }
   | { type: "settings"; speed?: Speed; muted?: boolean; rate?: number; editPauseMs?: number; narrateFirst?: boolean }
@@ -206,9 +206,13 @@ export const MIN_SPEED: Speed = 5;
 export const MAX_SPEED: Speed = 80;
 export const DEFAULT_EDIT_PAUSE_MS = 1200;
 export const MAX_EDIT_PAUSE_MS = 3000;
-/** The player's speeds; voice plays up to {@link MAX_VOICE_SPEED}, subtitles only above. */
+/** The player's speeds; the voice speaks only at 1× ({@link voiceAt}), every other speed is subtitles only. */
 export const PLAY_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8, 12, 16] as const;
-export const MAX_VOICE_SPEED = 1.5;
+
+/** The voice speaks at this player speed: only at exactly 1× (anything else: subtitles only, silent timing). */
+export function voiceAt(speed: number): boolean {
+  return speed === 1;
+}
 
 /** A settings message applied to `settings` (values out of range are clamped, unknown ones ignored). */
 export function applySettings(settings: Settings, msg: { speed?: unknown; muted?: unknown; rate?: unknown; editPauseMs?: unknown; narrateFirst?: unknown }): void {

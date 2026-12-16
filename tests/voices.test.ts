@@ -55,11 +55,10 @@ describe("voice quality", () => {
 });
 
 describe("voice rate and the player's speed", () => {
-  it("scales the voice with the speed up to 1.5×, clamped; above that there is no voice", () => {
+  it("the voice speaks only at 1× (at the chosen rate, clamped); every other speed is subtitles only", () => {
     expect(voiceRate(1, 1)).toBe(1);
-    expect(voiceRate(1.2, 1.5)).toBeCloseTo(1.8);
-    expect(voiceRate(1.6, 1.5)).toBe(2.2);
-    expect(voiceRate(0.7, 0.5)).toBe(0.5);
-    expect(voiceRate(1, 2)).toBeNull();
+    expect(voiceRate(1.2, 1)).toBe(1.2);
+    expect(voiceRate(9, 1)).toBe(2.2);
+    for (const speed of [0.5, 0.75, 1.25, 1.5, 2, 16]) expect(voiceRate(1, speed)).toBeNull();
   });
 });

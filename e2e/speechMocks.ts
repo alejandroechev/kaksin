@@ -1,10 +1,10 @@
 /**
  * Browser-side fakes for the Web Speech API, injected with page.addInitScript.
- * - SpeechRecognition: driven from tests via window.__speech.say(text)
- * - speechSynthesis: "speaks" each utterance for a short time, then fires end
+ * - SpeechRecognition: a tripwire only — PairPilot has no speech input, so `starts` must stay 0
+ * - speechSynthesis: "speaks" each utterance for a short time, then fires end (or is
+ *   missing: `removeSynthesis`)
  */
-export function installSpeechMocks(opts: { msPerChar?: number; removeRecognition?: boolean; voices?: Array<{ name: string; lang: string; voiceURI?: string; localService?: boolean }> } = {}): void {
-  type Res = { isFinal: boolean; 0: { transcript: string }; length: number };
+export function installSpeechMocks(opts: { msPerChar?: number; removeSynthesis?: boolean; voicesAfterMs?: number; voices?: Array<{ name: string; lang: string; voiceURI?: string; localService?: boolean }> } = {}): void {
   type Utt = { text: string; rate: number; voice: unknown; lang: string; onstart?: (e: unknown) => void; onend?: (e: unknown) => void; onerror?: (e: unknown) => void };
   const msPerChar = opts.msPerChar ?? 8;
 
@@ -12,45 +12,26 @@ export function installSpeechMocks(opts: { msPerChar?: number; removeRecognition
     continuous = false;
     interimResults = false;
     lang = "en-US";
-    onresult: ((e: { resultIndex: number; results: Res[] }) => void) | null = null;
+    onresult: unknown = null;
     onend: (() => void) | null = null;
-    onerror: ((e: { error: string }) => void) | null = null;
-    _results: Res[] = [];
+    onerror: unknown = null;
     start() {
-      speech.active = this;
       speech.starts++;
     }
     stop() {
-      setTimeout(() => this._end(), 30);
+      setTimeout(() => this.onend?.(), 30);
     }
     abort() {
-      this._end();
-    }
-    _end() {
-      if (speech.active === this) speech.active = null;
       this.onend?.();
     }
   }
 
   const speech = {
-    active: null as FakeRecognition | null,
     starts: 0,
     spoken: [] as string[],
     /** Every utterance with its voice and rate. */
     utterances: [] as Array<{ text: string; voice: string | null; rate: number }>,
     cancels: 0,
-    /** Simulate the navigator saying `text` (interim, then final). */
-    say(text: string, final = true) {
-      const r = speech.active;
-      if (!r) throw new Error("no active recognition");
-      const idx = r._results.length;
-      r._results.push({ isFinal: false, 0: { transcript: text }, length: 1 });
-      r.onresult?.({ resultIndex: idx, results: r._results.slice() });
-      if (final) {
-        r._results[idx] = { isFinal: true, 0: { transcript: text }, length: 1 };
-        r.onresult?.({ resultIndex: idx, results: r._results.slice() });
-      }
-    },
     get speaking() {
       return synth.speaking;
     },
@@ -63,8 +44,13 @@ export function installSpeechMocks(opts: { msPerChar?: number; removeRecognition
     _q: [] as Utt[],
     _cur: null as Utt | null,
     _timer: 0 as unknown as ReturnType<typeof setTimeout>,
+    _listeners: [] as Array<() => void>,
+    _voicesAt: Date.now() + (opts.voicesAfterMs ?? 0),
+    // Like Chrome: none until they've loaded (then "voiceschanged"), and new objects on every call.
     getVoices: () =>
-      (opts.voices ?? [
+      Date.now() < synth._voicesAt
+        ? []
+        : (opts.voices ?? [
         { name: "Samantha", lang: "en-US", localService: true, voiceURI: "Samantha" },
         { name: "Daniel", lang: "en-GB", localService: true, voiceURI: "Daniel" },
       ]).map((v, i) => ({ default: i === 0, localService: true, voiceURI: v.name, ...v })),
@@ -111,7 +97,9 @@ export function installSpeechMocks(opts: { msPerChar?: number; removeRecognition
     resume() {
       synth.paused = false;
     },
-    addEventListener() {},
+    addEventListener(type: string, fn: () => void) {
+      if (type === "voiceschanged") synth._listeners.push(fn);
+    },
     removeEventListener() {},
   };
 
@@ -123,16 +111,15 @@ export function installSpeechMocks(opts: { msPerChar?: number; removeRecognition
   }
 
   const w = window as unknown as Record<string, unknown>;
-  Object.defineProperty(window, "speechSynthesis", { value: synth, configurable: true });
-  w.SpeechSynthesisUtterance = FakeUtterance;
-  if (opts.removeRecognition) {
-    delete w.SpeechRecognition;
-    delete w.webkitSpeechRecognition;
-    Object.defineProperty(window, "webkitSpeechRecognition", { value: undefined, configurable: true });
-    Object.defineProperty(window, "SpeechRecognition", { value: undefined, configurable: true });
+  if (opts.voicesAfterMs) setTimeout(() => synth._listeners.forEach((fn) => fn()), opts.voicesAfterMs + 5);
+  if (opts.removeSynthesis) {
+    delete (window as unknown as Record<string, unknown>).speechSynthesis;
+    delete w.SpeechSynthesisUtterance;
   } else {
-    w.SpeechRecognition = FakeRecognition;
-    w.webkitSpeechRecognition = FakeRecognition;
+    Object.defineProperty(window, "speechSynthesis", { value: synth, configurable: true });
+    w.SpeechSynthesisUtterance = FakeUtterance;
   }
+  w.SpeechRecognition = FakeRecognition;
+  w.webkitSpeechRecognition = FakeRecognition;
   w.__speech = speech;
 }

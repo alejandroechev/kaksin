@@ -8,7 +8,7 @@
  */
 import { Playback, Timeline, applyEditorEvent, nextChapter, restartTarget, stepSpeed, type Chapter, type CommandState, type FileVersion, type EditorInput, type Overlay, type Subtitle, type TimelineDoc, type TimelineMarker } from "../shared/timeline";
 import { chipLabel, lineCount, withContext, type SelectionChip, type ViewingContext } from "../shared/context";
-import { MAX_VOICE_SPEED, type AgentStatus, type ServerMessage } from "../shared/protocol";
+import { voiceAt, type AgentStatus, type ServerMessage } from "../shared/protocol";
 import type { WheelState } from "../shared/wheel";
 
 export const PLAYBACK_TICK_MS = 50;
@@ -26,7 +26,7 @@ export interface PlayerDeps {
   utter(text: string, message: string, label: string): void;
   /** The live voice parks while the driver is held (its sentence replays on release). */
   liveVoice: { park(): void; unpark(): void };
-  /** Past sentences, spoken while replaying at a speed the voice can follow (up to 1.5×). */
+  /** Past sentences, spoken again while replaying at 1×. */
   replay: { speak(text: string): void; cancel(): void };
   /** The player's speed changed (the live driver paces by it too). */
   onSpeed?(speed: number): void;
@@ -338,7 +338,7 @@ export class Player {
     if (speed === this.playback.speed) return;
     this.playback.speed = speed;
     // A voice that can't follow stops; subtitles go on.
-    if (speed > MAX_VOICE_SPEED) this.cancelReplay();
+    if (!voiceAt(speed)) this.cancelReplay();
     if (!opts.quiet) this.deps.onSpeed?.(speed);
     this.deps.onChange();
   }
@@ -516,7 +516,7 @@ export class Player {
       const live = this.timeline.now();
       const { from, to, reachedLive } = this.playback.tick(now - last, live);
       last = now;
-      if (this.playback.speed <= MAX_VOICE_SPEED && to > from) this.replaySentences(from, to);
+      if (voiceAt(this.playback.speed) && to > from) this.replaySentences(from, to);
       this.replayInclusive = false;
       if (reachedLive) {
         if (this.ticker === ac) this.ticker = null;

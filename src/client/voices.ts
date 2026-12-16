@@ -1,5 +1,5 @@
 /** Voice choice and speech rate for the driver's text-to-speech. */
-import { MAX_VOICE_SPEED } from "../shared/protocol";
+import { voiceAt } from "../shared/protocol";
 
 export const MIN_RATE = 0.7;
 export const MAX_RATE = 1.6;
@@ -67,8 +67,8 @@ export function pickDefaultVoice<V extends VoiceLike>(voices: readonly V[]): V |
   return english[0] ?? voices[0];
 }
 
-/** The utterance rate at a player speed: the chosen rate scaled up to 1.5× (and clamped); null above that (subtitles only). */
+/** The utterance rate at a player speed: the chosen rate (clamped) at 1×; null at any other speed (subtitles only). */
 export function voiceRate(base: number, speed: number): number | null {
-  if (speed > MAX_VOICE_SPEED) return null;
-  return Math.min(MAX_UTTERANCE_RATE, Math.max(MIN_UTTERANCE_RATE, Math.round(base * speed * 100) / 100));
+  if (!voiceAt(speed)) return null;
+  return Math.min(MAX_UTTERANCE_RATE, Math.max(MIN_UTTERANCE_RATE, Math.round(base * 100) / 100));
 }

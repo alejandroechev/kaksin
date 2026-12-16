@@ -3,7 +3,7 @@ import { realClock, type Clock, type PauseGate } from "./core/clock";
 import { SpeechCoordinator } from "./tools/speech";
 import { ToolHost, playRate, type UiPort } from "./tools/toolHost";
 import { ResumeUnavailable, type AgentFactory, type AgentHooks, type DriverAgent } from "./agent/types";
-import { MAX_VOICE_SPEED, type ServerMessage, type SessionInfo, type Settings, type TranscriptEntry } from "../shared/protocol";
+import { voiceAt, type ServerMessage, type SessionInfo, type Settings, type TranscriptEntry } from "../shared/protocol";
 import { AGENT_LABELS } from "../shared/agents";
 
 export interface PairSessionDeps {
@@ -68,8 +68,8 @@ export class PairSession {
       clock,
       gate: deps.gate,
       broadcast: (m: ServerMessage) => deps.ui.broadcast(m),
-      // Faster than the voice can follow (above 1.5×): subtitles only, paced by reading time.
-      textOnly: () => deps.settings().muted || !deps.hasListeners() || playRate(deps.settings()) > MAX_VOICE_SPEED,
+      // Any speed but 1×: subtitles only, paced by reading time.
+      textOnly: () => deps.settings().muted || !deps.hasListeners() || !voiceAt(playRate(deps.settings())),
       rate: () => playRate(deps.settings()),
     });
     this.tools = new ToolHost({

@@ -108,7 +108,7 @@ async function main(): Promise<number> {
   const hello = b.got.find((m) => m.type === "hello") as Extract<ServerMessage, { type: "hello" }>;
   checks.push(["hello: the stored session, resumed, with its transcript", hello.session?.id === id && hello.resumed && hello.transcript.length > 2, `${hello.transcript.length} entries`]);
   const askedAt = b.got.length;
-  b.send({ type: "utterance", text: "What was the task I gave you at the start? Answer in one short sentence with say, and don't change any files.", via: "text" });
+  b.send({ type: "utterance", text: "What was the task I gave you at the start? Answer in one short sentence with say, and don't change any files." });
   await until(() => idle(b.got, askedAt) && b.got.slice(askedAt).some((m) => m.type === "transcript" && m.entry.role === "agent"), "the answer");
   const after = b.got.slice(askedAt).filter((m): m is Extract<ServerMessage, { type: "transcript" }> => m.type === "transcript");
   const resumedNote = after.find((m) => /^Resumed with|^Restarted the driver/.test(m.entry.text))?.entry.text ?? "";

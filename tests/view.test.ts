@@ -99,10 +99,12 @@ describe("layout", () => {
 
 describe("the player", () => {
   const base = { paused: false, status: "speaking" as const, behind: false, speed: 1, pending: null };
-  it("labels it: paused, pending rewind, or speed and activity (subtitles only above 1.5×)", () => {
+  it("labels it: paused, pending rewind, or speed and activity (subtitles only at any speed but 1×)", () => {
     expect(playerStatus({ ...base, paused: true })).toBe("Paused");
     expect(playerStatus(base)).toBe("1× · Speaking");
-    expect(playerStatus({ ...base, behind: true, speed: 1.25 })).toBe("1.25× · Replaying");
+    expect(playerStatus({ ...base, behind: true })).toBe("1× · Replaying");
+    expect(playerStatus({ ...base, behind: true, speed: 1.25 })).toBe("1.25× · Replaying · subtitles only");
+    expect(playerStatus({ ...base, speed: 0.75 })).toBe("0.75× · Speaking · subtitles only");
     expect(playerStatus({ ...base, behind: true, speed: 4 })).toBe("4× · Replaying · subtitles only");
     expect(playerStatus({ ...base, status: "typing", speed: 16 })).toBe("16× · Typing · subtitles only");
     expect(playerStatus({ ...base, status: "typing", speed: 2 })).toBe("2× · Typing · subtitles only");

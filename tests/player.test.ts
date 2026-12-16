@@ -206,22 +206,22 @@ describe("Player: rewinding holds the driver", () => {
     expect(s.replayed).toEqual(["Hi! I'll drive.", "Writing a."]);
   });
 
-  it("the speed stepper: replay follows it, voice up to 1.5×, subtitles only above; the speed stays at live", async () => {
+  it("the speed stepper: replay follows it, voice only at 1×, subtitles only at any other speed; the speed stays at live", async () => {
     const s = await scripted();
     s.p.faster();
-    s.p.faster();
-    expect(s.p.speed).toBe(1.5);
+    expect(s.p.speed).toBe(1.25);
     s.p.seek(0);
     s.feed({ type: "rewind_ready", id: s.lastHold()!.rewind! });
     await s.at(1000);
-    expect(s.p.view().position).toBeGreaterThanOrEqual(1400);
-    expect(s.replayed).toEqual(["Hi! I'll drive."]);
+    expect(s.p.view().position).toBeGreaterThanOrEqual(1200);
+    // 1.25×: nothing is spoken again.
+    expect(s.replayed).toEqual([]);
     s.p.faster();
-    expect(s.p.view().speed).toBe(2);
+    expect(s.p.view().speed).toBe(1.5);
     await s.at(5000);
-    expect(s.p.view()).toMatchObject({ behind: false, speed: 2 });
-    expect(s.replayed).toEqual(["Hi! I'll drive."]);
-    expect(s.speeds).toEqual([1.25, 1.5, 2]);
+    expect(s.p.view()).toMatchObject({ behind: false, speed: 1.5 });
+    expect(s.replayed).toEqual([]);
+    expect(s.speeds).toEqual([1.25, 1.5]);
     for (let i = 0; i < 10; i++) s.p.slower();
     expect(s.p.speed).toBe(0.5);
   });

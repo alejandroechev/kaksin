@@ -1,7 +1,7 @@
 /** Pure view helpers for the focus layout and the player. */
 import { formatClock, formatSpeed, type Chapter, type CommandState } from "../shared/timeline";
 import type { WheelState } from "../shared/wheel";
-import { DEFAULT_SPEED, MAX_SPEED, MAX_VOICE_SPEED, MIN_SPEED, type AgentStatus, type EditCard } from "../shared/protocol";
+import { DEFAULT_SPEED, MAX_SPEED, MIN_SPEED, voiceAt, type AgentStatus, type EditCard } from "../shared/protocol";
 
 /** Below this width an open pane overlays the editor instead of narrowing it. */
 export const NARROW_WIDTH = 760;
@@ -165,8 +165,8 @@ export function playerStatus(p: { paused: boolean; status: AgentStatus; behind: 
   if (p.pending === "write") return "Rewind after save…";
   if (p.paused) return "Paused";
   const what = p.behind ? "Replaying" : LABELS[p.status];
-  // Above 1.5× the voice gives way to subtitles.
-  const silent = p.speed > MAX_VOICE_SPEED && (p.behind || p.status === "speaking" || p.status === "typing");
+  // At any speed but 1× the voice gives way to subtitles.
+  const silent = !voiceAt(p.speed) && (p.behind || p.status === "speaking" || p.status === "typing");
   return `${formatSpeed(p.speed)} · ${what}${silent ? " · subtitles only" : ""}`;
 }
 

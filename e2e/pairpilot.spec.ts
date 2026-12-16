@@ -121,7 +121,7 @@ test("focus layout: file header, editor with subtitles, player, ask box, rail wi
   await page.screenshot({ path: path.join(SHOTS, "05-pane-chat.png") });
   await page.locator('.rail-btn[data-pane="settings"]').click();
   await expect(page.locator("#pane")).toHaveAttribute("data-pane", "settings");
-  for (const id of ["#voice-select", "#rate", "#mute-btn", "#speed", "#model-select", "#handsfree-btn", "#workspace-path"]) await expect(page.locator(id)).toBeVisible();
+  for (const id of ["#voice-select", "#rate", "#mute-btn", "#speed", "#model-select", "#workspace-path"]) await expect(page.locator(id)).toBeVisible();
   await expect(page.locator("#voice-select option")).toHaveText(["Daniel (en-GB)", "Samantha (en-US)"]);
   await page.screenshot({ path: path.join(SHOTS, "07-pane-settings.png") });
   await page.locator('.rail-btn[data-pane="settings"]').click();
@@ -451,53 +451,29 @@ test("narrow window: an open pane overlays the editor instead of narrowing it", 
   expect((await page.locator("#editor").boundingBox())!.width).toBe(wide);
 });
 
-test("voice: dictation goes into the ask box (pausing like typing) and sends; hands-free ignores the driver's echo", async ({ page }) => {
-  const ws = await freshWorkspace("voice");
+test("no speech input: no mic, hands-free or dictate controls; text typed into the ask box (as an OS dictation tool would) pauses and sends", async ({ page }) => {
+  const ws = await freshWorkspace("no-stt");
   await startSession(page, ws, { cps: 20, msPerChar: 70 });
+  for (const id of ["#mic-btn", "#handsfree-btn", "#task-mic"]) await expect(page.locator(id)).toHaveCount(0);
+  // The app never starts speech recognition.
+  expect(await page.evaluate(() => (window as unknown as { __speech: { starts: number } }).__speech.starts)).toBe(0);
   await expect.poll(async () => (await editorText(page)).length, { timeout: 20_000 }).toBeGreaterThan(20);
-  // Push-to-talk: hold the mic button; interim text fills the ask box and pauses.
-  const mic = page.locator("#mic-btn");
-  const box = (await mic.boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.down();
-  await expect(mic).toHaveClass(/listening/);
-  await page.evaluate(() => (window as unknown as { __speech: { say(t: string, f?: boolean): void } }).__speech.say("hold on", false));
-  await expect(ask(page)).toHaveValue("hold on");
+  // An external dictation tool types into the focused ask box: the first character pauses, Enter sends.
+  await expect(ask(page)).toBeFocused();
+  await page.keyboard.insertText("hold on");
   await expect(status(page)).toHaveText("Paused");
-  await page.evaluate(() => (window as unknown as { __speech: { say(t: string): void } }).__speech.say("hold on a second"));
-  await page.mouse.up();
-  await expect(mic).not.toHaveClass(/listening/);
+  await page.keyboard.insertText(" a second");
+  await page.keyboard.press("Enter");
   await expect(ask(page)).toHaveValue("");
   await expect(status(page)).not.toHaveText("Paused");
   await page.locator('.rail-btn[data-pane="chat"]').click();
   await expect(page.locator(".msg.navigator", { hasText: "hold on a second" })).toBeVisible();
-  await expect(page.locator(".msg.interrupt")).toContainText("hold on a second");
-
-  // Hands-free: the driver's own voice is ignored; real speech pauses it and is sent after a silence.
-  await page.locator('.rail-btn[data-pane="settings"]').click();
-  await page.locator("#handsfree-btn").click();
-  await expect(page.locator("#handsfree-btn")).toHaveAttribute("aria-pressed", "true");
-  await expect(mic).toHaveClass(/listening/);
-  await expect.poll(() => page.evaluate(() => (window as unknown as { __speech: { speaking: boolean } }).__speech.speaking), { timeout: 20_000 }).toBe(true);
-  const echo = (await spoken(page)).at(-1)!;
-  await page.evaluate((t) => (window as unknown as { __speech: { say(t: string): void } }).__speech.say(t), echo);
-  await page.waitForTimeout(1300);
-  await expect(ask(page)).toHaveValue("");
-  await expect(page.locator(".msg.navigator", { hasText: echo })).toHaveCount(0);
-  await page.evaluate(() => (window as unknown as { __speech: { say(t: string, f?: boolean): void } }).__speech.say("use a switch statement", false));
-  await expect(ask(page)).toHaveValue("use a switch statement");
-  await expect(status(page)).toHaveText("Paused");
-  await page.evaluate(() => (window as unknown as { __speech: { say(t: string): void } }).__speech.say("use a switch statement"));
-  await page.locator('.rail-btn[data-pane="chat"]').click();
-  await expect(page.locator(".msg.navigator", { hasText: "use a switch statement" })).toBeVisible({ timeout: 5_000 });
-  await page.locator('.rail-btn[data-pane="settings"]').click();
-  await page.locator("#handsfree-btn").click();
 });
 
-test("unsupported browser shows a banner and typing still works", async ({ page }) => {
-  await page.addInitScript(installSpeechMocks, { removeRecognition: true });
+test("a browser without speech synthesis shows a banner; subtitles and typing still work", async ({ page }) => {
+  await page.addInitScript(installSpeechMocks, { removeSynthesis: true });
   await page.goto("/");
-  await expect(page.locator("#banner")).toContainText("doesn't support speech recognition");
-  await expect(page.locator("#task-mic")).toBeDisabled();
+  await expect(page.locator("#banner")).toContainText("doesn't support speech synthesis");
+  await expect(page.locator("#banner")).not.toContainText("recognition");
   await expect(page.locator("#task")).toBeEditable();
 });

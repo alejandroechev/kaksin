@@ -166,7 +166,7 @@ describe("Hub: sessions are isolated from each other", () => {
     expect(two.room.gate.paused).toBe(false);
     expect(two.ws.of("paused")).toEqual([]);
     // My words reach my session's driver only.
-    two.ws.msg({ type: "utterance", text: "hello two", via: "text" });
+    two.ws.msg({ type: "utterance", text: "hello two" });
     await waitFor(() => f.agents[1]!.prompts.length === 2);
     expect(f.agents[0]!.prompts.join()).not.toContain("hello two");
     expect(one.ws.of("transcript").map((m) => m.entry.text)).not.toContain("hello two");
@@ -250,7 +250,7 @@ describe("Hub: the session list", () => {
     expect(one.room.summary().status).toBe("ended");
     // Ended sessions resume with their handle when spoken to.
     const back = connect(hub, one.room.id);
-    back.msg({ type: "utterance", text: "again", via: "text" });
+    back.msg({ type: "utterance", text: "again" });
     await waitFor(() => one.room.live);
     expect(f.agents.at(-1)!.resume).toEqual({ prompts: 1 });
 
@@ -277,7 +277,7 @@ describe("Hub: stored sessions", () => {
     const store = new SessionStore(dir, { debounceMs: 5 });
     const hub = new Hub({ factory: f, workspaceRoot: WS_ROOT, store });
     const { room, ws } = await started(hub, "Persist me");
-    ws.msg({ type: "utterance", text: "and a test", via: "text" });
+    ws.msg({ type: "utterance", text: "and a test" });
     await waitFor(() => f.agents[0]!.prompts.length === 2);
     await waitFor(() => room.status === "idle");
     await hub.shutdown();
@@ -295,7 +295,7 @@ describe("Hub: stored sessions", () => {
     expect(hello.resumed).toBe(true);
     expect(hello.transcript.map((e) => e.text)).toContain("and a test");
     expect(f2.agents).toEqual([]);
-    back.msg({ type: "utterance", text: "what was the task?", via: "text" });
+    back.msg({ type: "utterance", text: "what was the task?" });
     await waitFor(() => f2.agents[0]?.prompts.length === 1);
     expect(f2.agents[0]!.resume).toEqual({ prompts: 2 });
     expect(f2.agents[0]!.prompts[0]).toContain("what was the task?");

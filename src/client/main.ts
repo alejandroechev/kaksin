@@ -1,7 +1,6 @@
 import "./styles.css";
 import { CodeEditor, type EditorSelection } from "./editor";
 import { Speaker } from "./tts";
-import { Listener } from "./stt";
 import { Player } from "./player";
 import { VoiceLab } from "./voiceLab";
 import { LiveMarks } from "./liveMarks";
@@ -94,7 +93,6 @@ const state = {
   pendingSel: null as SelectionChip | null,
   pendingSelTimer: 0,
   pane: readPane(localStorage.getItem(PANE_KEY)),
-  via: "text" as "voice" | "text",
   /** This page's session (/s/<id>); undefined on the sessions home / start screen. */
   sessionId: sessionIdFromPath(location.pathname),
   title: undefined as string | undefined,
@@ -213,7 +211,7 @@ const player = new Player({
   utter: (text, message, label) => {
     // My words cut the driver's voice at once; the server interrupts its step.
     speaker.cancel();
-    send({ type: "utterance", text, via: state.via, message, label });
+    send({ type: "utterance", text, message, label });
   },
   liveVoice: { park: () => speaker.park(), unpark: () => speaker.unpark() },
   replay: { speak: (t) => !state.muted && speaker.replay(t), cancel: () => speaker.cancelReplay() },
@@ -293,41 +291,6 @@ function onStartScreen(): boolean {
   return !$("start-screen").hidden || home.visible;
 }
 
-/** Dictation goes into the ask box (so it pauses like typing); a final result sends like Enter. */
-let dictation: { base: string } | null = null;
-const join = (a: string, b: string) => (a && b ? `${a} ${b}` : a || b);
-const listener = new Listener({
-  onInterim: (text) => {
-    if (onStartScreen()) {
-      $("task-interim").textContent = text;
-      return;
-    }
-    if (!text) return;
-    dictation ??= { base: askInput.value.trim() };
-    askInput.value = join(dictation.base, text);
-    growAsk();
-    player.askInput(askInput.value);
-    $("mic-btn").style.setProperty("--level", String(1 + Math.min(0.35, text.length / 400)));
-  },
-  onFinal: (text) => {
-    if (onStartScreen()) {
-      const task = $<HTMLTextAreaElement>("task");
-      task.value = join(task.value, text);
-      $("task-interim").textContent = "";
-      return;
-    }
-    askInput.value = join(dictation?.base ?? askInput.value.trim(), text);
-    dictation = null;
-    submitAsk("voice");
-  },
-  onListening: (on) => {
-    $("mic-btn").classList.toggle("listening", on);
-    $("task-mic").classList.toggle("listening", on);
-  },
-  echoReference: () => (listener.isHandsFree ? speaker.echoReference() : ""),
-  onError: (m) => setBanner(m, true),
-});
-
 // ---------- what the editor shows ----------
 interface Shown {
   path: string | null;
@@ -360,7 +323,7 @@ function shown(): Shown {
 }
 
 // ---------- the ask box ----------
-function submitAsk(via: "voice" | "text"): void {
+function submitAsk(): void {
   const words = askInput.value.trim();
   if (!words) return;
   flushSelection();
@@ -371,11 +334,9 @@ function submitAsk(via: "voice" | "text"): void {
     const lines = editor.visibleLines();
     viewing = { path: s.path, content: s.raw, startLine: lines.start, endLine: lines.end, current: !s.historical };
   }
-  state.via = via;
   player.submit(words, { selections: state.chips, viewing });
   state.chips = [];
   askInput.value = "";
-  dictation = null;
   growAsk();
   renderChips();
 }
@@ -1640,11 +1601,6 @@ function wireControls(): void {
     renderMute();
     send({ type: "settings", muted: state.muted });
   };
-  $("handsfree-btn").onclick = () => {
-    const on = !listener.isHandsFree;
-    listener.setHandsFree(on);
-    $("handsfree-btn").setAttribute("aria-pressed", String(on));
-  };
   $("rate").addEventListener("input", (e) => {
     speaker.rate = clampRate(Number((e.target as HTMLInputElement).value));
     setText($("rate-label"), `${speaker.rate.toFixed(2)}×`);
@@ -1673,26 +1629,14 @@ function wireControls(): void {
     }
     if (e.shiftKey) return;
     e.preventDefault();
-    submitAsk("text");
+    submitAsk();
   });
   $("ask-form").addEventListener("submit", (e) => {
     e.preventDefault();
     if (drive.on) handBack();
-    else submitAsk("text");
+    else submitAsk();
   });
   editor.onSelect = onSelect;
-
-  // Push-to-talk: hold the mic button.
-  const ptt = (el: HTMLElement) => {
-    el.addEventListener("pointerdown", (e) => {
-      e.preventDefault();
-      listener.pttStart();
-    });
-    for (const ev of ["pointerup", "pointerleave", "pointercancel"]) el.addEventListener(ev, () => listener.pttEnd());
-  };
-  $("mic-btn").insertAdjacentHTML("afterbegin", icon("microphone", 18));
-  ptt($("mic-btn"));
-  ptt($("task-mic"));
 
   // The player's keys win over the ask box's word jumps (Option/Alt+arrows) while the app is focused.
   window.addEventListener(
@@ -1823,7 +1767,7 @@ function voiceList(): SpeechSynthesisVoice[] {
 }
 
 function chooseVoice(v: SpeechSynthesisVoice | undefined): void {
-  speaker.voice = v;
+  speaker.setVoiceKey(v ? v.voiceURI || v.name : null);
   if (v) localStorage.setItem(VOICE_KEY, v.voiceURI || v.name);
   $<HTMLSelectElement>("voice-select").value = v ? v.voiceURI || v.name : "";
   if (($("voice-lab") as HTMLDetailsElement).open) renderVoiceLab();
@@ -1831,6 +1775,8 @@ function chooseVoice(v: SpeechSynthesisVoice | undefined): void {
 
 function wireVoices(): void {
   const sel = $<HTMLSelectElement>("voice-select");
+  // The chosen voice speaks from the first sentence, even before the browser lists its voices.
+  speaker.setVoiceKey(localStorage.getItem(VOICE_KEY));
   const fill = () => {
     const list = voiceList();
     if (!list.length) return;
@@ -1845,7 +1791,7 @@ function wireVoices(): void {
     const chosen = findVoice(list, speaker.voice ? speaker.voice.voiceURI || speaker.voice.name : localStorage.getItem(VOICE_KEY)) ?? pickDefaultVoice(list);
     if (chosen) {
       sel.value = chosen.voiceURI || chosen.name;
-      speaker.voice = chosen;
+      speaker.setVoiceKey(chosen.voiceURI || chosen.name);
     }
     if (($("voice-lab") as HTMLDetailsElement).open) renderVoiceLab();
   };
@@ -1916,15 +1862,11 @@ function renderVoiceLab(): void {
 }
 
 function checkSupport(): void {
-  const missing: string[] = [];
-  if (!listener.supported) missing.push("speech recognition");
-  if (!speaker.supported) missing.push("speech synthesis");
-  if (missing.length) {
-    const text = `This browser doesn't support ${missing.join(" and ")} — use Chrome for voice. Typing still works.`;
+  if (!speaker.supported) {
+    const text = "This browser doesn't support speech synthesis: the driver's words show as subtitles only. Typing works as usual.";
     $("banner").dataset.sticky = text;
     setBanner(text);
-    if (!listener.supported) for (const id of ["mic-btn", "handsfree-btn", "task-mic"]) $<HTMLButtonElement>(id).disabled = true;
-    if (!speaker.supported) state.muted = true;
+    state.muted = true;
   }
 }
 

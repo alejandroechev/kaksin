@@ -270,18 +270,31 @@ test("a replacement types only what differs: the unchanged lines never move, and
   expect(await readDisk(path.join(ws, "fizzbuzz.js"))).toBe(before.replace("function fizzbuzz(n) {", "function fizzbuzz(count) {").replace("i <= n;", "i <= count;"));
 });
 
-test("speeds: the voice follows up to 1.5×; above that the driver goes on with subtitles only", async ({ page }) => {
+test("speeds: the voice speaks only at 1×; at every other speed the driver goes on with subtitles only", async ({ page }) => {
   const ws = await freshWorkspace("speeds");
   await startSession(page, ws, { cps: 80 });
   await scriptedToIdle(page);
-  await page.locator("#pp-faster").click();
-  await page.locator("#pp-faster").click();
-  await expect(page.locator("#pp-speed")).toHaveText("1.5×");
   await send(page, "hello there");
   await expect(page.locator("#transcript")).toContainText("You said: hello there.", { timeout: 15_000 });
-  await expect.poll(async () => (await utterances(page)).find((u) => u.text.startsWith("You said: hello there"))?.rate).toBe(1.5);
-  await expect(status(page)).toHaveText("1.5× · Idle", { timeout: 15_000 });
-  await page.keyboard.press("Alt+Equal");
+  await expect.poll(async () => (await utterances(page)).find((u) => u.text.startsWith("You said: hello there"))?.rate).toBe(1);
+  await expect(status(page)).toHaveText("1× · Idle", { timeout: 15_000 });
+  // 1.25× and 0.75×: subtitles only.
+  await page.locator("#pp-faster").click();
+  await expect(page.locator("#pp-speed")).toHaveText("1.25×");
+  await send(page, "hello faster");
+  await expect(page.locator("#transcript")).toContainText("You said: hello faster.", { timeout: 15_000 });
+  await expect(status(page)).toHaveText("1.25× · Idle", { timeout: 15_000 });
+  await page.locator("#pp-slower").click();
+  await page.locator("#pp-slower").click();
+  await expect(page.locator("#pp-speed")).toHaveText("0.75×");
+  await send(page, "hello slower");
+  await expect(page.locator("#transcript")).toContainText("You said: hello slower.", { timeout: 20_000 });
+  await expect(status(page)).toHaveText("0.75× · Idle", { timeout: 20_000 });
+  expect((await spoken(page)).some((s) => s.startsWith("You said: hello faster") || s.startsWith("You said: hello slower"))).toBe(false);
+  for (const x of ["1×", "1.25×", "1.5×", "2×"]) {
+    await page.keyboard.press("Alt+Equal");
+    await expect(page.locator("#pp-speed")).toHaveText(x);
+  }
   await expect(page.locator("#pp-speed")).toHaveText("2×");
   await send(page, "hello again");
   await expect(page.locator("#transcript")).toContainText("You said: hello again.", { timeout: 15_000 });
@@ -397,6 +410,30 @@ test("voices: Premium and Enhanced first, a voice lab to compare them, and the c
   await expect(page.locator("#voice-select")).toHaveValue("Zoe (Enhanced)");
   await send(page, "hello voice");
   await expect.poll(async () => (await utterances(page)).find((u) => u.text.startsWith("You said: hello voice"))?.voice, { timeout: 15_000 }).toBe("Zoe (Enhanced)");
+});
+
+test("every utterance uses the chosen voice: before the voice list has loaded, live, and replayed after a rewind", async ({ page }) => {
+  const ws = await freshWorkspace("voice-replay");
+  // The voice was chosen earlier; this browser reports its voices only after a moment.
+  await page.addInitScript(() => localStorage.setItem("pairpilot.voice", "Daniel"));
+  await page.addInitScript(installSpeechMocks, { msPerChar: 8, voicesAfterMs: 1500 });
+  await page.goto("/");
+  await expect(page.locator("#home:visible, #start-screen:visible").first()).toBeVisible();
+  if (await page.locator("#home").isVisible()) await page.locator("#home-new").click();
+  await page.locator("#task").fill("Build FizzBuzz in JavaScript and run it");
+  await page.locator("#workspace-input").fill(ws);
+  await page.locator("#start-btn").click();
+  await expect(page.locator("#start-screen")).toBeHidden();
+  await expect(page.locator("#subtitle")).toHaveAttribute("data-role", "question", { timeout: 40_000 });
+  const live = (await utterances(page)).length;
+  expect(live).toBeGreaterThan(0);
+  // Rewind to the start: past sentences are spoken again, in the same voice.
+  await page.locator("#timeline").click({ position: { x: 2, y: 4 } });
+  await expect(page.locator("#behind-chip")).toBeVisible();
+  await expect.poll(async () => (await utterances(page)).length, { timeout: 15_000 }).toBeGreaterThan(live);
+  await page.locator("#behind-chip").click();
+  const all = await utterances(page);
+  expect(all.filter((u) => u.voice !== "Daniel")).toEqual([]);
 });
 
 test("two tabs on one session: the speed one sets is the speed the other shows and steps from", async ({ page, context }) => {

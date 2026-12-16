@@ -249,7 +249,7 @@ describe("Taking the wheel", () => {
     hub2.attach(back as unknown as WebSocket, room.id);
     await waitFor(() => back.of("hello").length > 0);
     expect(back.wheel()).toMatchObject({ state: "agent" });
-    back.msg({ type: "utterance", text: "what changed?", via: "text" });
+    back.msg({ type: "utterance", text: "what changed?" });
     await waitFor(() => f.agents.length === 2 && f.agents[1]!.prompts.length > 0);
     expect(f.agents[1]!.prompts[0]).toMatch(/The navigator drove and changed: Files:\n- c\.js \(created, \+1\)[\s\S]*what changed\?/);
   });

@@ -1,6 +1,9 @@
 import { splitSentences } from "../shared/sentences";
 import { voiceRate } from "./voices";
 
+/** How long the first sentence waits for the browser's voice list (when a voice is chosen). */
+const VOICES_WAIT_MS = 1200;
+
 export interface SpeakerCallbacks {
   onStart(id: string): void;
   onDone(id: string): void;
@@ -19,24 +22,27 @@ interface Item {
  * so the driver's tools resume in sync with the voice. While the driver is held the
  * live voice is *parked*: the sentence is cut and replays from its start on release
  * (Chrome's own pause/resume is unreliable). A second channel speaks past sentences
- * while replaying at 1×; it only runs while the live voice is parked.
+ * while replaying at 1×; it only runs while the live voice is parked. The voice speaks
+ * only at 1×. Every utterance — live, resumed, replayed — gets the chosen voice, looked
+ * up in the browser's current voice list each time (Chrome hands out new voice objects
+ * when the list changes, and the list may arrive after the first sentence).
  */
 export class Speaker {
   readonly supported = typeof window !== "undefined" && "speechSynthesis" in window;
   /** The chosen speech rate (Settings). */
   rate = 1;
-  /** The player's speed: the voice follows it up to 1.5× (above, the server sends subtitles only). */
+  /** The player's speed: the voice speaks only at 1× (at any other, the server sends subtitles only). */
   speed = 1;
-  voice: SpeechSynthesisVoice | undefined;
+  /** The chosen voice's key (its voiceURI, or name). */
+  private voiceKey: string | null = null;
+  /** Waiting (once) for the voice list before the first sentence; then speaking regardless. */
+  private voicesWait: "none" | "waiting" | "done" = "none";
   private queue: Item[] = [];
   private current: Item | undefined;
   private parked = false;
   private watchdog: number | undefined;
   private token = 0;
   private replaying = 0;
-  /** Text spoken recently, used by the echo filter. */
-  private recentText = "";
-  private recentUntil = 0;
 
   constructor(private readonly cb: SpeakerCallbacks) {}
 
@@ -44,23 +50,62 @@ export class Speaker {
     return this.current !== undefined && !this.parked;
   }
 
-  /** Text currently (or very recently) being spoken; "" while parked. */
-  echoReference(): string {
-    if (this.current && !this.parked) return this.current.text;
-    return Date.now() < this.recentUntil ? this.recentText : "";
+  /** The voice to speak with (its voiceURI, or name; null: the browser's default). */
+  setVoiceKey(key: string | null): void {
+    this.voiceKey = key;
+  }
+
+  /** The chosen voice, from the browser's current list (undefined: not there, or none chosen). */
+  get voice(): SpeechSynthesisVoice | undefined {
+    const key = this.voiceKey;
+    if (!key) return undefined;
+    const list = this.voices();
+    return list.find((v) => (v.voiceURI || v.name) === key) ?? list.find((v) => v.name === key);
+  }
+
+  /** A sentence's utterance, in the chosen voice at the rate for now. */
+  private utterance(text: string): SpeechSynthesisUtterance {
+    const u = new SpeechSynthesisUtterance(text);
+    u.rate = this.utteranceRate;
+    const v = this.voice;
+    if (v) {
+      u.voice = v;
+      u.lang = v.lang;
+    }
+    return u;
+  }
+
+  /**
+   * A voice is chosen but the browser hasn't listed its voices yet: wait for them (once,
+   * a moment at most) rather than speak in its default voice. True: waiting.
+   */
+  private awaitVoices(): boolean {
+    if (this.voicesWait === "waiting") return true;
+    if (!this.voiceKey || this.voicesWait === "done" || this.voices().length > 0) return false;
+    this.voicesWait = "waiting";
+    const synth = window.speechSynthesis;
+    const go = () => {
+      if (this.voicesWait !== "waiting") return;
+      this.voicesWait = "done";
+      synth.removeEventListener?.("voiceschanged", go);
+      this.speakSentence();
+    };
+    synth.addEventListener?.("voiceschanged", go);
+    window.setTimeout(go, VOICES_WAIT_MS);
+    return true;
   }
 
   voices(): SpeechSynthesisVoice[] {
     return this.supported ? window.speechSynthesis.getVoices() : [];
   }
 
-  /** Faster than the voice can follow (above 1.5×): subtitles only. */
+  /** Any speed but 1×: subtitles only. */
   private get silenced(): boolean {
     return voiceRate(this.rate, this.speed) === null;
   }
 
   /**
-   * The player's speed. Crossing above 1.5× silences the voice at once: the sentence
+   * The player's speed. Leaving 1× silences the voice at once: the sentence
    * playing (or parked) and those queued are cut and reported done, so the driver goes on.
    */
   setSpeed(speed: number): void {
@@ -112,20 +157,15 @@ export class Speaker {
     } else this.next();
   }
 
-  /** The utterance rate now: the chosen rate scaled by the player's speed. */
+  /** The utterance rate now: the chosen rate (the voice only speaks at 1×). */
   private get utteranceRate(): number {
     return voiceRate(this.rate, this.speed) ?? this.rate;
   }
 
-  /** A past sentence, replayed (at a speed the voice can follow) while the live voice is parked. */
+  /** A past sentence, replayed (at 1×) while the live voice is parked: in the chosen voice too. */
   replay(text: string): void {
     if (!this.supported || !this.parked || voiceRate(this.rate, this.speed) === null) return;
-    const u = new SpeechSynthesisUtterance(text);
-    u.rate = this.utteranceRate;
-    if (this.voice) {
-      u.voice = this.voice;
-      u.lang = this.voice.lang;
-    }
+    const u = this.utterance(text);
     this.replaying++;
     window.speechSynthesis.speak(u);
   }
@@ -174,19 +214,15 @@ export class Speaker {
     const item = this.current;
     if (!item || this.parked) return;
     const sentence = item.sentences[item.index];
-    // Above 1.5× (set while it was parked, say) nothing more is spoken.
+    // Away from 1× (set while it was parked, say) nothing more is spoken.
     if (sentence === undefined || this.silenced) {
       this.finishCurrent(true);
       this.next();
       return;
     }
+    if (this.awaitVoices()) return;
     const token = ++this.token;
-    const u = new SpeechSynthesisUtterance(sentence);
-    u.rate = this.utteranceRate;
-    if (this.voice) {
-      u.voice = this.voice;
-      u.lang = this.voice.lang;
-    }
+    const u = this.utterance(sentence);
     const advance = () => {
       if (token !== this.token || this.current !== item || this.parked) return;
       window.clearTimeout(this.watchdog);
@@ -211,8 +247,6 @@ export class Speaker {
     window.clearTimeout(this.watchdog);
     this.current = undefined;
     if (!item) return;
-    this.recentText = item.text;
-    this.recentUntil = Date.now() + 1500;
     this.cb.onSpeakingChange(false);
     if (report) this.cb.onDone(item.id);
   }

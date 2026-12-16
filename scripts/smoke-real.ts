@@ -199,7 +199,7 @@ async function main(): Promise<number> {
             if (!stats.questionSent && currentInserts === 12) {
               stats.questionSent = true;
               note("navigator→", `(voice, mid-edit) ${QUESTION}`);
-              send({ type: "utterance", text: QUESTION, via: "voice" });
+              send({ type: "utterance", text: QUESTION });
             } else if (stats.hold.phase === "idle" && stats.answerAfterInterrupt !== undefined && currentInserts === 8) startHold();
             break;
           case "editor_rollback":
@@ -215,7 +215,7 @@ async function main(): Promise<number> {
             setTimeout(() => {
               const answer = "Yes, sounds good — go ahead.";
               note("navigator→", `(voice answer) ${answer}`);
-              send({ type: "utterance", text: answer, via: "voice" });
+              send({ type: "utterance", text: answer });
             }, 500);
             break;
           case "term_start":

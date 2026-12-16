@@ -98,7 +98,7 @@ async function main(): Promise<number> {
       else if (m.type === "wheel_saved") note("editor", `the navigator saved ${m.path}`);
       // Simulated speech: done a little later.
       if (m.type === "speak") setTimeout(() => send({ type: "speech_done", id: m.id }), Math.min(1200, 150 + m.text.split(/\s+/).length * 40));
-      if (m.type === "waiting_for_navigator") setTimeout(() => send({ type: "utterance", text: "Yes, go ahead.", via: "voice" }), 400);
+      if (m.type === "waiting_for_navigator") setTimeout(() => send({ type: "utterance", text: "Yes, go ahead." }), 400);
     });
     await new Promise<void>((r, j) => (ws.once("open", () => r()), ws.once("error", j)));
     send({ type: "settings", speed: 120, muted: false, editPauseMs: 300 });
