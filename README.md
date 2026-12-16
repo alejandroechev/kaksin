@@ -335,7 +335,7 @@ Sometimes it's quicker to type the change yourself. **Take the wheel** (in the h
 
 ![The thinking card](docs/screenshots/16-thinking.png)
 
-While the model is working out its next step, the editor dims and a card in the middle says so: **Thinking… 0:07**, what it did last (`after: node --test → exit 0`), and — for backends that stream a reasoning summary (Copilot, Claude) — its latest line. A thin shimmer runs along the top of the editor. After 20 s the card adds "Still working — type to steer". It shows after a moment of thinking, so quick steps don't flash it.
+While the model is working out its next step, the editor dims and a card in the middle says so: **Thinking… 0:07**, what it did last (`after: node --test → exit 0`), and — for backends that stream a reasoning summary (Copilot, Claude) — that summary **in full** (it wraps, and scrolls when very long). It's only shown, never read aloud or subtitled. A thin shimmer runs along the top of the editor. After 20 s the card adds "Still working — type to steer". It shows after a moment of thinking, so quick steps don't flash it.
 
 **Waiting on a tool** shows the same card, saying what on and since when: **Running a command… 0:12**, **Reading a file…**, **Searching…** (a grep, a glob, the web), **Fetching a page…**, **Calling a tool…** (MCP), **Running a sub-agent…**, and **Waiting for a tool…** otherwise — with what it runs, reads or asks (`node --test`, `fizzbuzz.js`, a URL, a query) underneath in smaller, dimmer monospace. It has the same delay, and it doesn't show while the driver types or speaks, while it waits for your answer (the question has its own card), while you look back, or while you're at the wheel.
 
@@ -348,7 +348,6 @@ The Settings panel is one global record, for every session and every tab: the ba
 - **The driver's sentence:** white, over the bottom of the editor, at most two lines. Subtitles show even when you've muted the voice.
 - **Your last message:** blue, until the driver speaks again.
 - **The driver's question** isn't a subtitle: it's a **card in the middle of the editor**, like the thinking card — white text in the same font, a yellow border and a raised-hand icon ("Needs your input") — and it stays up until you answer. It's never cut: a long question wraps, and past about 40% of the editor's height it scrolls on its own. **Copy** copies it (the driver is told to put the exact command in the question when it needs you to run one).
-- **Its reasoning:** for backends that stream a reasoning summary (Copilot, Claude), each new complete sentence is shown in italics, dimmer, as **"Thinking: …"**, and read aloud like the narration (at 1×; muted or at another speed, subtitles only) — each sentence once, at most two per update. The driver's own words come first: when it starts speaking, the reasoning stops and what's queued is dropped. It's on the timeline, so a replay shows (and speaks) it too.
 - **Tool chips** under the subtitle:
   - a command, e.g. `▶ node fizzbuzz.js → exit 0` (click it to open the Tools pane)
   - a warning chip when a command changed files (see Safety)
@@ -359,7 +358,7 @@ The Settings panel is one global record, for every session and every tab: the ba
 Every frame the browser receives is recorded on a timeline: each sentence, every typing chunk, each edit's card and countdown, each save, each command's start, output and exit, and your messages and the driver's questions. Recording happens in memory, so a reload starts an empty timeline (the chat history is restored from the server).
 
 - **Play / Pause.** Typing in the ask box pauses too.
-- **Speed: − 1× +** steps through 0.5×, 0.75×, 1×, 1.25×, 1.5×, 2×, 3×, 4×, 6×, 8×, 12× and 16×. It applies to replaying the past **and to the live driver**: at 2× it types twice as fast and its pauses are half as long (at 16×, a 1.2 s pause between edits is 75 ms). However fast, typing goes out in chunks of at least one 30 ms tick (several lines at once at high speeds), so neither the page nor the server is flooded. **1× is the base typing speed** set in Settings. The voice speaks **only at 1×**; at every other speed (0.5×, 0.75×, 1.25× and up) you get **subtitles only**, and the driver paces by reading time. Leaving 1× silences what's being said (or queued) at once.
+- **Speed: − 1× +** steps through 0.5×, 0.75×, 1×, 1.25×, 1.5×, 2×, 3×, 4×, 6×, 8×, 12× and 16×. It applies to replaying the past **and to the live driver**: at 2× it types twice as fast and its pauses are half as long (at 16×, a 1.2 s pause between edits is 75 ms). However fast, typing goes out in chunks of at least one 30 ms tick (several lines at once at high speeds), so neither the page nor the server is flooded. **1× is the base typing speed** set in Settings. The voice speaks **only at 1×**; at every other speed (0.5×, 0.75×, 1.25× and up) you get **subtitles only**, and the driver paces by reading time. Leaving 1× silences what's being said (or queued) at once. Away from 1×, a **1×** button next to the speed brings it back (<kbd>Option</kbd>+<kbd>0</kbd>, "Back to 1×" in the Shortcuts pane), and a **"Voice off · 1× only"** note says why it's quiet; the speed's tooltip says so too.
 - **↺ Start of this edit** goes back to the start of the current edit's chapter (its card). Pressed twice within about 1.5 s, it goes to the edit before.
 - **⏭ Next edit** jumps to the next edit's chapter; past the last one, to live.
 - **Live:** `● live 1:23` at the live edge; behind it, **`0:12 behind · Back to live`**.
@@ -378,6 +377,7 @@ Reverse playback and the fast-rewind / fast-forward buttons are gone: you re-wat
 | <kbd>Option</kbd>+<kbd>←</kbd> | Start of this edit (twice: the edit before) |
 | <kbd>Option</kbd>+<kbd>→</kbd> | Next edit |
 | <kbd>Option</kbd>+<kbd>L</kbd> | Back to live |
+| <kbd>Option</kbd>+<kbd>0</kbd> | Back to 1× (the voice plays only at 1×) |
 | <kbd>Option</kbd>+<kbd>↓</kbd> / <kbd>Option</kbd>+<kbd>↑</kbd> | Next / previous change in the file |
 | <kbd>Option</kbd>+<kbd>H</kbd> | Take the wheel (take it now while handing over; hand it back) |
 | <kbd>⌘</kbd>+<kbd>Enter</kbd> (<kbd>Ctrl</kbd>+<kbd>Enter</kbd>) | At the wheel: hand back, with the ask box's text as the note |
