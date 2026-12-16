@@ -281,8 +281,8 @@ describe("scrolling with the driver", () => {
     expect(autoScrolls({ followScroll: true, paused: false, pending: true })).toBe(false);
   });
 
-  it("a hand scroll while playing turns Follow scroll off; while paused it leaves it as it was", () => {
-    expect(afterUserScroll({ followScroll: true, paused: false })).toBe(false);
+  it("a hand scroll never changes Follow scroll (only its button does), playing or paused", () => {
+    expect(afterUserScroll({ followScroll: true, paused: false })).toBe(true);
     expect(afterUserScroll({ followScroll: true, paused: true })).toBe(true);
     expect(afterUserScroll({ followScroll: false, paused: false })).toBe(false);
   });

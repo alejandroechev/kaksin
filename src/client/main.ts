@@ -1567,7 +1567,7 @@ function wireControls(): void {
     if (state.followScroll) editor.revealDriver();
     scheduleRender();
   };
-  // Scrolling by hand while playing turns Follow scroll off (paused, nothing scrolls anyway).
+  // Scrolling by hand never turns Follow scroll off (only its button does): the driver's next move re-syncs.
   editor.onUserScroll = () => {
     const next = afterUserScroll({ followScroll: state.followScroll, paused: player.view().paused });
     if (next !== state.followScroll) {

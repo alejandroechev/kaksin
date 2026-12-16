@@ -287,9 +287,12 @@ export function autoScrolls(p: { followScroll: boolean; paused: boolean; pending
   return p.followScroll && !p.paused && !p.pending;
 }
 
-/** Follow scroll after I scroll the editor by hand: off while playing (like opening another file turns Follow file off); paused, unchanged. */
+/**
+ * Follow scroll after I scroll the editor by hand: unchanged — only its button turns it off.
+ * I scroll freely; while it's on, the driver's next move (an edit, the caret) scrolls back.
+ */
 export function afterUserScroll(p: { followScroll: boolean; paused: boolean }): boolean {
-  return p.paused ? p.followScroll : false;
+  return p.followScroll;
 }
 
 /** Where a file coming into view scrolls: to the driver when auto-scrolling, else to where I left it (or the top). */

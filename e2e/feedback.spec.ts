@@ -633,7 +633,7 @@ test("scrolling: while paused nothing scrolls the editor — not seeks, ↺, the
   expect(await scrollTop(page)).toBe(there);
 });
 
-test("Follow scroll: on, the editor scrolls with the driver; a hand scroll while it plays turns it off; on again jumps back", async ({ page }) => {
+test("Follow scroll: on, the editor scrolls with the driver; a hand scroll doesn't turn it off (the next driver move re-syncs); only its button does", async ({ page }) => {
   test.setTimeout(240_000);
   const ws = await freshWorkspace("followscroll");
   await startSession(page, ws, { cps: 80 });
@@ -647,16 +647,19 @@ test("Follow scroll: on, the editor scrolls with the driver; a hand scroll while
   await send(page, "write a long file");
   // Following: as it types past the screen, the editor scrolls down with it.
   await expect.poll(() => scrollTop(page), { timeout: 60_000 }).toBeGreaterThan(200);
-  // A hand scroll while it plays: Follow scroll turns off and nothing pulls the view back.
+  // A hand scroll while it plays: Follow scroll stays on, and the driver's next move brings the view back.
   await wheelEditor(page, -100_000);
+  await expect(page.locator("#follow-scroll-btn")).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => scrollTop(page), { timeout: 20_000 }).toBeGreaterThan(200);
+  // Only the button turns it off: then nothing pulls the view back.
+  await page.locator("#follow-scroll-btn").click();
   await expect(page.locator("#follow-scroll-btn")).toHaveAttribute("aria-pressed", "false");
-  // (A follow scroll already queued for that frame may land after the wheel: scroll up once more.)
   await wheelEditor(page, -100_000);
   await expect.poll(() => scrollTop(page)).toBe(0);
   const lines = (await editorText(page)).split("\n").length;
   await expect.poll(async () => (await editorText(page)).split("\n").length, { timeout: 20_000 }).toBeGreaterThan(lines + 5);
   expect(await scrollTop(page)).toBe(0);
-  // It's remembered across a reload.
+  // It's remembered across a reload (this tab's own).
   await page.reload();
   await expect(page.locator("#follow-scroll-btn")).toHaveAttribute("aria-pressed", "false");
   // On again: the editor jumps to the driver.
