@@ -5,6 +5,7 @@ delete process.env.COPILOT_CLI_PATH;
 import fs from "node:fs/promises";
 import path from "node:path";
 import { SessionStore } from "./sessionStore";
+import { GlobalSettings } from "./globalSettings";
 import { startApp } from "./app";
 import { copilotAgentFactory } from "./agent/copilotAgent";
 import { AgentSettings, ConfigStore, defaultConfigDir } from "./agent/agentSettings";
@@ -47,10 +48,17 @@ const agents = new AgentService(settings, {
 const store = new SessionStore(path.join(defaultConfigDir(), "sessions"));
 const maxRunning = Number(process.env.PAIRPILOT_MAX_RUNNING);
 
+// The settings, global for now (every session and tab): ~/.pairpilot/settings.json (0600);
+// the first time, from the most recently used stored session's.
+const settingsStore = await GlobalSettings.open(path.join(defaultConfigDir(), "settings.json"), {
+  seed: async () => (await store.list()).sort((a, b) => b.updatedAt - a.updatedAt)[0]?.settings,
+});
+
 const app = await startApp({
   port,
   agents,
   store,
+  settings: settingsStore,
   ...(Number.isFinite(maxRunning) && maxRunning > 0 ? { maxRunning } : {}),
   workspaceRoot: process.env.PAIRPILOT_WORKSPACE_ROOT || undefined,
   // The local credential scripts send (x-pairpilot-token, /ws?token=); random per start unless given.

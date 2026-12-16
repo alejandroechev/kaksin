@@ -10,7 +10,7 @@ import type { SessionStore, StoredSession } from "./sessionStore";
 import type { AgentKind, ProviderId } from "../shared/agents";
 import { listStatus, type SessionSummary } from "../shared/sessions";
 import { API_OWNER, WheelController, DEFAULT_WHEEL_GRACE_MS } from "./wheelController";
-import { applySettings, type AgentStatus, type ClientMessage, type ServerMessage, type SessionInfo, type Settings, type TranscriptEntry, type TranscriptRole, type WorkFiles } from "../shared/protocol";
+import { type AgentStatus, type ClientMessage, type ServerMessage, type SessionInfo, type Settings, type TranscriptEntry, type TranscriptRole, type WorkFiles } from "../shared/protocol";
 
 export const MAX_TRANSCRIPT_IN_MEMORY = 1000;
 
@@ -80,7 +80,8 @@ export class Room implements UiPort {
     this.title = deps.title;
     this.createdAt = deps.createdAt;
     this.updatedAt = deps.stored?.updatedAt ?? Date.now();
-    this.settings = { ...deps.settings };
+    // The global settings object itself: a change anywhere applies here too.
+    this.settings = deps.settings;
     const s = deps.stored;
     if (s) {
       this.transcriptLog = s.transcript.slice(-MAX_TRANSCRIPT_IN_MEMORY);
@@ -294,11 +295,6 @@ export class Room implements UiPort {
         else await this.wheel.save(owner, msg.path, msg.content, typeof msg.expected === "string" ? msg.expected : null, rev);
         break;
       }
-      case "settings":
-        applySettings(this.settings, msg);
-        this.broadcast({ type: "settings", settings: this.settings });
-        this.persist();
-        break;
       case "audible":
         this.audible.set(from, msg.audible === true);
         if (!msg.audible && ![...this.clients].some((c) => this.audible.get(c) !== false)) this.session.speech.releaseAll();

@@ -47,7 +47,7 @@ import { chipLabel, type SelectionChip } from "../shared/context";
 import { attributeHunks, changeCounts, lineAuthors, nextChange, prevChange, type ChangeHunk } from "../shared/changes";
 import { formatClock, formatSpeed, type TimelineMarker } from "../shared/timeline";
 import { lfOffset, rawSlice, toLf } from "../shared/eol";
-import { DEFAULT_EDIT_PAUSE_MS, type AgentStatus, type ClientMessage, type ModelInfo, type ServerMessage, type TranscriptEntry } from "../shared/protocol";
+import { DEFAULT_EDIT_PAUSE_MS, type AgentStatus, type ClientMessage, type ModelInfo, type ServerMessage, type Settings, type TranscriptEntry } from "../shared/protocol";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -163,8 +163,8 @@ function connect(): void {
   const ws = new WebSocket(`${proto}://${location.host}/ws?${params}`);
   socket = ws;
   ws.onopen = () => {
-    send({ type: "settings", muted: state.muted || !speaker.supported });
-    send({ type: "audible", audible: state.audible });
+    // The settings are the server's (global); a browser that can't speak just isn't a listener.
+    send({ type: "audible", audible: state.audible && speaker.supported });
     while (outbox.length) ws.send(JSON.stringify(outbox.shift()));
     // A pause (e.g. text in the ask box) outlives a reconnect; the server forgot it with the old socket.
     player.resync();
@@ -286,7 +286,7 @@ function updateAudible(): void {
   if (now === state.audible) return;
   state.audible = now;
   if (!now) speaker.cancel().forEach((id) => send({ type: "speech_done", id }));
-  send({ type: "audible", audible: now });
+  send({ type: "audible", audible: now && speaker.supported });
 }
 
 function onStartScreen(): boolean {
@@ -886,7 +886,7 @@ function stopDriving(): void {
   drive.sent = false;
   askInput.readOnly = false;
   state.viewPath = null;
-  setFollowFile(true);
+  setFollowFile(true, false);
   askInput.placeholder = "Ask or instruct… (typing pauses the driver; Enter sends, Shift+Enter new line)";
   $("send-btn").textContent = "Send";
   setText($("wheel-saved"), "");
@@ -1184,9 +1184,10 @@ function renderMenu(): void {
   $("menu").replaceChildren(...items);
 }
 
-function openPane(pane: PaneId | null): void {
+function openPane(pane: PaneId | null, push = true): void {
   state.pane = pane;
   localStorage.setItem(PANE_KEY, pane ?? "none");
+  if (push) pushSetting({ pane: pane ?? "none" });
   const el = $("pane");
   el.hidden = pane === null;
   el.dataset.pane = pane ?? "";
@@ -1263,6 +1264,56 @@ function applySettings(settings: Extract<ServerMessage, { type: "settings" }>["s
     speaker.setSpeed(rate);
     player.setSpeed(rate, { quiet: true });
   }
+  applyPrefs(settings);
+}
+
+/**
+ * The page's preferences from the (global) settings, applied quietly; this browser's
+ * storage is only a cache. One the server doesn't have yet (an older install) is sent up.
+ */
+function applyPrefs(p: Settings): void {
+  const missing: Partial<Settings> = {};
+  applyingRemote = true;
+  try {
+    if (p.voice) {
+      if (speaker.voice?.voiceURI !== p.voice && speaker.voice?.name !== p.voice) {
+        speaker.setVoiceKey(p.voice);
+        localStorage.setItem(VOICE_KEY, p.voice);
+        const sel = $<HTMLSelectElement>("voice-select");
+        if ([...sel.options].some((o) => o.value === p.voice)) sel.value = p.voice;
+        if (($("voice-lab") as HTMLDetailsElement).open) renderVoiceLab();
+      }
+    } else if (localStorage.getItem(VOICE_KEY)) missing.voice = localStorage.getItem(VOICE_KEY)!;
+    if (typeof p.speechRate === "number") {
+      speaker.rate = clampRate(p.speechRate);
+      $<HTMLInputElement>("rate").value = String(speaker.rate);
+      setText($("rate-label"), `${speaker.rate.toFixed(2)}×`);
+    } else if (speaker.rate !== 1) missing.speechRate = speaker.rate;
+    if (typeof p.followFile === "boolean") setFollowFile(p.followFile, false);
+    else if (localStorage.getItem(FOLLOW_FILE_KEY) !== null) missing.followFile = state.follow;
+    if (typeof p.followScroll === "boolean") setFollowScroll(p.followScroll, false);
+    else if (localStorage.getItem(FOLLOW_SCROLL_KEY) !== null) missing.followScroll = state.followScroll;
+    if (p.changeView) {
+      state.changeView = readView(p.changeView);
+      localStorage.setItem(VIEW_KEY, state.changeView);
+    } else if (localStorage.getItem(VIEW_KEY) !== null) missing.changeView = state.changeView;
+    if (p.baseline) {
+      state.baseline = readBaseline(p.baseline);
+      localStorage.setItem(BASELINE_KEY, state.baseline);
+    } else if (localStorage.getItem(BASELINE_KEY) !== null) missing.baseline = state.baseline;
+    renderChangeBar();
+    if (p.pane) {
+      const pane = readPane(p.pane);
+      if (pane !== state.pane) openPane(pane, false);
+    } else if (localStorage.getItem(PANE_KEY) !== null) missing.pane = state.pane ?? "none";
+    if (p.model) {
+      const start = $<HTMLSelectElement>("start-model");
+      if ([...start.options].some((o) => o.value === p.model)) start.value = p.model;
+    }
+  } finally {
+    applyingRemote = false;
+  }
+  if (Object.keys(missing).length) pushSetting(missing);
 }
 
 function renderNarrate(on: boolean): void {
@@ -1374,7 +1425,7 @@ function handle(msg: ServerMessage): void {
       state.workspace = msg.session.workspace;
       state.opened = [];
       state.viewPath = null;
-      setFollowFile(true);
+      setFollowFile(true, false);
       state.disk.clear();
       state.chips = [];
       state.pendingSel = null;
@@ -1568,6 +1619,7 @@ function wireControls(): void {
     b.onclick = () => {
       state.changeView = readView(b.dataset.view ?? null);
       localStorage.setItem(VIEW_KEY, state.changeView);
+      pushSetting({ changeView: state.changeView });
       renderChangeBar();
       scheduleRender();
     };
@@ -1575,6 +1627,7 @@ function wireControls(): void {
   $<HTMLSelectElement>("chg-baseline").addEventListener("change", (e) => {
     state.baseline = readBaseline((e.target as HTMLSelectElement).value);
     localStorage.setItem(BASELINE_KEY, state.baseline);
+    pushSetting({ baseline: state.baseline });
     scheduleRender();
   });
   $("chg-prev").innerHTML = icon("arrow-up", 13);
@@ -1614,9 +1667,11 @@ function wireControls(): void {
   $("rate").addEventListener("input", (e) => {
     speaker.rate = clampRate(Number((e.target as HTMLInputElement).value));
     setText($("rate-label"), `${speaker.rate.toFixed(2)}×`);
+    pushSetting({ speechRate: speaker.rate });
   });
   $("model-select").addEventListener("change", () => {
     $<HTMLSelectElement>("start-model").value = $<HTMLSelectElement>("model-select").value;
+    pushSetting({ model: $<HTMLSelectElement>("model-select").value });
     if (state.sessionActive) setBanner("The model applies to the next session (⋯ → New session).", true);
   });
   $("term-clear").onclick = () => terminalEl.replaceChildren();
@@ -1755,14 +1810,24 @@ function wireControls(): void {
   }).observe($("subtitles"));
 }
 
-function setFollowFile(on: boolean): void {
+function setFollowFile(on: boolean, push = true): void {
+  const changed = state.follow !== on;
   state.follow = on;
   localStorage.setItem(FOLLOW_FILE_KEY, String(on));
+  if (push && changed) pushSetting({ followFile: on });
 }
 
-function setFollowScroll(on: boolean): void {
+function setFollowScroll(on: boolean, push = true): void {
+  const changed = state.followScroll !== on;
   state.followScroll = on;
   localStorage.setItem(FOLLOW_SCROLL_KEY, String(on));
+  if (push && changed) pushSetting({ followScroll: on });
+}
+
+/** The settings are global (every session and tab): a change here goes to the server, which tells every tab. */
+let applyingRemote = false;
+function pushSetting(change: Partial<Settings>): void {
+  if (!applyingRemote) send({ type: "settings", ...change });
 }
 
 function renderChangeBar(): void {
@@ -1779,6 +1844,7 @@ function voiceList(): SpeechSynthesisVoice[] {
 function chooseVoice(v: SpeechSynthesisVoice | undefined): void {
   speaker.setVoiceKey(v ? v.voiceURI || v.name : null);
   if (v) localStorage.setItem(VOICE_KEY, v.voiceURI || v.name);
+  if (v) pushSetting({ voice: v.voiceURI || v.name });
   $<HTMLSelectElement>("voice-select").value = v ? v.voiceURI || v.name : "";
   if (($("voice-lab") as HTMLDetailsElement).open) renderVoiceLab();
 }
@@ -1898,7 +1964,7 @@ wireVoices();
 checkSupport();
 renderMenu();
 renderChips();
-openPane(state.pane);
+openPane(state.pane, false);
 void startAgent.load();
 void settingsAgent.load();
 render();

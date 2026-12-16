@@ -10,7 +10,8 @@ import type { AgentService } from "./agent/service";
 import { AGENT_LABELS, AGENT_PROVIDERS, PROVIDER_LABELS, type AgentKind, type ProviderId } from "../shared/agents";
 import { titleFromTask, type SessionSummary } from "../shared/sessions";
 import { pickDefaultModel } from "./agent/models";
-import { applySettings, defaultSettings, type ClientMessage, type ModelInfo, type ServerMessage, type Settings } from "../shared/protocol";
+import { type ClientMessage, type ModelInfo, type ServerMessage, type Settings } from "../shared/protocol";
+import { GlobalSettings } from "./globalSettings";
 
 export interface HubOptions {
   /** A fixed backend (tests), or… */
@@ -26,6 +27,8 @@ export interface HubOptions {
   maxRunning?: number;
   /** How long a driving tab may be gone before the wheel is handed back for it (default 60 s). */
   wheelGraceMs?: number;
+  /** The global settings (default: in memory only). */
+  settings?: GlobalSettings;
 }
 
 export const DEFAULT_MAX_RUNNING = 4;
@@ -46,8 +49,11 @@ export class Hub {
   /** Browsers on the sessions home / start screen. */
   private lobby = new Set<WebSocket>();
   private roomOf = new Map<WebSocket, Room>();
-  /** The speed and mute new sessions start with (the last ones set). */
-  private defaults: Settings = defaultSettings();
+  /** The settings, global: every session and tab (see GlobalSettings). */
+  readonly global: GlobalSettings;
+  private get defaults(): Settings {
+    return this.global.settings;
+  }
   private defaultModel: string;
   private models: { factory: AgentFactory; models: Promise<ModelInfo[]> } | undefined;
   private listTimer: NodeJS.Timeout | undefined;
@@ -60,6 +66,7 @@ export class Hub {
     if (!opts.factory && !opts.agents) throw new Error("Hub needs a factory or an agent service.");
     this.maxRunning = Math.max(1, opts.maxRunning ?? DEFAULT_MAX_RUNNING);
     this.defaultModel = this.factory.defaultModel;
+    this.global = opts.settings ?? GlobalSettings.memory();
     opts.agents?.onChange(() => this.agentChanged());
   }
 
@@ -76,7 +83,7 @@ export class Hub {
           createdAt: rec.createdAt,
           info: { workspace: rec.workspace, workspaceLabel: tildify(rec.workspace), model: rec.agent.model, task: rec.task, agentKind: rec.agent.kind },
           agent: { kind: rec.agent.kind, provider: rec.agent.provider, label: rec.agent.label },
-          settings: { ...defaultSettings(), ...(rec.settings ?? this.defaults) },
+          settings: this.defaults,
           stored: rec,
         }),
       );
@@ -195,7 +202,11 @@ export class Hub {
       await this.startSession(msg.task, msg.workspace, msg.model, from);
       return;
     }
-    if (msg.type === "settings") applySettings(this.defaults, msg);
+    if (msg.type === "settings") {
+      const { type: _t, ...change } = msg;
+      this.changeSettings(change);
+      return;
+    }
     await this.roomOf.get(from)?.handle(msg, from);
   }
 
@@ -306,10 +317,19 @@ export class Hub {
     this.listTimer.unref?.();
   }
 
+  /** The global settings changed: applied once, saved, and every tab (every session, the home) hears it. */
+  changeSettings(change: Partial<Record<keyof Settings, unknown>>, reset = false): Settings {
+    if (reset) this.global.reset();
+    this.global.apply(change);
+    for (const c of this.allClients()) this.send(c, { type: "settings", settings: this.defaults });
+    return this.defaults;
+  }
+
   async shutdown(): Promise<void> {
     clearTimeout(this.listTimer);
     await Promise.all([...this.rooms.values()].map((r) => r.shutdown().catch(() => undefined)));
     await this.opts.store?.flush();
+    await this.global.flush();
     for (const c of this.lobby) c.close();
   }
 

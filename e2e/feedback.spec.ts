@@ -6,6 +6,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { test, expect, type Page } from "@playwright/test";
 import { installSpeechMocks } from "./speechMocks";
+import { resetSettings } from "./settings";
 import { FAKE_LONG, FAKE_TEST } from "../src/server/agent/fakeAgent";
 
 const WS_ROOT = path.resolve(".test-workspaces/e2e");
@@ -64,6 +65,10 @@ function recordFrames(page: Page): Array<{ type: string; [k: string]: unknown }>
   page.on("websocket", (ws) => ws.on("framereceived", (f) => typeof f.payload === "string" && frames.push(JSON.parse(f.payload))));
   return frames;
 }
+
+test.beforeEach(async ({ request }) => {
+  await resetSettings(request);
+});
 
 test.describe.configure({ mode: "serial" });
 
@@ -477,6 +482,44 @@ test("every utterance uses the chosen voice: before the voice list has loaded, l
   await page.locator("#behind-chip").click();
   const all = await utterances(page);
   expect(all.filter((u) => u.voice !== "Daniel")).toEqual([]);
+});
+
+test("settings are global: a change in one tab shows in the others live, and a reload (or another session) keeps it", async ({ page, context }) => {
+  const ws = await freshWorkspace("global-settings");
+  await startSession(page, ws, { cps: 80 });
+  await scriptedToIdle(page);
+  const other = await context.newPage();
+  await other.addInitScript(installSpeechMocks, { msPerChar: 8 });
+  await other.goto(page.url());
+  await expect(other.locator("#pp-speed")).toHaveText("1×");
+  // Change them in the first tab.
+  await page.locator("#follow-scroll-btn").click();
+  await page.locator('#change-bar .seg-btn[data-view="off"]').click();
+  await page.locator('.rail-btn[data-pane="settings"]').click();
+  await page.locator("#voice-select").selectOption("Daniel");
+  await page.locator("#narrate-btn").click();
+  await page.locator("#rate").fill("1.3");
+  // The other tab follows, live.
+  await expect(other.locator("#follow-scroll-btn")).toHaveAttribute("aria-pressed", "false");
+  await expect(other.locator('#change-bar .seg-btn[data-view="off"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(other.locator("#pane")).toHaveAttribute("data-pane", "settings");
+  await expect(other.locator("#voice-select")).toHaveValue("Daniel");
+  await expect(other.locator("#narrate-btn")).toHaveAttribute("aria-pressed", "false");
+  await expect(other.locator("#rate")).toHaveValue("1.3");
+  // A fresh page (its own storage cleared) gets them from the server.
+  await other.evaluate(() => localStorage.clear());
+  await other.reload();
+  await expect(other.locator("#follow-scroll-btn")).toHaveAttribute("aria-pressed", "false");
+  await expect(other.locator('#change-bar .seg-btn[data-view="off"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(other.locator("#voice-select")).toHaveValue("Daniel");
+  await expect(other.locator("#narrate-btn")).toHaveAttribute("aria-pressed", "false");
+  // Put them back (the server is shared by the other tests).
+  await page.locator("#follow-scroll-btn").click();
+  await page.locator('#change-bar .seg-btn[data-view="marks"]').click();
+  await page.locator("#narrate-btn").click();
+  await page.locator("#rate").fill("1");
+  await page.locator('.rail-btn[data-pane="changes"]').click();
+  await expect(other.locator("#narrate-btn")).toHaveAttribute("aria-pressed", "true");
 });
 
 test("two tabs on one session: the speed one sets is the speed the other shows and steps from", async ({ page, context }) => {

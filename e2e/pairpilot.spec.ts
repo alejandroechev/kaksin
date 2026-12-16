@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { test, expect, type Page } from "@playwright/test";
 import { installSpeechMocks } from "./speechMocks";
+import { resetSettings } from "./settings";
 import { FAKE_FIZZBUZZ } from "../src/server/agent/fakeAgent";
 
 const WS_ROOT = path.resolve(".test-workspaces/e2e");
@@ -70,6 +71,10 @@ async function seekIntoFirstEdit(page: Page): Promise<string> {
   }
   return editorText(page);
 }
+
+test.beforeEach(async ({ request }) => {
+  await resetSettings(request);
+});
 
 test.describe.configure({ mode: "serial" });
 

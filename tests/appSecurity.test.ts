@@ -83,6 +83,7 @@ describe("only this page (or a script with the local token) drives PairPilot (re
     const json = { "content-type": "application/json" };
     expect((await request(`${a.url}/api/sessions`)).status).toBe(403);
     expect((await request(`${a.url}/api/agent`)).status).toBe(403);
+    expect((await request(`${a.url}/api/settings`)).status).toBe(403);
     expect((await request(`${a.url}/api/sessions/00000000-0000-4000-8000-000000000000/end`, { method: "POST", headers: json, body: "{}" })).status).toBe(403);
     expect((await request(`${a.url}/api/sessions/00000000-0000-4000-8000-000000000000/wheel`, { method: "POST", headers: json, body: '{"action":"take"}' })).status).toBe(403);
     const ok = { ...json, "x-pairpilot-token": a.token };

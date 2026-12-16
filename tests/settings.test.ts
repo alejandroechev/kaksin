@@ -16,6 +16,16 @@ describe("settings messages", () => {
     expect(s).toMatchObject({ rate: 0.5, editPauseMs: 0, speed: defaultSettings().speed, muted: false });
   });
 
+  it("takes the view preferences too (validated): voice, speech rate, follow toggles, change view and baseline, pane, model", () => {
+    const s = defaultSettings();
+    applySettings(s, { voice: "Ava (Premium)", speechRate: 1.3, followFile: false, followScroll: false, changeView: "diff", baseline: "edit", pane: "chat", model: "gpt-x" });
+    expect(s).toMatchObject({ voice: "Ava (Premium)", speechRate: 1.3, followFile: false, followScroll: false, changeView: "diff", baseline: "edit", pane: "chat", model: "gpt-x" });
+    applySettings(s, { speechRate: 9, changeView: "bogus", baseline: 3, pane: "none", voice: 7, model: "" });
+    expect(s).toMatchObject({ speechRate: 1.6, changeView: "diff", baseline: "edit", pane: "none", voice: "Ava (Premium)", model: "gpt-x" });
+    applySettings(s, { pane: "nope" });
+    expect(s.pane).toBe("none");
+  });
+
   it("paces by the player's speed (1 when unset)", () => {
     expect(playRate({ speed: 10, muted: false })).toBe(1);
     expect(playRate({ speed: 10, muted: false, rate: 2 })).toBe(2);

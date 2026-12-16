@@ -1,6 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
 
 const PORT = 4318;
+/** The E2E server's local token (see e2e/settings.ts). */
+const E2E_TOKEN = "e2e-local-token";
 /** e2e/agentServer.ts: first run, with fake OpenAI / Anthropic servers (see AGENT_E2E). */
 const AGENT_PORT = 4319;
 const desktop = { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 860 } };
@@ -43,6 +45,8 @@ export default defineConfig({
         PAIRPILOT_MAX_RUNNING: "50",
         // A driving tab that closes gets the wheel handed back for it after this long.
         PAIRPILOT_WHEEL_GRACE_MS: "3000",
+        // The specs reset the (global) settings before each test through the local API.
+        PAIRPILOT_TOKEN: E2E_TOKEN,
       },
     },
     {

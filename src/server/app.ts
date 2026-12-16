@@ -97,7 +97,7 @@ export async function startApp(opts: AppOptions): Promise<RunningApp> {
       res.end(JSON.stringify(hub.factory.debugLog()));
       return;
     }
-    const api = url.pathname === "/api/sessions" || url.pathname.startsWith("/api/sessions/") || url.pathname.startsWith("/api/agent");
+    const api = url.pathname === "/api/sessions" || url.pathname.startsWith("/api/sessions/") || url.pathname.startsWith("/api/agent") || url.pathname === "/api/settings";
     // The sessions and the driver's settings: this page's origin (or none: a script) and the local token, always.
     if (api && (!sameOrigin(req) || !tokenOk(req.headers[TOKEN_HEADER], token))) {
       res.writeHead(403, { "content-type": "application/json", "cache-control": "no-store" });
@@ -107,6 +107,23 @@ export async function startApp(opts: AppOptions): Promise<RunningApp> {
     if (url.pathname === "/api/sessions" || url.pathname.startsWith("/api/sessions/")) {
       await sessionsApi(hub, url.pathname, req, res);
       return;
+    }
+    if (url.pathname === "/api/settings") {
+      // The global settings: GET them; POST a change (JSON), or {"reset": true} for the defaults.
+      const json = (status: number, body: unknown) => {
+        res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+        res.end(JSON.stringify(body));
+      };
+      if (req.method === "GET") return json(200, hub.global.settings);
+      if (req.method !== "POST") return json(405, { error: "Method not allowed." });
+      if (!sameOriginJson(req)) return json(403, { error: "Forbidden." });
+      try {
+        const body = ((await readJson(req)) ?? {}) as Record<string, unknown>;
+        const { reset, ...change } = body;
+        return json(200, hub.changeSettings(change, reset === true));
+      } catch (e) {
+        return json(400, { error: (e as Error).message });
+      }
     }
     if (url.pathname.startsWith("/api/agent") && opts.agents) {
       await agentApi(opts.agents, url.pathname, req, res);

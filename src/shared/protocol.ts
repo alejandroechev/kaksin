@@ -19,6 +19,19 @@ export interface Settings {
   editPauseMs?: number;
   /** "Narrate before typing": the explanation is spoken in full before the edit types. Default false when absent; new sessions get true. */
   narrateFirst?: boolean;
+  // The page's preferences (the server keeps them, global like the rest; the page applies them).
+  /** The chosen voice's key (voiceURI or name). */
+  voice?: string;
+  /** The voice's speech rate (0.7–1.6). */
+  speechRate?: number;
+  followFile?: boolean;
+  followScroll?: boolean;
+  changeView?: "marks" | "diff" | "off";
+  baseline?: "session" | "message" | "edit";
+  /** The open pane ("none": closed). */
+  pane?: "changes" | "chat" | "tools" | "settings" | "none";
+  /** The model new sessions start with. */
+  model?: string;
 }
 
 /** One of the agent's edits, announced before it types (the chapter card and the timeline's chapters). */
@@ -83,7 +96,8 @@ export type ClientMessage =
   | { type: "utterance"; text: string; message?: string; label?: string }
   | { type: "speech_started"; id: string }
   | { type: "speech_done"; id: string }
-  | { type: "settings"; speed?: Speed; muted?: boolean; rate?: number; editPauseMs?: number; narrateFirst?: boolean }
+  /** A change to the global settings (every session and tab gets it). */
+  | ({ type: "settings" } & Partial<Settings>)
   /**
    * This client is paused or behind live (true) or playing at the live edge (false).
    * The server's gate is held while any connected client holds. With `rewind`, the
@@ -217,8 +231,18 @@ export function voiceAt(speed: number): boolean {
 }
 
 /** A settings message applied to `settings` (values out of range are clamped, unknown ones ignored). */
-export function applySettings(settings: Settings, msg: { speed?: unknown; muted?: unknown; rate?: unknown; editPauseMs?: unknown; narrateFirst?: unknown }): void {
+export function applySettings(settings: Settings, msg: Partial<Record<keyof Settings, unknown>>): void {
   const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+  const text = (v: unknown, max = 300): v is string => typeof v === "string" && v.trim().length > 0 && v.length <= max;
+  const oneOf = <T extends string>(v: unknown, all: readonly T[]): v is T => all.includes(v as T);
+  if (text(msg.voice)) settings.voice = msg.voice;
+  if (num(msg.speechRate)) settings.speechRate = Math.round(Math.max(0.7, Math.min(1.6, msg.speechRate)) * 100) / 100;
+  if (typeof msg.followFile === "boolean") settings.followFile = msg.followFile;
+  if (typeof msg.followScroll === "boolean") settings.followScroll = msg.followScroll;
+  if (oneOf(msg.changeView, ["marks", "diff", "off"] as const)) settings.changeView = msg.changeView;
+  if (oneOf(msg.baseline, ["session", "message", "edit"] as const)) settings.baseline = msg.baseline;
+  if (msg.pane !== undefined) settings.pane = oneOf(msg.pane, ["changes", "chat", "tools", "settings", "none"] as const) ? msg.pane : "none";
+  if (text(msg.model, 200)) settings.model = msg.model;
   if (num(msg.speed)) settings.speed = Math.max(0, Math.min(1000, msg.speed));
   if (typeof msg.muted === "boolean") settings.muted = msg.muted;
   if (num(msg.rate)) settings.rate = Math.max(PLAY_SPEEDS[0], Math.min(PLAY_SPEEDS[PLAY_SPEEDS.length - 1]!, msg.rate));
