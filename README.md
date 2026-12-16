@@ -335,7 +335,7 @@ While the model is working out its next step, the editor dims and a card in the 
 
 ### Settings are global
 
-The Settings panel is one global record, for every session and every tab: the base typing speed, mute, the pause between edits, narrate before typing, the voice and its speech rate, and the model new sessions start with — nothing else. Follow file, Follow scroll, the open pane and the change marks' view and baseline are each tab's own (remembered in this browser); the player's speed is each session's own (its tabs share one driver, so they share its speed). None of them is saved to the settings file or synced to other sessions (older files that have them are read without them). Change one anywhere and every open tab — of any session, and the home — updates at once; new sessions and stored ones use it. It's kept in `~/.pairpilot/settings.json` (`0600`, written atomically); the first time, it starts from the most recently used session's settings, and a browser's own older choices (it keeps a copy in its storage, as a cache) fill in what the server doesn't have yet. Scripts can read it with `GET /api/settings` and change it with `POST /api/settings` (JSON; `{"reset": true}` for the defaults), with the local token.
+The Settings panel is one global record, for every session and every tab: the base typing speed, mute, the pause between edits, narrate before typing, the voice and its speech rate, the model new sessions start with, and the [keyboard shortcuts](#the-player-a-dvr-on-the-drivers-live-stream) — nothing else. Follow file, Follow scroll, the open pane and the change marks' view and baseline are each tab's own (remembered in this browser); the player's speed is each session's own (its tabs share one driver, so they share its speed). None of them is saved to the settings file or synced to other sessions (older files that have them are read without them). Change one anywhere and every open tab — of any session, and the home — updates at once; new sessions and stored ones use it. It's kept in `~/.pairpilot/settings.json` (`0600`, written atomically); the first time, it starts from the most recently used session's settings, and a browser's own older choices (it keeps a copy in its storage, as a cache) fill in what the server doesn't have yet. Scripts can read it with `GET /api/settings` and change it with `POST /api/settings` (JSON; `{"reset": true}` for the defaults), with the local token.
 
 ### Subtitles
 
@@ -373,13 +373,21 @@ Reverse playback and the fast-rewind / fast-forward buttons are gone: you re-wat
 | <kbd>Option</kbd>+<kbd>→</kbd> | Next edit |
 | <kbd>Option</kbd>+<kbd>L</kbd> | Back to live |
 | <kbd>Option</kbd>+<kbd>↓</kbd> / <kbd>Option</kbd>+<kbd>↑</kbd> | Next / previous change in the file |
-| <kbd>Option</kbd>+<kbd>H</kbd> | Take the wheel (or hand it back) |
+| <kbd>Option</kbd>+<kbd>H</kbd> | Take the wheel (take it now while handing over; hand it back) |
 | <kbd>⌘</kbd>+<kbd>Enter</kbd> (<kbd>Ctrl</kbd>+<kbd>Enter</kbd>) | At the wheel: hand back, with the ask box's text as the note |
 | <kbd>⌘</kbd>+<kbd>P</kbd> (<kbd>Ctrl</kbd>+<kbd>P</kbd>) | Open file… |
+| <kbd>Shift</kbd>+<kbd>Option</kbd>+<kbd>F</kbd> / <kbd>Shift</kbd>+<kbd>Option</kbd>+<kbd>S</kbd> | Follow file / Follow scroll |
+| <kbd>Shift</kbd>+<kbd>Option</kbd>+<kbd>M</kbd> | Change marks: marks → inline diff → off |
+| <kbd>Shift</kbd>+<kbd>Option</kbd>+<kbd>B</kbd> | Changes since: session → your last message → this edit |
+| <kbd>Shift</kbd>+<kbd>Option</kbd>+<kbd>V</kbd> | Mute / unmute the voice |
+| <kbd>Shift</kbd>+<kbd>Option</kbd>+<kbd>D</kbd> / <kbd>T</kbd> / <kbd>R</kbd> | The Changes / Chat / Tools pane (again: close it) |
+| <kbd>Option</kbd>+<kbd>,</kbd> / <kbd>Option</kbd>+<kbd>/</kbd> | The Settings / Shortcuts pane (again: close it) |
+| <kbd>Shift</kbd>+<kbd>Option</kbd>+<kbd>K</kbd> | Remove the last selection chip |
+| <kbd>Shift</kbd>+<kbd>Option</kbd>+<kbd>A</kbd> / <kbd>Shift</kbd>+<kbd>Option</kbd>+<kbd>W</kbd> | Focus the ask box / the editor |
 
-Scrolling the editor yourself while it plays turns **Follow scroll** off (the header's second row); click it to follow the driver again. While paused, nothing scrolls the editor for you.
+Use <kbd>Alt</kbd> instead of <kbd>Option</kbd> on Windows and Linux. These keys take precedence over the ask box's word jumps. They are matched on the physical key, because Option changes the typed character on macOS; the player keys are Option+key and the rest Shift+Option+letter (the same keys as the Workstreams tile, where the app's own Option+letter keys stay free), and the defaults avoid Option+E / N / U / I / ` (accents), Option+1 (¡) and Shift+Option+/ (¿) on a Spanish keyboard. Labels read ⇧⌥F on a Mac, Alt+Shift+F elsewhere. Next / previous change repeat when held; other held keys don't. **At the wheel** the player's keys (play, speed, edits, live, next / previous change) are the editor's; the others still work. Every button's tooltip shows its current key.
 
-Use <kbd>Alt</kbd> instead of <kbd>Option</kbd> on Windows and Linux. These keys take precedence over the ask box's word jumps. They are matched on the physical key, because Option changes the typed character on macOS.
+**Rebind any of them** in the **Shortcuts** pane (the keyboard icon on the rail, <kbd>Option</kbd>+<kbd>/</kbd>): **Change**, then press the new combo (with Option, ⌘ or Ctrl); <kbd>Esc</kbd> cancels. A combo another action had moves to this one (the other is left unbound). **Reset all** brings back the defaults. The keys are a [global setting](#settings-are-global): only your changes are stored (`shortcuts` in `~/.pairpilot/settings.json`), and every session and tab uses them.
 
 ### Asking about the moment you're looking at
 
