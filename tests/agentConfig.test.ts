@@ -4,10 +4,17 @@ import { permissionDecision, postToolUseGate, preToolUseDecision, READ_ONLY_BUIL
 
 describe("the driver can't change files with run_command", () => {
   it("the system prompt and run_command's description forbid it", () => {
-    expect(DRIVER_SYSTEM_PROMPT).toContain("Never create, edit, move or delete files with run_command");
+    expect(DRIVER_SYSTEM_PROMPT).toContain("Never create, edit or delete files with run_command");
     expect(DRIVER_SYSTEM_PROMPT).toContain("not even if the navigator asks");
-    expect(TOOL_DESCRIPTIONS.run_command).toContain("never to create, change, move or delete files");
+    expect(TOOL_DESCRIPTIONS.run_command).toContain("never to create, change or delete files");
     expect(TOOL_DESCRIPTIONS.run_command).toContain("REFUSED without running");
+  });
+
+  it("but a move with git mv is allowed (shown as a step); a command the navigator must run goes in the question", () => {
+    expect(DRIVER_SYSTEM_PROMPT).toContain("To move or rename a file, use `git mv <from> <to>` with run_command");
+    expect(TOOL_DESCRIPTIONS.run_command).toContain("`git mv <from> <to>` IS allowed");
+    expect(DRIVER_SYSTEM_PROMPT).toContain("put the exact command in the question");
+    expect(TOOL_DESCRIPTIONS.ask_navigator).toContain("include the exact command in the question");
   });
 
   it("only view, glob and grep are built in, beside PairPilot's own tools", () => {

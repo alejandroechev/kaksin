@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { diffSnapshots, snapshotWorkspace } from "../src/server/tools/snapshot";
+import { diffSnapshots, findRenames, snapshotWorkspace } from "../src/server/tools/snapshot";
 
 let dirs: string[] = [];
 async function tmp(): Promise<string> {
@@ -36,5 +36,18 @@ describe("workspace snapshots", () => {
       { path: "d.txt", change: "added" },
     ]);
     expect(diffSnapshots({ a: "1" }, { a: "1" })).toEqual([]);
+  });
+});
+
+describe("renames (git mv) in a snapshot diff", () => {
+  it("a file deleted and another added with the same content is a rename; the rest stay as they are", () => {
+    const changes = diffSnapshots({ "a.js": "h1", "b.js": "h2", "c.js": "h3" }, { "src/a.js": "h1", "b.js": "h9", "c.js": "h3", "d.js": "h4" });
+    expect(findRenames(changes, { "a.js": "h1", "b.js": "h2", "c.js": "h3" }, { "src/a.js": "h1", "b.js": "h9", "c.js": "h3", "d.js": "h4" })).toEqual({
+      renames: [{ from: "a.js", to: "src/a.js" }],
+      rest: [
+        { path: "b.js", change: "modified" },
+        { path: "d.js", change: "added" },
+      ],
+    });
   });
 });

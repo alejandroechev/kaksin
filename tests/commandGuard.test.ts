@@ -36,6 +36,8 @@ describe("fileWritingReason: run_command never writes files", () => {
     "grep -rn writeFileSync src",
     "git log -S 'open(f, \"w\")'",
     "node --test --test-name-pattern=writeFile",
+    "git mv old.js new.js",
+    "git mv -k src/a.js src/b.js",
   ])("allows %s", (command) => {
     expect(fileWritingReason(command)).toBeNull();
   });
@@ -72,6 +74,8 @@ describe("fileWritingReason: run_command never writes files", () => {
     ["git reset --hard", /git reset/],
     ["git stash", /git stash/],
     ["git clean -fd", /git clean/],
+    ["mv old.js new.js", /mv/],
+    ["git rm old.js", /git rm/],
     ["patch -p1 < fix.patch", /patch/],
     ["dd if=/dev/zero of=big.bin count=1", /dd/],
     ["find . -name '*.tmp' -delete", /find/],

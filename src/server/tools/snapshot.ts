@@ -55,6 +55,24 @@ export function diffSnapshots(before: Record<string, string>, after: Record<stri
   return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
+/**
+ * The renames in a snapshot diff (a `git mv`): a file deleted and another added with the
+ * same content. Each deleted file pairs with at most one added one.
+ */
+export function findRenames(changes: readonly FileChange[], before: Record<string, string>, after: Record<string, string>): { renames: Array<{ from: string; to: string }>; rest: FileChange[] } {
+  const added = changes.filter((c) => c.change === "added");
+  const used = new Set<string>();
+  const renames: Array<{ from: string; to: string }> = [];
+  for (const d of changes.filter((c) => c.change === "deleted")) {
+    const to = added.find((a) => !used.has(a.path) && after[a.path] === before[d.path]);
+    if (!to) continue;
+    used.add(to.path);
+    used.add(d.path);
+    renames.push({ from: d.path, to: to.path });
+  }
+  return { renames, rest: changes.filter((c) => !used.has(c.path)) };
+}
+
 /** A file in a content snapshot: its size and mtime, and its text when small enough to keep. */
 export interface SnapFile {
   size: number;

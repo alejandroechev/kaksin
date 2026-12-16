@@ -10,8 +10,8 @@
 const WRITERS = new Set(["touch", "rm", "rmdir", "mv", "cp", "mkdir", "ln", "truncate", "install", "rsync", "unlink", "shred", "patch", "mkfifo"]);
 /** Prefixes that run the next word as the command. */
 const WRAPPERS = new Set(["sudo", "env", "command", "exec", "time", "nohup", "xargs", "nice", "builtin", "doas"]);
-/** git subcommands that rewrite the working tree. */
-const GIT_WRITERS = new Set(["checkout", "restore", "apply", "reset", "stash", "clean", "mv", "rm", "switch", "merge", "rebase", "pull", "am", "cherry-pick", "revert"]);
+/** git subcommands that rewrite the working tree (`git mv` is allowed: a move is shown as a step of its own). */
+const GIT_WRITERS = new Set(["checkout", "restore", "apply", "reset", "stash", "clean", "rm", "switch", "merge", "rebase", "pull", "am", "cherry-pick", "revert"]);
 /** Where output may go without touching the workspace. */
 const HARMLESS_TARGETS = /^(\/dev\/null|\/dev\/stdout|\/dev\/stderr|\/dev\/tty)$/;
 /** Code that writes files, in an inline script (`node -e`, `python -c`, …). */
