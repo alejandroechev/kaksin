@@ -565,7 +565,7 @@ test("away from 1×: Back to 1× (button and Option+0) and a note that the voice
   await page.locator("#pp-faster").click();
   await expect(page.locator("#pp-normal")).toBeVisible();
   await expect(page.getByTestId("pp-voice-off")).toHaveText("Voice off · 1× only");
-  await expect(page.locator("#voice-off")).toHaveAttribute("title", /only at 1×/);
+  await expect(page.locator("#voice-off")).toHaveAttribute("title", /^The voice only plays at 1×:/);
   await expect(page.locator("#pp-normal")).toHaveAttribute("title", "Back to 1× (⌥0)");
   await page.locator("#pp-normal").click();
   await expect(page.locator("#pp-speed")).toHaveText("1×");
