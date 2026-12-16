@@ -619,7 +619,7 @@ function render(): void {
         const w = document.createElement("button");
         w.type = "button";
         w.id = "warn-chip";
-        // The backend's own shell: its changes are each a step (marks, rewind); run_command's are a warning.
+        // The files a command changed: each one is a step (marks, rewind); a frame from an older recording without `shown` is a warning.
         w.className = v.command.shown ? "tool-chip" : "tool-chip warn";
         w.title = v.command.shown ? "Files the command changed — each one is a step on the timeline" : "The command changed files it shouldn't have — show in Tools";
         w.innerHTML = icon(v.command.shown ? "document-text" : "exclamation-triangle", 11);

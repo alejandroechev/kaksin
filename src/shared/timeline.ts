@@ -29,7 +29,7 @@ export type TimelineInput =
   | { kind: "tool"; id: string; tool: string; label: string; args: string }
   | { kind: "tool_end"; id: string; result: string }
   | { kind: "output"; id: string; data: string }
-  /** `changed`: files the command changed anyway. */
+  /** `changed`: files the command changed. */
   | { kind: "exit"; id: string; code: number | null; timedOut: boolean; killed: boolean; changed?: string[]; shown?: boolean }
   | { kind: "navigator"; text: string }
   | { kind: "question"; text: string }

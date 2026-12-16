@@ -8,8 +8,7 @@ const IGNORED = new Set(["node_modules", ".git", ".DS_Store", ".venv", "__pycach
 const HASH_LIMIT = 2 * 1024 * 1024;
 
 /**
- * Workspace-relative path → content hash, so a run_command can be checked for
- * files it changed anyway (the command guard is not a sandbox).
+ * Workspace-relative path → content hash, to tell what a command changed.
  */
 export async function snapshotWorkspace(root: string, limit = 5000, maxDepth = 8): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
@@ -125,6 +124,13 @@ export async function snapshotContents(root: string, limits: Partial<typeof SNAP
     }
   }
   await walk(path.resolve(root), 0);
+  return out;
+}
+
+/** A content snapshot as hashes (size and mtime where the text wasn't kept), for diffSnapshots / findRenames. */
+export function snapshotHashes(snap: Map<string, SnapFile>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [p, f] of snap) out[p] = f.content !== undefined ? createHash("sha1").update(f.content).digest("hex") : `size:${f.size}:${f.mtimeMs}`;
   return out;
 }
 

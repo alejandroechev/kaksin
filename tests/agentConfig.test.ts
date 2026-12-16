@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DRIVER_SYSTEM_PROMPT, TOOL_DESCRIPTIONS } from "../src/server/agent/systemPrompt";
+import { backendToolsRule, DRIVER_SYSTEM_PROMPT, TOOL_DESCRIPTIONS } from "../src/server/agent/systemPrompt";
 import { permissionDecision, postToolUseGate, preToolUseDecision, READ_ONLY_BUILTINS, CUSTOM_TOOLS } from "../src/server/agent/gating";
 
 describe("the driver can't change files with run_command", () => {
@@ -15,6 +15,18 @@ describe("the driver can't change files with run_command", () => {
     expect(TOOL_DESCRIPTIONS.run_command).toContain("`git mv <from> <to>` IS allowed");
     expect(DRIVER_SYSTEM_PROMPT).toContain("put the exact command in the question");
     expect(TOOL_DESCRIPTIONS.ask_navigator).toContain("include the exact command in the question");
+  });
+
+  it("run_command is for project tooling that writes generated files; only hand-written source is typed", () => {
+    for (const text of [DRIVER_SYSTEM_PROMPT, TOOL_DESCRIPTIONS.run_command]) {
+      expect(text).toContain("npm install, pnpm/yarn/bun add, pip install, cargo add, …");
+      expect(text).toContain("builds, code generators and formatters");
+      expect(text).toContain("Only hand-written source must be typed with type_code or replace_code.");
+    }
+    expect(TOOL_DESCRIPTIONS.run_command).not.toContain("WARNING");
+    expect(TOOL_DESCRIPTIONS.run_command).toContain("Files it changed");
+    expect(backendToolsRule("bash", "edit")).not.toContain("moving files is not allowed");
+    expect(backendToolsRule("bash", "edit")).toContain("`git mv`");
   });
 
   it("only view, glob and grep are built in, beside PairPilot's own tools", () => {

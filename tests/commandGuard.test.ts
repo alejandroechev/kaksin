@@ -38,6 +38,16 @@ describe("fileWritingReason: run_command never writes files", () => {
     "node --test --test-name-pattern=writeFile",
     "git mv old.js new.js",
     "git mv -k src/a.js src/b.js",
+    // Project tooling that writes generated files is what run_command is for.
+    "npm install",
+    "npm i lodash",
+    "pnpm add zod",
+    "yarn add left-pad",
+    "bun install",
+    "pip install requests",
+    "cargo add serde",
+    "npm run build",
+    "npx prettier --write .",
   ])("allows %s", (command) => {
     expect(fileWritingReason(command)).toBeNull();
   });

@@ -80,7 +80,7 @@ test("the backend's own file edit is typed in the shared editor (a chapter with 
 test("the backend's own shell: its output in the terminal, and each file it changed a step with marks", async ({ page }) => {
   const ws = await idleSession(page, "tool-bash");
   await send(page, "bash echo hello from bash && printf 'made by bash\\n' > made.txt");
-  await expect(page.locator("#cmd-chip")).toContainText("echo hello from bash", { timeout: 15_000 });
+  // (Its chip gives way to the change step as soon as it ends, so the terminal is where to look.)
   await page.locator('.rail-btn[data-pane="tools"]').click();
   await expect(page.locator("#terminal")).toContainText("hello from bash", { timeout: 15_000 });
   await expect(page.locator("#terminal")).toContainText("[changed made.txt]");

@@ -325,7 +325,7 @@ export class FakeAgent implements DriverAgent {
     if (run) {
       const result = await this.step("run_command", () => this.tools.runCommand({ command: run[1]!, explanation: "Running that now." }));
       if (result === false) return;
-      const outcome = result.startsWith("REFUSED") ? "That command was refused: I only change files by typing them." : result.includes("WARNING") ? "Careful: that command changed files." : "Done.";
+      const outcome = result.startsWith("REFUSED") ? "That command was refused: I only change files by typing them." : result.includes("Files it changed") ? "Done — it changed some files; you can see each one." : "Done.";
       await this.step("say", () => this.tools.say({ text: outcome }));
       return;
     }

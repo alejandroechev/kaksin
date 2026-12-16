@@ -363,7 +363,7 @@ test("selection chips: selected code goes with my next message, including a past
   await expect(page.locator(".msg.navigator").last()).toContainText("what are these for? — with fizzbuzz.js:2");
 });
 
-test("run_command can't change files: refused unrun, and a command that changed files anyway is flagged", async ({ page }) => {
+test("run_command can't write files by hand (refused unrun); files a command changes are steps of their own", async ({ page }) => {
   const ws = await freshWorkspace("guard");
   await startSession(page, ws, { cps: 80 });
   await expect(page.locator("#subtitle")).toHaveAttribute("data-role", "question", { timeout: 30_000 });
@@ -381,12 +381,15 @@ test("run_command can't change files: refused unrun, and a command that changed 
   await expect(status(page)).toHaveText("1× · Idle", { timeout: 15_000 });
   await fs.writeFile(path.join(ws, "writer.js"), "require('fs').writeFileSync('out.txt', 'sneaky')\n");
   await send(page, "run node writer.js");
-  await expect(page.locator("#warn-chip")).toContainText("changed out.txt", { timeout: 15_000 });
-  await expect(page.locator(".chip.warning").last()).toContainText("The command changed files: out.txt");
-  await page.locator("#warn-chip").click();
-  await expect(page.locator("#pane")).toHaveAttribute("data-pane", "tools");
-  await expect(page.locator("#terminal")).toContainText("[warning: the command changed out.txt]");
-  await expect(page.locator('.tool-call[data-tool="run_command"]').last()).toHaveAttribute("title", /WARNING: this command changed files in the workspace: out\.txt \(added\)/);
+  // The command's chips give way to its change, a step of its own.
+  await expect(page.locator("#fh-path")).toHaveText("out.txt", { timeout: 15_000 });
+  await expect(page.locator("#fh-title")).toContainText("Changed by `node writer.js`");
+  await expect.poll(() => editorText(page)).toBe("sneaky");
+  await expect(page.locator(".chip.warning")).toHaveCount(1);
+  await page.locator('.rail-btn[data-pane="tools"]').click();
+  await expect(page.locator("#terminal")).toContainText("[changed out.txt]");
+  await expect(page.locator('.tool-call[data-tool="run_command"]').last()).toHaveAttribute("title", /Files it changed \(shown to the navigator as steps\): out\.txt \(added\)\./);
+  await expect(page.locator('.tool-call[data-tool="run_command"]').last()).not.toHaveAttribute("title", /WARNING/);
 });
 
 test("the ask box is the control: typing pauses, Enter interrupts, keeps the partial edit, and resumes", async ({ page }) => {

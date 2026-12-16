@@ -9,7 +9,7 @@ import type { InterruptRouter, Interruptible } from "../core/router";
 import type { SpeechCoordinator } from "./speech";
 import { runShell } from "./commands";
 import { fileWritingReason, refusedCommand } from "./commandGuard";
-import { contentChanges, diffSnapshots, findRenames, snapshotContents, snapshotWorkspace, type SnapFile } from "./snapshot";
+import { contentChanges, diffSnapshots, findRenames, snapshotContents, snapshotHashes, SNAPSHOT_LIMITS, type SnapFile } from "./snapshot";
 import { splitSentences } from "../../shared/sentences";
 import { editScript, hunkStats, lineRange, miniDiff, type Hunk } from "../../shared/editScript";
 import { WHEEL_INTERRUPT, WHEEL_SKIPPED } from "../../shared/wheel";
@@ -33,6 +33,8 @@ export interface ToolHostDeps {
   settings: () => Settings;
   rng?: Rng;
   commandTimeoutMs?: number;
+  /** The budgets of run_command's before/after workspace snapshots (tests shrink them). */
+  snapshotLimits?: Partial<typeof SNAPSHOT_LIMITS>;
   /**
    * A tool call's result was just handed back (in the same synchronous step). Taking the
    * wheel uses it: a pending handover becomes the navigator's turn — the gate is held
@@ -198,6 +200,8 @@ export class ToolHost {
    * rewinds may go on, but a handover still waits for them (or the turn's end).
    */
   private readonly lingering = new Set<string>();
+  /** Each file's text as the timeline last showed it: the "before" of a command's change when the snapshot didn't keep it. */
+  private readonly known = new Map<string, string>();
   private settledWaiters: Array<() => void> = [];
 
   constructor(private readonly deps: ToolHostDeps) {}
@@ -386,6 +390,35 @@ export class ToolHost {
     });
   }
 
+  /**
+   * What run_command changed, with each file's text before and after: the snapshot's, else
+   * (past its budget) read now / as the timeline last showed it. `after` undefined: too big
+   * to show (only named); null: deleted.
+   */
+  private async commandChanges(
+    changed: ReadonlyArray<{ path: string; change: "added" | "modified" | "deleted" }>,
+    before: Map<string, SnapFile> | null,
+    after: Map<string, SnapFile> | null,
+    maxBytes: number,
+  ): Promise<Array<{ path: string; change: "added" | "modified" | "deleted"; before: string | null | undefined; after: string | null | undefined }>> {
+    const out: Array<{ path: string; change: "added" | "modified" | "deleted"; before: string | null | undefined; after: string | null | undefined }> = [];
+    for (const c of changed) {
+      if (c.change === "deleted") {
+        out.push({ ...c, before: before?.get(c.path)?.content ?? this.known.get(c.path), after: null });
+        continue;
+      }
+      const a = after?.get(c.path);
+      let text = a?.content;
+      if (text === undefined && a && a.size <= maxBytes) {
+        const buf = await fs.readFile(path.join(this.deps.workspace, c.path)).catch(() => null);
+        if (buf && buf.length <= maxBytes && !buf.includes(0)) text = buf.toString("utf8");
+      }
+      const prev = c.change === "added" ? null : (before?.get(c.path)?.content ?? this.known.get(c.path));
+      out.push({ ...c, before: prev, after: text });
+    }
+    return out;
+  }
+
   /** A file a backend's command changed, as a step: a card, the file before, the file after. */
   private showExternalChange(rel: string, before: string | null | undefined, after: string | null | undefined, title: string): void {
     const { ui } = this.deps;
@@ -397,6 +430,7 @@ export class ToolHost {
     ui.broadcast({ type: "editor_open", path: rel, content: from, original: before === undefined ? from : before });
     ui.broadcast({ type: "edit_card", card });
     ui.broadcast({ type: "editor_saved", path: rel, content: to });
+    this.known.set(rel, to);
   }
 
   /**
@@ -734,6 +768,7 @@ export class ToolHost {
       ui.transcript("tool", e.note);
       if (e.explanation.trim()) ui.transcript("agent", e.explanation.trim());
       ui.broadcast(e.original === undefined ? { type: "editor_open", path: e.rel, content: e.base } : { type: "editor_open", path: e.rel, content: e.base, original: e.original });
+      this.known.set(e.rel, e.base);
       ui.broadcast({ type: "edit_card", card: e.card });
       this.lastEditPath = e.rel;
       this.setWork(e.rel);
@@ -1004,6 +1039,7 @@ export class ToolHost {
         if (!this.current(run)) return outcome;
         if (outcome === "committed") {
           ui.broadcast({ type: "editor_saved", path: rel, content: live.current });
+          this.known.set(rel, live.current);
           onCommitted();
           ui.filesChanged();
         } else if (outcome === "cancelled" || outcome === "refused") rollback(live.rollback());
@@ -1038,7 +1074,8 @@ export class ToolHost {
         ui.setStatus("speaking");
         await this.speak(args.explanation ?? "", run.signal);
         if (run.signal.aborted) return "aborted";
-        const before = await snapshotWorkspace(this.deps.workspace).catch(() => null);
+        const limits = this.deps.snapshotLimits;
+        const before = await snapshotContents(this.deps.workspace, limits).catch(() => null);
         const timeoutMs = this.deps.commandTimeoutMs ?? 120_000;
         // It launches (and shows) only at live, in one step with the check, and holds a
         // "command" token until it has exited (or been killed): no rewind while it may write.
@@ -1057,9 +1094,12 @@ export class ToolHost {
               if (this.current(run)) ui.broadcast({ type: "term_data", id, data });
             },
           }).then(async (res) => {
-            const after = before ? await snapshotWorkspace(this.deps.workspace).catch(() => before) : null;
-            // A `git mv` moved files: each move is a step of its own; only the rest is "changed anyway".
-            const { renames, rest: changed } = before && after ? findRenames(diffSnapshots(before, after), before, after) : { renames: [], rest: [] };
+            const after = before ? await snapshotContents(this.deps.workspace, limits).catch(() => before) : null;
+            // A `git mv` moved files: each move is a step of its own; every other change is a step too.
+            const hashes = before && after ? { b: snapshotHashes(before), a: snapshotHashes(after) } : null;
+            const { renames, rest } = hashes ? findRenames(diffSnapshots(hashes.b, hashes.a), hashes.b, hashes.a) : { renames: [], rest: [] };
+            const changed = [...rest.filter((c) => c.change !== "deleted"), ...rest.filter((c) => c.change === "deleted")];
+            const shown = await this.commandChanges(changed, before, after, limits?.fileBytes ?? SNAPSHOT_LIMITS.fileBytes);
             ui.broadcast({ type: "activity", text: null });
             if (!this.current(run)) return ABORTED_RESULT;
             // One step: "Renamed `a` → `b`", or "Moved by `<command>`" for several files (as the Workstreams tile).
@@ -1070,17 +1110,19 @@ export class ToolHost {
               ui.broadcast({ type: "tool_step", id: `${id}-mv`, phase: "end", result: renames.length === 1 ? title : moves.join("\n") });
               ui.transcript("tool", title);
             }
-            ui.broadcast({ type: "term_exit", id, code: res.code, timedOut: res.timedOut, killed: res.killed, changed: changed.map((c) => c.path) });
+            // Each file it added or modified is a step ("Changed by `<cmd>`": marks, rewind); deletions are a note.
+            const by = `\`${capText(command, 60)}\``;
+            for (const c of shown) if (typeof c.after === "string") this.showExternalChange(c.path, c.before, c.after, `Changed by ${by}`);
+            const deleted = changed.filter((c) => c.change === "deleted").map((c) => c.path);
+            if (deleted.length) ui.transcript("tool", `Deleted by ${by}: ${deleted.join(", ")}`);
+            ui.broadcast({ type: "term_exit", id, code: res.code, timedOut: res.timedOut, killed: res.killed, changed: changed.map((c) => c.path), ...(changed.length ? { shown: true } : {}) });
             ui.transcript("tool", `■ exit ${res.code ?? "?"}${res.timedOut ? " (timed out)" : ""}${res.killed ? " (killed)" : ""}`);
-            if (changed.length > 0) ui.transcript("warning", `The command changed files: ${changed.map((c) => c.path).join(", ")}`);
             ui.filesChanged();
             const status = res.timedOut ? `TIMED OUT after ${Math.round(timeoutMs / 1000)} s and was killed` : `exit code ${res.code}`;
-            const warning =
-              changed.length > 0
-                ? `\nWARNING: this command changed files in the workspace: ${changed.map((c) => `${c.path} (${c.change})`).join(", ")}. Files must only change through type_code or replace_code; never use commands to write them.`
-                : "";
+            const listed = shown.map((c) => `${c.path} (${c.change}${c.after === undefined ? ", too big to show" : ""})`);
+            const files = changed.length ? `\nFiles it changed (shown to the navigator as steps): ${listed.join(", ")}.` : "";
             const moved = moves.length ? `\n${moves.join("\n")}` : "";
-            return `Command \`${command}\` finished: ${status}.${moved}${warning}\nOutput (last ${res.output.length} chars):\n${res.output}`;
+            return `Command \`${command}\` finished: ${status}.${moved}${files}\nOutput (last ${res.output.length} chars):\n${res.output}`;
           });
         });
         if (!launched) return "aborted";

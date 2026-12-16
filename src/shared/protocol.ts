@@ -211,7 +211,7 @@ export type ServerMessage =
   | { type: "file_content"; path: string; content: string | null }
   | { type: "term_start"; id: string; command: string }
   | { type: "term_data"; id: string; data: string }
-  /** `changed`: workspace files the command changed anyway (it should never). */
+  /** `changed`: workspace files the command changed (`shown`: each is a step on the timeline). */
   /** `shown`: the backend's own shell — the files it changed are each a step of their own (not a warning). */
   | { type: "term_exit"; id: string; code: number | null; timedOut: boolean; killed: boolean; changed?: string[]; shown?: boolean }
   /** A spoken sentence starts / ends (subtitles, timeline beats); sent even when muted. */

@@ -36,7 +36,7 @@ const settle = async () => {
 let ws: string;
 let n = 0;
 
-function setup(opts: { muted?: boolean; speed?: number } = {}) {
+function setup(opts: { muted?: boolean; speed?: number; snapshotLimits?: { totalBytes?: number } } = {}) {
   const clock = new ManualClock();
   const gate = new PauseGate();
   const ui = new RecordingUi();
@@ -44,7 +44,7 @@ function setup(opts: { muted?: boolean; speed?: number } = {}) {
   const router = new InterruptRouter({ sendPrompt: (t) => sent.push(t) });
   const settings: Settings = { speed: opts.speed ?? 10, muted: opts.muted ?? true };
   const speech = new SpeechCoordinator({ clock, gate, broadcast: (m) => ui.broadcast(m), textOnly: () => settings.muted });
-  const host = new ToolHost({ workspace: ws, clock, gate, router, speech, ui, settings: () => settings, rng: () => 0.5 });
+  const host = new ToolHost({ workspace: ws, clock, gate, router, speech, ui, settings: () => settings, rng: () => 0.5, ...(opts.snapshotLimits ? { snapshotLimits: opts.snapshotLimits } : {}) });
   router.turnStarted();
   /** Advance virtual time while letting real fs I/O complete. */
   async function run<T>(p: Promise<T>, stepMs = 50, max = 2000): Promise<T> {
@@ -392,13 +392,42 @@ describe("ToolHost: run_command can't change files", () => {
     expect(t.ui.transcriptLog.some((e) => e.role === "warning" && e.text.includes("touch notes.txt"))).toBe(true);
   });
 
-  it("flags files a command changed anyway, in the result and on the exit frame", async () => {
-    await fs.writeFile(path.join(ws, "writer.cjs"), "require('fs').writeFileSync('out.txt', 'x')\n");
+  it("files a command changed are steps (\"Changed by `<cmd>`\"), not a warning; the result names them", async () => {
+    await fs.writeFile(path.join(ws, "a.txt"), "old\n");
+    await fs.writeFile(path.join(ws, "gone.txt"), "bye\n");
+    await fs.writeFile(path.join(ws, "writer.cjs"), "const fs = require('fs'); fs.writeFileSync('out.txt', 'x\\n'); fs.writeFileSync('a.txt', 'new\\n'); fs.unlinkSync('gone.txt');\n");
     const t = setup({ speed: 0 });
     const r = await t.run(t.host.runCommand({ command: "node writer.cjs", explanation: "" }), 50, 400);
-    expect(r).toMatch(/exit code 0\.\nWARNING: this command changed files in the workspace: out\.txt \(added\)/);
-    expect(t.ui.of("term_exit")[0]?.changed).toEqual(["out.txt"]);
-    expect(t.ui.transcriptLog.some((e) => e.role === "warning" && e.text.includes("out.txt"))).toBe(true);
+    expect(r).not.toMatch(/WARNING/);
+    expect(r).toContain("exit code 0.\nFiles it changed (shown to the navigator as steps): a.txt (modified), out.txt (added), gone.txt (deleted).");
+    expect(t.ui.of("edit_card").map((c) => [c.card.path, c.card.title])).toEqual([
+      ["a.txt", "Changed by `node writer.cjs`"],
+      ["out.txt", "Changed by `node writer.cjs`"],
+    ]);
+    expect(t.ui.of("editor_open").map((o) => [o.path, o.content, o.original])).toEqual([
+      ["a.txt", "old\n", "old\n"],
+      ["out.txt", "", null],
+    ]);
+    expect(t.ui.of("editor_saved").map((s) => [s.path, s.content])).toEqual([
+      ["a.txt", "new\n"],
+      ["out.txt", "x\n"],
+    ]);
+    expect(t.ui.of("term_exit")[0]).toMatchObject({ changed: ["a.txt", "out.txt", "gone.txt"], shown: true });
+    expect(t.ui.transcriptLog.some((e) => e.role === "warning")).toBe(false);
+    expect(t.ui.transcriptLog.some((e) => e.role === "tool" && e.text === "Deleted by `node writer.cjs`: gone.txt")).toBe(true);
+  });
+
+  it("a file over 256 KB is only named; a file the timeline knows uses that as its before", async () => {
+    const t = setup({ speed: 0, snapshotLimits: { totalBytes: 0 } });
+    await t.run(t.host.typeCode({ path: "k.txt", code: "known\n", explanation: "" }));
+    await fs.writeFile(path.join(ws, "writer.cjs"), "const fs = require('fs'); fs.writeFileSync('k.txt', 'changed\\n'); fs.writeFileSync('big.bin', 'y'.repeat(300 * 1024));\n");
+    const r = await t.run(t.host.runCommand({ command: "node writer.cjs", explanation: "" }), 50, 400);
+    expect(r).toContain("Files it changed (shown to the navigator as steps): big.bin (added, too big to show), k.txt (modified).");
+    const cards = t.ui.of("edit_card").map((c) => [c.card.path, c.card.title]);
+    expect(cards.at(-1)).toEqual(["k.txt", "Changed by `node writer.cjs`"]);
+    expect(cards.some(([p]) => p === "big.bin")).toBe(false);
+    expect(t.ui.of("editor_open").at(-1)).toMatchObject({ path: "k.txt", content: "known\n", original: "known\n" });
+    expect(t.ui.of("editor_saved").at(-1)).toMatchObject({ path: "k.txt", content: "changed\n" });
   });
 
   it("a command that changes nothing has no warning", async () => {
