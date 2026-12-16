@@ -250,7 +250,13 @@ The driver doesn't just start typing somewhere: every edit (`type_code` or `repl
 3. **Narration first.** The explanation is spoken (and subtitled) **in full before anything is typed**.
 4. **Countdown.** A ring on the card counts down the **pause between edits**, then the card slides away and the typing starts.
 
-When the next edit is in **another file**, a short interstitial says so first ("fizzbuzz.js → fizzbuzz.test.js · new file", with the reason). In **Settings**, **Pause between edits** (0–3 s, default 1.2 s) sets the countdown and the interstitial, and **Narrate before typing** (on by default) can put the narration back during the typing. The beats shrink with the player's speed (at 2× a 1.2 s pause is 0.6 s), and since they are recorded on the timeline like everything else, a rewind replays them.
+When the next edit is in **another file**, a short interstitial says so first ("fizzbuzz.js → fizzbuzz.test.js · new file", with the reason). In **Settings**:
+
+- **Pause between edits** (0–10 s, default 1.2 s): right after an edit, half of it lingers on the edit just made (the interstitial, when the next one is in another file), and the other half is the new card's countdown — so the tool call that just finished isn't held up. When something else came between (it spoke, ran a command, asked you), the card counts down the whole pause (an interstitial still gets half).
+- **Pause between changes** (0–10 s, default 0.8 s): within one edit that changes several places (a replacement diffed into regions, a built-in edit), it lingers on each finished change, then the editor moves to the next one and starts it at once.
+- **Narrate before typing** (on by default) can put the narration back during the typing.
+
+Both pauses shrink with the player's speed (at 2× a 1.2 s pause is 0.6 s), wait while you're paused, rewound or at the wheel, and since they are recorded on the timeline like everything else, a rewind replays them.
 
 ![The file-switch interstitial](docs/screenshots/12-file-switch.png)
 
@@ -331,7 +337,7 @@ Sometimes it's quicker to type the change yourself. **Take the wheel** (in the h
 
 While the model is working out its next step, the editor dims and a card in the middle says so: **Thinking… 0:07**, what it did last (`after: node --test → exit 0`), and — for backends that stream a reasoning summary (Copilot, Claude) — its latest line. A thin shimmer runs along the top of the editor. After 20 s the card adds "Still working — type to steer". It shows after a moment of thinking, so quick steps don't flash it.
 
-**Waiting on a tool** shows the same card, saying what on and since when: **Running `node --test`… 0:12** while a command runs, **Reading fizzbuzz.js…**, **Searching for `fizzbuzz`…** or **Looking for `**/*.js`…** during a built-in read, and **Waiting for a tool…** otherwise. It has the same delay, and it doesn't show while the driver types or speaks, while it waits for your answer (the question has its own subtitle), while you look back, or while you're at the wheel.
+**Waiting on a tool** shows the same card, saying what on and since when: **Running a command… 0:12**, **Reading a file…**, **Searching…** (a grep, a glob, the web), **Fetching a page…**, **Calling a tool…** (MCP), **Running a sub-agent…**, and **Waiting for a tool…** otherwise — with what it runs, reads or asks (`node --test`, `fizzbuzz.js`, a URL, a query) underneath in smaller, dimmer monospace. It has the same delay, and it doesn't show while the driver types or speaks, while it waits for your answer (the question has its own card), while you look back, or while you're at the wheel.
 
 ### Settings are global
 
@@ -341,7 +347,7 @@ The Settings panel is one global record, for every session and every tab: the ba
 
 - **The driver's sentence:** white, over the bottom of the editor, at most two lines. Subtitles show even when you've muted the voice.
 - **Your last message:** blue, until the driver speaks again.
-- **The driver's question:** highlighted, and it stays up until you answer. It's never cut: a long question wraps, and past about 40% of the editor's height it scrolls on its own.
+- **The driver's question** isn't a subtitle: it's a **card in the middle of the editor**, like the thinking card — white text in the same font, a yellow border and a raised-hand icon ("Needs your input") — and it stays up until you answer. It's never cut: a long question wraps, and past about 40% of the editor's height it scrolls on its own. **Copy** copies it (the driver is told to put the exact command in the question when it needs you to run one).
 - **Its reasoning:** for backends that stream a reasoning summary (Copilot, Claude), each new complete sentence is shown in italics, dimmer, as **"Thinking: …"**, and read aloud like the narration (at 1×; muted or at another speed, subtitles only) — each sentence once, at most two per update. The driver's own words come first: when it starts speaking, the reasoning stops and what's queued is dropped. It's on the timeline, so a replay shows (and speaks) it too.
 - **Tool chips** under the subtitle:
   - a command, e.g. `▶ node fizzbuzz.js → exit 0` (click it to open the Tools pane)
@@ -450,7 +456,7 @@ The Copilot and Claude backends come with tools of their own; PairPilot lets the
 
 - **The driver can't change files with commands.** Every file change must be typed with `type_code` or `replace_code`, so you watch it happen.
   - The system prompt and the `run_command` description forbid writing files with commands, "not even if the navigator asks".
-  - A **command guard** refuses file-writing commands **without running them**: `touch`, `rm`, `mv`, `cp`, `mkdir`, `sed -i`, `>`/`>>` redirections, `tee`, `git checkout/restore/apply/…`, `find -delete`, and inline scripts that write files. Redirecting to `/dev/null` and `2>&1` are allowed. The driver receives `REFUSED: … was NOT run`, and a warning shows in Chat.
+  - A **command guard** refuses file-writing commands **without running them**: `touch`, `rm`, `mv`, `cp`, `mkdir`, `sed -i`, `>`/`>>` redirections, `tee`, `git checkout/restore/apply/rm/…`, `find -delete`, and inline scripts that write files. Redirecting to `/dev/null` and `2>&1` are allowed, and so is **`git mv`** to move or rename a file: the move is shown as a step on the timeline ("Renamed `a` → `b`", or "Moved by `<command>`" for several files), and the driver gets a "Moved: a → b." line for each — not a warning. The driver receives `REFUSED: … was NOT run`, and a warning shows in Chat.
   - The guard is a guard for an honest agent, not a sandbox. Every command is followed by a **before/after snapshot of the workspace**. Any file a command changed anyway raises a **warning chip** under the subtitles and adds a `WARNING` naming the files to the tool result.
 - **Built-in tools go through PairPilot.** Every backend has the read-only `view`, `glob` and `grep` (Claude: `Read`, `Glob`, `Grep`; OpenAI and the LLM API mode: PairPilot's own workspace-confined versions) and PairPilot's five tools. Copilot and Claude also have [their own tools](#the-backends-own-tools) — web, MCP, sub-agents, their file editors and their shell — each started only at live, visible and on the timeline; their file editors never write themselves (the change is typed in the shared editor instead). The OpenAI Agents SDK and the LLM API mode have no such tools, so they stay on PairPilot's set.
 - **Rewinding holds the driver.**
