@@ -9,7 +9,7 @@ import type { InterruptRouter, Interruptible } from "../core/router";
 import type { SpeechCoordinator } from "./speech";
 import { runShell } from "./commands";
 import { fileWritingReason, refusedCommand } from "./commandGuard";
-import { contentChanges, diffSnapshots, snapshotContents, snapshotWorkspace, type SnapFile } from "./snapshot";
+import { contentChanges, diffSnapshots, findRenames, snapshotContents, snapshotWorkspace, type SnapFile } from "./snapshot";
 import { splitSentences } from "../../shared/sentences";
 import { editScript, hunkStats, lineRange, miniDiff, type Hunk } from "../../shared/editScript";
 import { WHEEL_INTERRUPT, WHEEL_SKIPPED } from "../../shared/wheel";
@@ -726,11 +726,12 @@ export class ToolHost {
     return s.speed <= 0 ? 0 : s.speed * playRate(s);
   }
 
-  /** The beats around an edit: the pause before typing (and the file-switch interstitial), shrunk by the player's speed. */
-  private editPacing(): { pauseMs: number; narrateFirst: boolean } {
+  /** The beats around an edit (the pause between edits, the pause between its changes), shrunk by the player's speed. */
+  private editPacing(): { pauseMs: number; changeMs: number; narrateFirst: boolean } {
     const s = this.deps.settings();
-    const pause = Math.min(MAX_EDIT_PAUSE_MS, Math.max(0, Number(s.editPauseMs ?? 0) || 0));
-    return { pauseMs: s.speed <= 0 ? 0 : Math.round(pause / playRate(s)), narrateFirst: s.narrateFirst === true };
+    const clamp = (v: unknown) => Math.min(MAX_EDIT_PAUSE_MS, Math.max(0, Number(v ?? 0) || 0));
+    const scale = (ms: number) => (s.speed <= 0 ? 0 : Math.round(ms / playRate(s)));
+    return { pauseMs: scale(clamp(s.editPauseMs)), changeMs: scale(clamp(s.changePauseMs)), narrateFirst: s.narrateFirst === true };
   }
 
   /**
@@ -746,20 +747,27 @@ export class ToolHost {
     e: { rel: string; base: string; original?: string | null; card: EditCard; explanation: string; note: string },
   ): Promise<{ speaking: Promise<void> } | null> {
     const { ui, clock, gate } = this.deps;
-    const { pauseMs, narrateFirst } = this.editPacing();
+    const { pauseMs: fullPause, narrateFirst } = this.editPacing();
     const prev = this.lastEditPath;
-    if (prev !== null && prev !== e.rel && pauseMs > 0) {
+    // A later edit: half the pause lingers on the previous one (the interstitial, when it's another
+    // file), the other half counts down on its card. The first edit's card has the whole pause.
+    const linger = prev !== null ? Math.round(fullPause / 2) : 0;
+    const pauseMs = fullPause - linger;
+    if (prev !== null && prev !== e.rel && linger > 0) {
       const shown = await this.atLive("step", run.signal, () => {
         ui.broadcast({ type: "file_switch", from: prev, to: e.rel, newFile: e.card.op === "create", why: e.card.why });
         ui.setStatus("typing");
       });
       if (!shown) return null;
-      await gatedSleep(clock, gate, pauseMs, run.signal);
+      await gatedSleep(clock, gate, linger, run.signal);
       if (run.signal.aborted) {
         // The interstitial goes away (at live) without an edit.
         await this.atLive("step", undefined, () => ui.broadcast({ type: "edit_go" }));
         return null;
       }
+    } else if (linger > 0) {
+      await gatedSleep(clock, gate, linger, run.signal);
+      if (run.signal.aborted) return null;
     }
     const opened = await this.atLive("step", run.signal, () => {
       ui.transcript("tool", e.note);
@@ -801,8 +809,16 @@ export class ToolHost {
     const { ui } = this.deps;
     const opts = { speed: () => this.typingSpeed(), clock: this.deps.clock, gate: this.deps.gate, signal: run.signal };
     const p: EditProgress = { complete: hunks.length === 0, done: 0, typed: 0, erased: 0, last: null };
-    for (const h of hunks) {
+    const { changeMs } = this.editPacing();
+    for (const [i, h] of hunks.entries()) {
       if (run.signal.aborted) break;
+      if (i > 0 && changeMs > 0) {
+        // Between changes: linger on the one just made, then move to the next and start it at once.
+        await gatedSleep(this.deps.clock, this.deps.gate, changeMs, run.signal);
+        if (run.signal.aborted) break;
+        const moved = await this.atLive("step", run.signal, () => ui.broadcast({ type: "editor_highlight", path: rel, from: h.at, to: h.at + h.del }));
+        if (!moved) break;
+      }
       if (h.atomic) {
         // Too big to diff: replaced in one step at live, so an interruption never leaves it half-erased.
         const applied = await this.atLive("step", run.signal, () => {
@@ -1080,9 +1096,17 @@ export class ToolHost {
             },
           }).then(async (res) => {
             const after = before ? await snapshotWorkspace(this.deps.workspace).catch(() => before) : null;
-            const changed = before && after ? diffSnapshots(before, after) : [];
+            // A `git mv` moved files: each move is a step of its own; only the rest is "changed anyway".
+            const { renames, rest: changed } = before && after ? findRenames(diffSnapshots(before, after), before, after) : { renames: [], rest: [] };
             ui.broadcast({ type: "activity", text: null });
             if (!this.current(run)) return ABORTED_RESULT;
+            const moves = renames.map((r) => `Renamed \`${r.from}\` → \`${r.to}\``);
+            renames.forEach((r, k) => {
+              const sid = `${id}-mv${k}`;
+              ui.broadcast({ type: "tool_step", id: sid, phase: "start", tool: "git mv", label: moves[k]!, args: JSON.stringify(r) });
+              ui.broadcast({ type: "tool_step", id: sid, phase: "end", result: moves[k]! });
+              ui.transcript("tool", moves[k]!);
+            });
             ui.broadcast({ type: "term_exit", id, code: res.code, timedOut: res.timedOut, killed: res.killed, changed: changed.map((c) => c.path) });
             ui.transcript("tool", `■ exit ${res.code ?? "?"}${res.timedOut ? " (timed out)" : ""}${res.killed ? " (killed)" : ""}`);
             if (changed.length > 0) ui.transcript("warning", `The command changed files: ${changed.map((c) => c.path).join(", ")}`);
@@ -1092,7 +1116,8 @@ export class ToolHost {
               changed.length > 0
                 ? `\nWARNING: this command changed files in the workspace: ${changed.map((c) => `${c.path} (${c.change})`).join(", ")}. Files must only change through type_code or replace_code; never use commands to write them.`
                 : "";
-            return `Command \`${command}\` finished: ${status}.${warning}\nOutput (last ${res.output.length} chars):\n${res.output}`;
+            const moved = moves.length ? `\n${moves.join("\n")}.` : "";
+            return `Command \`${command}\` finished: ${status}.${moved}${warning}\nOutput (last ${res.output.length} chars):\n${res.output}`;
           });
         });
         if (!launched) return "aborted";

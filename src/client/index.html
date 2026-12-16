@@ -75,9 +75,14 @@
             </div>
             <div id="thinking-card" class="thinking-card" hidden>
               <div class="tc-big"><span id="tc-title" class="tc-title">Thinking…</span> <span id="tc-time" class="mono tc-time">0:00</span></div>
+              <div id="tc-detail" class="tc-detail mono" hidden></div>
               <div id="tc-after" class="tc-sm"></div>
               <div id="tc-reasoning" class="tc-sm tc-reasoning" hidden></div>
               <div id="tc-still" class="tc-sm tc-still" hidden>Still working — type to steer</div>
+            </div>
+            <div id="ask-card" class="ask-card" role="alertdialog" aria-labelledby="ac-title" data-keep-focus hidden>
+              <div class="ac-head"><span id="ac-icon" class="ac-icon"></span><span id="ac-title" class="ac-title">The driver needs you</span><button id="ac-copy" class="chip-btn ac-copy" type="button" title="Copy the question">Copy</button></div>
+              <div id="ac-text" class="ac-text"></div>
             </div>
             <div id="subtitles" class="subtitles">
               <div id="subtitle" class="subtitle" hidden></div>
@@ -133,7 +138,8 @@
             <label class="setting">Speech rate <span id="rate-label" class="mono">1.00×</span><input type="range" id="rate" min="0.7" max="1.6" step="0.05" value="1" /></label>
             <div class="setting">Voice output <button id="mute-btn" class="chip-btn" type="button" aria-pressed="false"></button></div>
             <label class="setting">Base typing speed (1×): <span id="speed-label" class="mono">18 chars/s</span><input type="range" id="speed" min="5" max="80" step="1" value="18" /></label>
-            <label class="setting">Pause between edits: <span id="edit-pause-label" class="mono">1.2 s</span><input type="range" id="edit-pause" min="0" max="3" step="0.1" value="1.2" /><span class="hint">The chapter card's countdown, and the interstitial when the next edit is in another file. Shrinks with the speed.</span></label>
+            <label class="setting">Pause between edits: <span id="edit-pause-label" class="mono">1.2 s</span><input type="range" id="edit-pause" min="0" max="10" step="0.1" value="1.2" /><span class="hint">Half lingers on the edit just made (the interstitial when the next one is in another file), half is the next card's countdown. Shrinks with the speed.</span></label>
+            <label class="setting">Pause between changes: <span id="change-pause-label" class="mono">0.8 s</span><input type="range" id="change-pause" min="0" max="10" step="0.1" value="0.8" /><span class="hint">Within one edit: how long it lingers on a change before moving to the next. Shrinks with the speed.</span></label>
             <div class="setting">Narrate before typing <button id="narrate-btn" class="chip-btn" type="button" aria-pressed="true">On</button><span class="hint">The explanation is spoken in full before the edit types.</span></div>
             <details id="voice-lab" class="setting voice-lab">
               <summary>Voice lab: compare voices</summary>

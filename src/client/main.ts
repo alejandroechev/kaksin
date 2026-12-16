@@ -47,7 +47,7 @@ import { chipLabel, type SelectionChip } from "../shared/context";
 import { attributeHunks, changeCounts, lineAuthors, nextChange, prevChange, type ChangeHunk } from "../shared/changes";
 import { formatClock, formatSpeed, type TimelineMarker } from "../shared/timeline";
 import { lfOffset, rawSlice, toLf } from "../shared/eol";
-import { DEFAULT_EDIT_PAUSE_MS, type AgentStatus, type ClientMessage, type ModelInfo, type ServerMessage, type Settings, type TranscriptEntry } from "../shared/protocol";
+import { DEFAULT_CHANGE_PAUSE_MS, DEFAULT_EDIT_PAUSE_MS, type AgentStatus, type ClientMessage, type ModelInfo, type ServerMessage, type Settings, type TranscriptEntry } from "../shared/protocol";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -565,12 +565,14 @@ function render(): void {
 
   // Thinking: a centred card over the dimmed editor, with a timer.
   // While the navigator drives the agent is held, not thinking.
-  const thinking = overlay || drive.state === "navigator" ? null : thinkingCard({ status: state.status, behind: v.behind, since: state.thinkingSince, now: performance.now(), lastAction: state.lastAction, reasoning: state.reasoning, activity: state.activity });
+  const thinking = overlay || drive.state === "navigator" ? null : thinkingCard({ status: state.status, behind: v.behind, since: state.thinkingSince, now: performance.now(), lastAction: state.lastAction, reasoning: state.reasoning, activity: state.activity && v.tool && v.tool.result === null && v.tool.label === state.activity.text ? { ...state.activity, detail: v.tool.args } : state.activity });
   $("thinking-card").hidden = !thinking;
   $("topline").hidden = !thinking;
   $("editor-area").classList.toggle("thinking", !!thinking);
   if (thinking) {
     setText($("tc-title"), thinking.title);
+    setText($("tc-detail"), thinking.detail);
+    $("tc-detail").hidden = !thinking.detail;
     setText($("tc-time"), thinking.elapsed);
     setText($("tc-after"), thinking.after ? `after: ${thinking.after}` : "");
     $("tc-after").hidden = !thinking.after;
@@ -581,14 +583,21 @@ function render(): void {
 
   // Subtitles and tool chips.
   const sub = $("subtitle");
+  // The agent's question is a centred card (it needs you), not a subtitle.
+  const question = v.subtitle?.role === "question" && !drive.on ? v.subtitle.text : null;
+  $("ask-card").hidden = question === null;
+  if (question !== null && $("ac-text").dataset.text !== question) {
+    $("ac-text").dataset.text = question;
+    setText($("ac-text"), question);
+    $("ac-copy").textContent = "Copy";
+  }
+  $("ac-text").style.maxHeight = `${Math.round($("editor").clientHeight * 0.4)}px`;
   // At the wheel the agent is silent: no subtitles.
-  sub.hidden = !v.subtitle || drive.on;
+  sub.hidden = !v.subtitle || drive.on || question !== null;
   $("sub-chips").hidden = drive.on;
   if (v.subtitle) {
     sub.dataset.role = v.subtitle.role;
     setText(sub, v.subtitle.role === "thinking" ? `Thinking: ${v.subtitle.text}` : v.subtitle.text);
-    // The question scrolls once it's taller than ~40% of the editor; it's never cut.
-    sub.style.maxHeight = v.subtitle.role === "question" ? `${Math.round($("editor").clientHeight * 0.4)}px` : "";
   }
   const chipsKey = JSON.stringify([v.command ? [commandChipText(v.command), v.command.code, v.command.changed] : null, v.tool ? [v.tool.id, v.tool.result] : null]);
   const subChips = $("sub-chips");
@@ -1457,6 +1466,9 @@ function applySettings(settings: Extract<ServerMessage, { type: "settings" }>["s
   const pause = (settings.editPauseMs ?? DEFAULT_EDIT_PAUSE_MS) / 1000;
   $<HTMLInputElement>("edit-pause").value = String(pause);
   setText($("edit-pause-label"), `${pause.toFixed(1)} s`);
+  const change = (settings.changePauseMs ?? DEFAULT_CHANGE_PAUSE_MS) / 1000;
+  $<HTMLInputElement>("change-pause").value = String(change);
+  setText($("change-pause-label"), `${change.toFixed(1)} s`);
   renderNarrate(settings.narrateFirst !== false);
   // The server-confirmed speed (mine echoed, or another tab's), set quietly: no echo back.
   const rate = typeof settings.rate === "number" ? rateSync.received(settings.rate) : null;
@@ -1838,6 +1850,21 @@ function wireControls(): void {
     b.innerHTML = icon(PANE_ICONS[id], 18);
     b.onclick = () => openPane(togglePane(state.pane, id));
   }
+  $("ac-icon").innerHTML = icon("hand-raised", 18);
+  $("ac-copy").onclick = async () => {
+    const text = $("ac-text").dataset.text ?? "";
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // No clipboard API (or not allowed): select it, so ⌘C copies it.
+      const r = document.createRange();
+      r.selectNodeContents($("ac-text"));
+      getSelection()?.removeAllRanges();
+      getSelection()?.addRange(r);
+      document.execCommand("copy");
+    }
+    $("ac-copy").textContent = "Copied";
+  };
   $("sc-reset").onclick = () => {
     recording = null;
     setShortcuts({});
@@ -1853,6 +1880,11 @@ function wireControls(): void {
     const sec = Number((e.target as HTMLInputElement).value);
     setText($("edit-pause-label"), `${sec.toFixed(1)} s`);
     send({ type: "settings", editPauseMs: Math.round(sec * 1000) });
+  });
+  $("change-pause").addEventListener("input", (e) => {
+    const sec = Number((e.target as HTMLInputElement).value);
+    setText($("change-pause-label"), `${sec.toFixed(1)} s`);
+    send({ type: "settings", changePauseMs: Math.round(sec * 1000) });
   });
   $("narrate-btn").onclick = () => {
     const on = $("narrate-btn").getAttribute("aria-pressed") !== "true";

@@ -16,8 +16,14 @@ export interface Settings {
   muted: boolean;
   /** The player's speed (0.5–4): live typing and pauses scale with it; the voice speaks only at 1×. Default 1. */
   rate?: number;
-  /** "Pause between edits" (ms, 0–3000): the countdown before typing and the file-switch interstitial. Default 0 when absent (tests); new sessions get {@link DEFAULT_EDIT_PAUSE_MS}. */
+  /**
+   * "Pause between edits" (ms, 0–10000): a later edit lingers on the previous one for half (the
+   * file-switch interstitial then), then its card counts down the other half; the first edit's card
+   * has the whole pause. Default 0 when absent (tests); new sessions get {@link DEFAULT_EDIT_PAUSE_MS}.
+   */
   editPauseMs?: number;
+  /** "Pause between changes" (ms, 0–10000): within one edit, the linger on a finished change before moving to the next. Default 0 when absent (tests); new sessions get {@link DEFAULT_CHANGE_PAUSE_MS}. */
+  changePauseMs?: number;
   /** "Narrate before typing": the explanation is spoken in full before the edit types. Default false when absent; new sessions get true. */
   narrateFirst?: boolean;
   // The rest of the Settings panel, global like the rest; the page applies them. Follow file,
@@ -227,7 +233,9 @@ export const DEFAULT_SPEED: Speed = 18;
 export const MIN_SPEED: Speed = 5;
 export const MAX_SPEED: Speed = 80;
 export const DEFAULT_EDIT_PAUSE_MS = 1200;
-export const MAX_EDIT_PAUSE_MS = 3000;
+export const DEFAULT_CHANGE_PAUSE_MS = 800;
+/** Both pauses (between edits, between changes) go up to this. */
+export const MAX_EDIT_PAUSE_MS = 10000;
 /** The player's speeds; the voice speaks only at 1× ({@link voiceAt}), every other speed is subtitles only. */
 export const PLAY_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8, 12, 16] as const;
 
@@ -248,10 +256,11 @@ export function applySettings(settings: Settings, msg: Partial<Record<keyof Sett
   if (typeof msg.muted === "boolean") settings.muted = msg.muted;
   if (num(msg.rate)) settings.rate = Math.max(PLAY_SPEEDS[0], Math.min(PLAY_SPEEDS[PLAY_SPEEDS.length - 1]!, msg.rate));
   if (num(msg.editPauseMs)) settings.editPauseMs = Math.round(Math.max(0, Math.min(MAX_EDIT_PAUSE_MS, msg.editPauseMs)));
+  if (num(msg.changePauseMs)) settings.changePauseMs = Math.round(Math.max(0, Math.min(MAX_EDIT_PAUSE_MS, msg.changePauseMs)));
   if (typeof msg.narrateFirst === "boolean") settings.narrateFirst = msg.narrateFirst;
 }
 
 /** What a new session starts with. */
 export function defaultSettings(): Settings {
-  return { speed: DEFAULT_SPEED, muted: false, rate: 1, editPauseMs: DEFAULT_EDIT_PAUSE_MS, narrateFirst: true };
+  return { speed: DEFAULT_SPEED, muted: false, rate: 1, editPauseMs: DEFAULT_EDIT_PAUSE_MS, changePauseMs: DEFAULT_CHANGE_PAUSE_MS, narrateFirst: true };
 }

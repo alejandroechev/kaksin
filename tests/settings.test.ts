@@ -1,15 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { applySettings, defaultSettings } from "../src/shared/protocol";
+import { DEFAULT_CHANGE_PAUSE_MS, applySettings, defaultSettings } from "../src/shared/protocol";
 import { playRate, reasoningLine } from "../src/server/tools/toolHost";
 import { SpeechCoordinator } from "../src/server/tools/speech";
 import { PauseGate } from "../src/server/core/clock";
 import { ManualClock } from "./fakeClock";
 
 describe("settings messages", () => {
-  it("clamps the player's speed and the pause between edits, and takes the narration toggle", () => {
+  it("clamps the player's speed and the pauses (between edits, between changes: 0–10 s), and takes the narration toggle", () => {
     const s = defaultSettings();
-    applySettings(s, { rate: 12, editPauseMs: 5000, narrateFirst: false });
-    expect(s).toMatchObject({ rate: 12, editPauseMs: 3000, narrateFirst: false });
+    expect(s.changePauseMs).toBe(DEFAULT_CHANGE_PAUSE_MS);
+    applySettings(s, { rate: 12, editPauseMs: 15000, changePauseMs: 12000, narrateFirst: false });
+    expect(s).toMatchObject({ rate: 12, editPauseMs: 10000, changePauseMs: 10000, narrateFirst: false });
+    applySettings(s, { editPauseMs: 7000, changePauseMs: -1 });
+    expect(s).toMatchObject({ editPauseMs: 7000, changePauseMs: 0 });
     applySettings(s, { rate: 40 });
     expect(s.rate).toBe(16);
     applySettings(s, { rate: 0.1, editPauseMs: -3, speed: "fast", muted: 1 });

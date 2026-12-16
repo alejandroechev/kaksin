@@ -711,6 +711,62 @@ describe("ToolHost: edit transitions", () => {
     expect(result).toBe("typed 3 chars into b.js");
   });
 
+  it("a later edit lingers on the previous one for half the pause, then shows its card and counts down the other half (the first edit: the whole pause on its card)", async () => {
+    const t = setup({ speed: 0 });
+    Object.assign(t.settings, { speed: 1000, editPauseMs: 2000 });
+    await t.run(t.host.typeCode({ path: "a.js", code: "a\n", explanation: "" }));
+    expect(t.ui.of("edit_countdown").map((m) => m.ms)).toEqual([2000]);
+    t.ui.messages = [];
+    const t0 = t.clock.now();
+    const p = t.host.typeCode({ path: "a.js", code: "a\nb\n", explanation: "" });
+    // The first half: nothing new shows (it lingers on what it just did).
+    for (let i = 0; i < 9; i++) {
+      await settle();
+      await t.clock.advance(100);
+    }
+    expect(t.ui.of("edit_card")).toEqual([]);
+    await t.run(p);
+    const cardAt = t.ui.messages.findIndex((m) => m.type === "edit_card");
+    expect(cardAt).toBeGreaterThanOrEqual(0);
+    expect(t.ui.of("edit_countdown").map((m) => m.ms)).toEqual([1000]);
+    expect(t.clock.now() - t0).toBeGreaterThanOrEqual(2000);
+  });
+
+  it("another file: the interstitial during the first half, then the card and the other half", async () => {
+    const t = setup({ speed: 0 });
+    Object.assign(t.settings, { speed: 1000, editPauseMs: 2000 });
+    await t.run(t.host.typeCode({ path: "a.js", code: "a\n", explanation: "" }));
+    t.ui.messages = [];
+    await t.run(t.host.typeCode({ path: "b.js", code: "b\n", explanation: "" }));
+    const kinds = t.ui.messages.map((m) => m.type).filter((k) => ["file_switch", "edit_card", "edit_countdown"].includes(k));
+    expect(kinds).toEqual(["file_switch", "edit_card", "edit_countdown"]);
+    expect(t.ui.of("edit_countdown")[0]!.ms).toBe(1000);
+  });
+
+  it("between the changes of one edit: it lingers on a finished change, then moves to the next one and starts it at once", async () => {
+    await fs.writeFile(path.join(ws, "m.js"), "one\nkeep\nkeep\nkeep\nkeep\ntwo\n");
+    const t = setup({ speed: 0 });
+    Object.assign(t.settings, { speed: 1000, editPauseMs: 0, changePauseMs: 1500, rate: 1 });
+    const find = "one\nkeep\nkeep\nkeep\nkeep\ntwo\n";
+    const t0 = t.clock.now();
+    const out = await t.run(t.host.replaceCode({ path: "m.js", find, replace: "ONE\nkeep\nkeep\nkeep\nkeep\nTWO\n", explanation: "" }));
+    expect(out).toMatch(/^replaced/);
+    expect(await fs.readFile(path.join(ws, "m.js"), "utf8")).toBe("ONE\nkeep\nkeep\nkeep\nkeep\nTWO\n");
+    // Two changes: one linger between them (at 1×: 1.5 s), and the editor moved to the second before it started.
+    expect(t.clock.now() - t0).toBeGreaterThanOrEqual(1500);
+    const seq = t.ui.messages.filter((m) => m.type === "editor_insert" || m.type === "editor_highlight").map((m) => m.type);
+    const moved = seq.indexOf("editor_highlight");
+    expect(moved).toBeGreaterThan(0);
+    expect(seq.slice(moved + 1)).toContain("editor_insert");
+    // At 2× the linger halves.
+    await fs.writeFile(path.join(ws, "m.js"), find);
+    Object.assign(t.settings, { rate: 2 });
+    const t1 = t.clock.now();
+    await t.run(t.host.replaceCode({ path: "m.js", find, replace: "ONE\nkeep\nkeep\nkeep\nkeep\nTWO\n", explanation: "" }));
+    expect(t.clock.now() - t1).toBeLessThan(1500);
+    expect(t.clock.now() - t1).toBeGreaterThanOrEqual(750);
+  });
+
   it("an interruption during the narration leaves the file as it was", async () => {
     await fs.writeFile(path.join(ws, "a.js"), "old\n");
     const t = setup({ speed: 40 });
@@ -1017,5 +1073,26 @@ describe("ToolHost: the reasoning summary is narrated (subtitles and voice), the
     for (const id of t.speech.outstanding) t.speech.done(id);
     expect(await t.run(said)).toBe("said");
     expect(t.ui.of("sentence_start").some((m) => m.text === "Second thought here.")).toBe(false);
+  });
+});
+
+describe("ToolHost: git mv (run_command)", () => {
+  it("is allowed; the move is a step on the timeline, not a warning", async () => {
+    const { execSync } = await import("node:child_process");
+    execSync("git init -q && git add -A 2>/dev/null; true", { cwd: ws });
+    await fs.writeFile(path.join(ws, "old.js"), "x\n");
+    execSync("git add old.js && git -c user.email=a@b -c user.name=n commit -qm init", { cwd: ws });
+    const t = setup({ speed: 0 });
+    const out = await t.run(t.host.runCommand({ command: "git mv old.js new.js", explanation: "" }));
+    expect(out).toMatch(/exit code 0/);
+    expect(out).not.toMatch(/WARNING/);
+    expect(out).toMatch(/Renamed `old\.js` → `new\.js`/);
+    expect(await fs.readFile(path.join(ws, "new.js"), "utf8")).toBe("x\n");
+    const steps = t.ui.of("tool_step");
+    expect(steps).toEqual([
+      expect.objectContaining({ phase: "start", tool: "git mv", label: "Renamed `old.js` → `new.js`" }),
+      expect.objectContaining({ phase: "end", result: "Renamed `old.js` → `new.js`" }),
+    ]);
+    expect(t.ui.of("term_exit").at(-1)!.changed).toEqual([]);
   });
 });
