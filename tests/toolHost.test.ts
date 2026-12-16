@@ -732,6 +732,16 @@ describe("ToolHost: edit transitions", () => {
     expect(t.clock.now() - t0).toBeGreaterThanOrEqual(2000);
   });
 
+  it("the half linger is only right after an edit: a say (or a command, a question) in between resets it", async () => {
+    const t = setup({ speed: 0 });
+    Object.assign(t.settings, { speed: 1000, editPauseMs: 2000 });
+    await t.run(t.host.typeCode({ path: "a.js", code: "a\n", explanation: "" }));
+    await t.run(t.host.say({ text: "Done with that." }));
+    t.ui.messages = [];
+    await t.run(t.host.typeCode({ path: "a.js", code: "a\nb\n", explanation: "" }));
+    expect(t.ui.of("edit_countdown").map((m) => m.ms)).toEqual([2000]);
+  });
+
   it("another file: the interstitial during the first half, then the card and the other half", async () => {
     const t = setup({ speed: 0 });
     Object.assign(t.settings, { speed: 1000, editPauseMs: 2000 });
@@ -1086,7 +1096,7 @@ describe("ToolHost: git mv (run_command)", () => {
     const out = await t.run(t.host.runCommand({ command: "git mv old.js new.js", explanation: "" }));
     expect(out).toMatch(/exit code 0/);
     expect(out).not.toMatch(/WARNING/);
-    expect(out).toMatch(/Renamed `old\.js` → `new\.js`/);
+    expect(out).toMatch(/^Moved: old\.js → new\.js\.$/m);
     expect(await fs.readFile(path.join(ws, "new.js"), "utf8")).toBe("x\n");
     const steps = t.ui.of("tool_step");
     expect(steps).toEqual([
@@ -1094,5 +1104,20 @@ describe("ToolHost: git mv (run_command)", () => {
       expect.objectContaining({ phase: "end", result: "Renamed `old.js` → `new.js`" }),
     ]);
     expect(t.ui.of("term_exit").at(-1)!.changed).toEqual([]);
+  });
+});
+
+describe("ToolHost: several files moved by one command", () => {
+  it("one step, \"Moved by `cmd`\", and a Moved: line per file", async () => {
+    const { execSync } = await import("node:child_process");
+    await fs.writeFile(path.join(ws, "a.js"), "a\n");
+    await fs.writeFile(path.join(ws, "b.js"), "b\n");
+    execSync("git init -q && git add -A && git -c user.email=a@b -c user.name=n commit -qm init", { cwd: ws });
+    await fs.mkdir(path.join(ws, "lib"));
+    const t = setup({ speed: 0 });
+    const out = await t.run(t.host.runCommand({ command: "git mv a.js lib/a.js && git mv b.js lib/b.js", explanation: "" }));
+    expect(out).toMatch(/^Moved: a\.js → lib\/a\.js\.$/m);
+    expect(out).toMatch(/^Moved: b\.js → lib\/b\.js\.$/m);
+    expect(t.ui.of("tool_step").filter((s) => s.phase === "start")).toEqual([expect.objectContaining({ tool: "git mv", label: "Moved by `git mv a.js lib/a.js && git mv b.js lib/b.js`" })]);
   });
 });

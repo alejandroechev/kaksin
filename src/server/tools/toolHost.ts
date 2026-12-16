@@ -180,6 +180,8 @@ export class ToolHost {
   private editing: string | null = null;
   private readonly unfinished = new Set<string>();
   private termSeq = 0;
+  /** The last step was an edit: the next edit first lingers on it (half its pause). A say, a command, a question or another tool resets it. */
+  private afterEdit = false;
   /** The file of the latest edit (a different one next gets the file-switch interstitial). */
   private lastEditPath: string | null = null;
   /** Calls requested and not yet answered (the agent is mid-step). */
@@ -314,6 +316,7 @@ export class ToolHost {
    * shown as a timeline step with its arguments and the card's label.
    */
   toolStart(id: string, call: { tool: string; args: unknown; label?: string }): Promise<"approved" | "denied"> {
+    this.afterEdit = false;
     const label = call.label ?? externalActivity(call.tool, call.args);
     return this.readStart(id, label, () => this.deps.ui.broadcast({ type: "tool_step", id, phase: "start", tool: call.tool, label, args: stepArgs(call.args) }));
   }
@@ -333,6 +336,7 @@ export class ToolHost {
    * overtook it.
    */
   async shellStart(id: string, command: string): Promise<"approved" | "denied"> {
+    this.afterEdit = false;
     const epoch = this.epoch;
     const turn = this.turn;
     const before = await snapshotContents(this.deps.workspace).catch(() => null);
@@ -710,6 +714,7 @@ export class ToolHost {
   }
 
   private async sayImpl(args: { text: string }): Promise<string> {
+    this.afterEdit = false;
     const text = String(args.text ?? "").trim();
     if (!text) return "ERROR: text is empty.";
     return this.paced(interruptedSay, async (run) => {
@@ -749,11 +754,14 @@ export class ToolHost {
     const { ui, clock, gate } = this.deps;
     const { pauseMs: fullPause, narrateFirst } = this.editPacing();
     const prev = this.lastEditPath;
-    // A later edit: half the pause lingers on the previous one (the interstitial, when it's another
-    // file), the other half counts down on its card. The first edit's card has the whole pause.
-    const linger = prev !== null ? Math.round(fullPause / 2) : 0;
+    // Right after another edit: half the pause lingers on it (the interstitial, when it's another
+    // file), the other half counts down on the new card. Otherwise the card has the whole pause —
+    // but a file switch still gets its interstitial (for half of it).
+    const switching = prev !== null && prev !== e.rel;
+    const linger = this.afterEdit || switching ? Math.round(fullPause / 2) : 0;
+    this.afterEdit = true;
     const pauseMs = fullPause - linger;
-    if (prev !== null && prev !== e.rel && linger > 0) {
+    if (switching && linger > 0) {
       const shown = await this.atLive("step", run.signal, () => {
         ui.broadcast({ type: "file_switch", from: prev, to: e.rel, newFile: e.card.op === "create", why: e.card.why });
         ui.setStatus("typing");
@@ -1059,6 +1067,7 @@ export class ToolHost {
   }
 
   private async runCommandImpl(args: RunCommandArgs): Promise<string> {
+    this.afterEdit = false;
     const command = String(args.command ?? "").trim();
     if (!command) return "ERROR: command is empty.";
     // Files change only by being typed: commands that plainly write them are refused unrun.
@@ -1100,13 +1109,14 @@ export class ToolHost {
             const { renames, rest: changed } = before && after ? findRenames(diffSnapshots(before, after), before, after) : { renames: [], rest: [] };
             ui.broadcast({ type: "activity", text: null });
             if (!this.current(run)) return ABORTED_RESULT;
-            const moves = renames.map((r) => `Renamed \`${r.from}\` → \`${r.to}\``);
-            renames.forEach((r, k) => {
-              const sid = `${id}-mv${k}`;
-              ui.broadcast({ type: "tool_step", id: sid, phase: "start", tool: "git mv", label: moves[k]!, args: JSON.stringify(r) });
-              ui.broadcast({ type: "tool_step", id: sid, phase: "end", result: moves[k]! });
-              ui.transcript("tool", moves[k]!);
-            });
+            // One step: "Renamed `a` → `b`", or "Moved by `<command>`" for several files (as the Workstreams tile).
+            const moves = renames.map((r) => `Moved: ${r.from} → ${r.to}.`);
+            if (renames.length) {
+              const title = renames.length === 1 ? `Renamed \`${renames[0]!.from}\` → \`${renames[0]!.to}\`` : `Moved by \`${capText(command, 60)}\``;
+              ui.broadcast({ type: "tool_step", id: `${id}-mv`, phase: "start", tool: "git mv", label: title, args: JSON.stringify(renames) });
+              ui.broadcast({ type: "tool_step", id: `${id}-mv`, phase: "end", result: renames.length === 1 ? title : moves.join("\n") });
+              ui.transcript("tool", title);
+            }
             ui.broadcast({ type: "term_exit", id, code: res.code, timedOut: res.timedOut, killed: res.killed, changed: changed.map((c) => c.path) });
             ui.transcript("tool", `■ exit ${res.code ?? "?"}${res.timedOut ? " (timed out)" : ""}${res.killed ? " (killed)" : ""}`);
             if (changed.length > 0) ui.transcript("warning", `The command changed files: ${changed.map((c) => c.path).join(", ")}`);
@@ -1116,7 +1126,7 @@ export class ToolHost {
               changed.length > 0
                 ? `\nWARNING: this command changed files in the workspace: ${changed.map((c) => `${c.path} (${c.change})`).join(", ")}. Files must only change through type_code or replace_code; never use commands to write them.`
                 : "";
-            const moved = moves.length ? `\n${moves.join("\n")}.` : "";
+            const moved = moves.length ? `\n${moves.join("\n")}` : "";
             return `Command \`${command}\` finished: ${status}.${moved}${warning}\nOutput (last ${res.output.length} chars):\n${res.output}`;
           });
         });
@@ -1127,6 +1137,7 @@ export class ToolHost {
   }
 
   private async askNavigatorImpl(args: { question: string }): Promise<string> {
+    this.afterEdit = false;
     const question = String(args.question ?? "").trim();
     if (!question) return "ERROR: question is empty.";
     const run = new ToolRun(this.turn);
