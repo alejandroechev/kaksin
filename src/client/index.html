@@ -146,12 +146,18 @@
             <label class="setting">Model <select id="model-select"></select><span class="hint">Applies to the next session.</span></label>
             <div class="setting">Workspace <code id="workspace-path" class="workspace">no session</code></div>
           </div>
+          <div id="pane-shortcuts" class="pane-body shortcuts" hidden>
+            <p class="hint">Every action and its key (matched on the physical key). <b>Change</b>, then press the new combo with Option, ⌘ or Ctrl; Esc cancels. A combo already in use moves here. The keys are global: every session and tab uses them.</p>
+            <div id="sc-list" class="sc-list"></div>
+            <button id="sc-reset" class="chip-btn" type="button">Reset all</button>
+          </div>
         </aside>
         <nav id="rail" class="rail" aria-label="Panes">
           <button class="rail-btn" data-pane="changes" aria-label="Changes" title="Changes" aria-pressed="false"></button>
           <button class="rail-btn" data-pane="chat" aria-label="Chat" title="Chat" aria-pressed="false"></button>
           <button class="rail-btn" data-pane="tools" aria-label="Tools" title="Tools" aria-pressed="false"></button>
           <button class="rail-btn" data-pane="settings" aria-label="Settings" title="Settings" aria-pressed="false"></button>
+          <button class="rail-btn" data-pane="shortcuts" aria-label="Shortcuts" title="Shortcuts" aria-pressed="false"></button>
         </nav>
       </div>
 

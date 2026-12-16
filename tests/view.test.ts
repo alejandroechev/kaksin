@@ -17,7 +17,6 @@ import {
   lastActionLabel,
   NARROW_WIDTH,
   openableFiles,
-  playerKey,
   playerStatus,
   quickOpenMatches,
   RateSync,
@@ -132,34 +131,6 @@ describe("the player", () => {
   });
 });
 
-describe("playerKey", () => {
-  const key = (code: string, over: Partial<Parameters<typeof playerKey>[0]> = {}) => playerKey({ code, altKey: true, shiftKey: false, metaKey: false, ctrlKey: false, repeat: false, ...over });
-
-  it("maps Option/Alt+Space, −/=, ←/→ and L to the player; ↑/↓ to the changes", () => {
-    expect(key("Space")).toEqual({ kind: "playPause" });
-    expect(key("Minus")).toEqual({ kind: "slower" });
-    expect(key("NumpadSubtract")).toEqual({ kind: "slower" });
-    expect(key("Equal")).toEqual({ kind: "faster" });
-    expect(key("ArrowLeft")).toEqual({ kind: "restart" });
-    expect(key("ArrowRight")).toEqual({ kind: "next" });
-    expect(key("KeyL")).toEqual({ kind: "live" });
-    expect(key("ArrowDown")).toEqual({ kind: "nextChange" });
-    expect(key("ArrowUp")).toEqual({ kind: "prevChange" });
-  });
-
-  it("swallows a held key instead of repeating it", () => {
-    expect(key("Space", { repeat: true })).toEqual({ kind: "none" });
-    expect(key("ArrowLeft", { repeat: true })).toEqual({ kind: "none" });
-    expect(key("ArrowLeft", { shiftKey: true })).toBeNull();
-  });
-
-  it("leaves other keys alone", () => {
-    expect(key("ArrowLeft", { altKey: false })).toBeNull();
-    expect(key("ArrowLeft", { metaKey: true })).toBeNull();
-    expect(key("ArrowLeft", { ctrlKey: true })).toBeNull();
-    expect(key("KeyK")).toBeNull();
-  });
-});
 
 describe("a resumed session's tabs", () => {
   it("reopens the workspace's files (unfinished ones first), not manifests or dotfiles, at most six", () => {
@@ -322,8 +293,4 @@ describe("the wheel", () => {
     expect(createCandidate("a b?", files)).toBe("a b?");
   });
 
-  it("Option+H takes the wheel (or hands it back) — the Workstreams tile's key; Option+W does nothing", () => {
-    expect(playerKey({ code: "KeyH", altKey: true, shiftKey: false, metaKey: false, ctrlKey: false, repeat: false })).toEqual({ kind: "wheel" });
-    expect(playerKey({ code: "KeyW", altKey: true, shiftKey: false, metaKey: false, ctrlKey: false, repeat: false })).toBeNull();
-  });
 });

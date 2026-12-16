@@ -11,6 +11,7 @@ import { audibleNow, firstScreen, tabTitle } from "./sessionsView";
 import { LIST_STATUS_LABELS, listStatus, sessionIdFromPath, type SessionSummary } from "../shared/sessions";
 import type { WheelState } from "../shared/wheel";
 import { Drafts } from "./drafts";
+import { ACTIONS, actionSpec, comboFromEvent, comboLabel, keymap, matchKey, rebind, type ActionId, type Keymap, type Overrides } from "../shared/keymap";
 import { localToken } from "./api";
 import {
   createCandidate,
@@ -29,7 +30,6 @@ import {
   isNarrow,
   lastActionLabel,
   openableFiles,
-  playerKey,
   playerStatus,
   quickOpenMatches,
   RateSync,
@@ -57,8 +57,10 @@ const FOLLOW_SCROLL_KEY = "pairpilot.followScroll";
 const VIEW_KEY = "pairpilot.changeView";
 const BASELINE_KEY = "pairpilot.baseline";
 const VOICE_KEY = "pairpilot.voice";
-const PANE_TITLES: Record<PaneId, string> = { changes: "Changes", chat: "Chat", tools: "Tools", settings: "Settings" };
-const PANE_ICONS = { changes: "list-bullet", chat: "chat-bubble-left-right", tools: "command-line", settings: "cog-6-tooth" } as const;
+const PANE_TITLES: Record<PaneId, string> = { changes: "Changes", chat: "Chat", tools: "Tools", settings: "Settings", shortcuts: "Shortcuts" };
+const PANE_ICONS = { changes: "list-bullet", chat: "chat-bubble-left-right", tools: "command-line", settings: "cog-6-tooth", shortcuts: "keyboard" } as const;
+/** Option is the modifier on a Mac (its labels: ⌥F); Alt elsewhere. */
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 type Baseline = "session" | "message" | "edit";
 const BASELINE_LABELS: Record<Baseline, string> = { session: "since session start", message: "since your last message", edit: "in this edit" };
 const readView = (v: string | null): ChangeView => (v === "diff" || v === "off" ? v : "marks");
@@ -109,6 +111,8 @@ const state = {
   thinkingSince: 0,
   lastAction: "",
   reasoning: "",
+  /** The keyboard shortcuts' overrides (global: from the server's settings). */
+  shortcuts: {} as Overrides,
   /** What the agent waits on in a tool call (a command, a read), and since when. */
   activity: null as { text: string; since: number } | null,
   /** Files collapsed in the Changes pane. */
@@ -367,7 +371,7 @@ function flushSelection(): void {
   window.clearTimeout(state.pendingSelTimer);
   const chip = state.pendingSel;
   state.pendingSel = null;
-  if (!chip) return;
+  if (!chip || drive.on) return;
   state.chips = [...state.chips, chip];
   renderChips();
 }
@@ -876,6 +880,9 @@ function wheelChanged(next: WheelState, mine: boolean, lease?: string): void {
 }
 
 function startDriving(): void {
+  // A selection still settling into a chip was for pointing at code: at the wheel, selecting is editing.
+  window.clearTimeout(state.pendingSelTimer);
+  state.pendingSel = null;
   const s = shown();
   closeQuickOpen();
   askInput.placeholder = "Note for the agent (sent when you hand back)… · ⌘/Ctrl+Enter hands back";
@@ -1038,6 +1045,8 @@ function wheelAction(): void {
   const ui = wheelUi(drive.state, drive.mine);
   if (ui.action === "take") takeWheel();
   else if (ui.action === "handback") handBack();
+  // Handing over after this step: the key takes it now.
+  else if (ui.takeNow) send({ type: "wheel", action: "take_now" });
 }
 
 let lastWheelKey = "";
@@ -1057,7 +1066,8 @@ function renderWheel(ui: ReturnType<typeof wheelUi>): void {
   b.disabled = !ui.enabled;
   b.innerHTML = icon(ui.action === "handback" ? "arrow-uturn-down" : "hand-raised", 13);
   b.append(ui.button);
-  b.title = ui.action === "handback" ? "Hand back to the agent, with your note (⌘/Ctrl+Enter)" : "Take the wheel: you edit, the agent waits (Option+H)";
+  const wk = comboLabel(currentKeymap().wheel, MAC);
+  b.title = ui.action === "handback" ? `Hand back to the agent, with your note (⌘/Ctrl+Enter or ${wk})` : `Take the wheel: you edit, the agent waits (${wk})`;
   const banner = $("wheel-banner");
   banner.hidden = !ui.banner;
   banner.dataset.mode = ui.driving ? "driving" : "watching";
@@ -1073,6 +1083,179 @@ function renderWheel(ui: ReturnType<typeof wheelUi>): void {
     setText($("wheel-keep-btn"), f.conflict ? "Keep mine" : "Retry");
     setText($("wheel-disk-btn"), f.conflict ? "Take disk" : "Discard my change");
   }
+}
+
+// ---------- keyboard shortcuts ----------
+
+/** The keys in effect: the defaults, with the (global) overrides. */
+function currentKeymap(): Keymap {
+  return keymap(state.shortcuts, MAC);
+}
+
+const cycle = <T,>(all: readonly T[], v: T): T => all[(all.indexOf(v) + 1) % all.length]!;
+
+/** What each action does (a key press does the same as its button). */
+function runAction(id: ActionId): void {
+  switch (id) {
+    case "playPause":
+      return player.playPause();
+    case "slower":
+      return player.slower();
+    case "faster":
+      return player.faster();
+    case "restartEdit":
+      return player.restartEdit();
+    case "nextEdit":
+      return player.nextEdit();
+    case "live":
+      return player.goLive();
+    case "nextChange":
+      return jumpChange(1);
+    case "prevChange":
+      return jumpChange(-1);
+    case "wheel":
+      return wheelAction();
+    case "openFile":
+      return openQuickOpen();
+    case "followFile":
+      return $("follow-btn").click();
+    case "followScroll":
+      return $("follow-scroll-btn").click();
+    case "marks":
+      return document.querySelector<HTMLButtonElement>(`#change-bar .seg-btn[data-view="${cycle(["marks", "diff", "off"] as const, state.changeView)}"]`)?.click();
+    case "baseline": {
+      const sel = $<HTMLSelectElement>("chg-baseline");
+      sel.value = cycle(["session", "message", "edit"] as const, state.baseline);
+      sel.dispatchEvent(new Event("change"));
+      return;
+    }
+    case "mute":
+      return $("mute-btn").click();
+    case "paneChanges":
+      return openPane(togglePane(state.pane, "changes"));
+    case "paneChat":
+      return openPane(togglePane(state.pane, "chat"));
+    case "paneTools":
+      return openPane(togglePane(state.pane, "tools"));
+    case "paneSettings":
+      return openPane(togglePane(state.pane, "settings"));
+    case "paneShortcuts":
+      return openPane(togglePane(state.pane, "shortcuts"));
+    case "removeChip":
+      if (!state.chips.length) return;
+      state.chips = state.chips.slice(0, -1);
+      return renderChips();
+    case "focusAsk":
+      return askInput.focus();
+    case "focusEditor":
+      return editor.focus();
+  }
+}
+
+/** The action whose new key is being pressed (the Shortcuts pane's Change). */
+let recording: ActionId | null = null;
+
+function recordKey(e: KeyboardEvent): void {
+  e.preventDefault();
+  e.stopPropagation();
+  const id = recording!;
+  if (e.code === "Escape" && !e.altKey && !e.metaKey && !e.ctrlKey) {
+    recording = null;
+    renderShortcuts();
+    return;
+  }
+  const combo = comboFromEvent(e);
+  if (!combo) {
+    // A modifier on its own: keep listening; a bare key: say how.
+    if (!/^(Alt|Shift|Meta|Control)/.test(e.code)) setText($("sc-hint"), "Use Option, ⌘ or Ctrl with a key (Esc cancels).");
+    return;
+  }
+  recording = null;
+  setShortcuts(rebind(state.shortcuts, id, combo, MAC));
+}
+
+/** The global keymap changed here: applied, and the server tells every tab. */
+function setShortcuts(overrides: Overrides): void {
+  state.shortcuts = overrides;
+  pushSetting({ shortcuts: overrides });
+  renderShortcuts();
+  renderKeyTitles();
+}
+
+function renderShortcuts(): void {
+  const map = currentKeymap();
+  const rows: HTMLElement[] = [];
+  let group = "";
+  for (const a of ACTIONS) {
+    if (a.group !== group) {
+      group = a.group;
+      const h = document.createElement("div");
+      h.className = "pane-sub";
+      h.textContent = group;
+      rows.push(h);
+    }
+    const row = document.createElement("div");
+    row.className = "sc-row";
+    row.dataset.action = a.id;
+    const label = document.createElement("span");
+    label.className = "sc-label";
+    label.textContent = a.label;
+    const k = document.createElement("kbd");
+    k.className = "sc-key";
+    k.textContent = recording === a.id ? "Press a key…" : comboLabel(map[a.id], MAC);
+    const change = document.createElement("button");
+    change.type = "button";
+    change.className = "chip-btn sc-change";
+    change.dataset.keepFocus = "";
+    change.textContent = recording === a.id ? "Cancel" : "Change";
+    change.onclick = () => {
+      recording = recording === a.id ? null : a.id;
+      renderShortcuts();
+    };
+    row.append(label, k, change);
+    if (recording === a.id) {
+      const hint = document.createElement("span");
+      hint.id = "sc-hint";
+      hint.className = "hint sc-hint";
+      hint.textContent = "Press the new combo (Esc cancels).";
+      row.append(hint);
+    }
+    rows.push(row);
+  }
+  $("sc-list").replaceChildren(...rows);
+}
+
+/** Each button's tooltip ends with its current key. */
+const KEY_TITLES: Array<[string, ActionId]> = [
+  ["pp-play", "playPause"],
+  ["pp-slower", "slower"],
+  ["pp-faster", "faster"],
+  ["pp-restart", "restartEdit"],
+  ["pp-next", "nextEdit"],
+  ["behind-chip", "live"],
+  ["chg-prev", "prevChange"],
+  ["chg-next", "nextChange"],
+  ["open-file-btn", "openFile"],
+  ["follow-btn", "followFile"],
+  ["follow-scroll-btn", "followScroll"],
+  ["chg-baseline", "baseline"],
+  ["mute-btn", "mute"],
+];
+const PANE_KEYS: Record<PaneId, ActionId> = { changes: "paneChanges", chat: "paneChat", tools: "paneTools", settings: "paneSettings", shortcuts: "paneShortcuts" };
+
+/** "Next edit (⌥→)": the element's own title (its key part dropped) with the current key. */
+function keyTitle(el: HTMLElement, id: ActionId): void {
+  el.dataset.titleBase ??= (el.title || el.getAttribute("aria-label") || "").replace(/\s*\((?:Option|⌘|Ctrl|Alt)[^)]*\)\s*$/, "");
+  const combo = currentKeymap()[id];
+  el.title = combo ? `${el.dataset.titleBase} (${comboLabel(combo, MAC)})` : el.dataset.titleBase;
+}
+
+function renderKeyTitles(): void {
+  for (const [elId, id] of KEY_TITLES) keyTitle($(elId), id);
+  for (const b of document.querySelectorAll<HTMLButtonElement>(".rail-btn")) keyTitle(b, PANE_KEYS[b.dataset.pane as PaneId]);
+  for (const b of document.querySelectorAll<HTMLButtonElement>("#change-bar .seg-btn")) keyTitle(b, "marks");
+  lastWheelKey = "";
+  scheduleRender();
 }
 
 function closeMenu(): void {
@@ -1204,7 +1387,8 @@ function openPane(pane: PaneId | null): void {
   const el = $("pane");
   el.hidden = pane === null;
   el.dataset.pane = pane ?? "";
-  for (const id of ["changes", "chat", "tools", "settings"] as const) $(`pane-${id}`).hidden = pane !== id;
+  for (const id of ["changes", "chat", "tools", "settings", "shortcuts"] as const) $(`pane-${id}`).hidden = pane !== id;
+  if (pane === "shortcuts") renderShortcuts();
   lastChangesKey = "";
   if (pane === "settings" && ($("voice-lab") as HTMLDetailsElement).open) renderVoiceLab();
   setText($("pane-title"), pane ? PANE_TITLES[pane] : "");
@@ -1305,6 +1489,12 @@ function applyPrefs(p: Settings): void {
       $<HTMLInputElement>("rate").value = String(speaker.rate);
       setText($("rate-label"), `${speaker.rate.toFixed(2)}×`);
     } else if (speaker.rate !== 1) missing.speechRate = speaker.rate;
+    const shortcuts = p.shortcuts ?? {};
+    if (JSON.stringify(shortcuts) !== JSON.stringify(state.shortcuts)) {
+      state.shortcuts = shortcuts;
+      if (state.pane === "shortcuts") renderShortcuts();
+      renderKeyTitles();
+    }
     if (p.model) {
       const start = $<HTMLSelectElement>("start-model");
       if ([...start.options].some((o) => o.value === p.model)) start.value = p.model;
@@ -1648,6 +1838,11 @@ function wireControls(): void {
     b.innerHTML = icon(PANE_ICONS[id], 18);
     b.onclick = () => openPane(togglePane(state.pane, id));
   }
+  $("sc-reset").onclick = () => {
+    recording = null;
+    setShortcuts({});
+  };
+  renderKeyTitles();
 
   $("speed").addEventListener("input", (e) => {
     const v = baseSpeed(Number((e.target as HTMLInputElement).value));
@@ -1714,12 +1909,8 @@ function wireControls(): void {
     "keydown",
     (e) => {
       if (onStartScreen()) return;
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.code === "KeyP") {
-        e.preventDefault();
-        e.stopPropagation();
-        openQuickOpen();
-        return;
-      }
+      // Rebinding in the Shortcuts pane: this key press is the new combo.
+      if (recording) return recordKey(e);
       // At the wheel, ⌘/Ctrl+Enter hands back from anywhere (the editor too).
       if (drive.on && e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.isComposing) {
         e.preventDefault();
@@ -1727,31 +1918,13 @@ function wireControls(): void {
         handBack();
         return;
       }
-      const action = playerKey(e);
+      const action = matchKey(e, currentKeymap());
       if (!action) return;
+      // At the wheel the player's keys are the editor's (Option+arrows move by word there).
+      if (action !== "swallow" && drive.on && actionSpec(action).playback) return;
       e.preventDefault();
       e.stopPropagation();
-      if (action.kind === "wheel") return wheelAction();
-      // At the wheel the player's controls are off (the changes' navigation still works).
-      if (drive.on && action.kind !== "nextChange" && action.kind !== "prevChange") return;
-      switch (action.kind) {
-        case "playPause":
-          return player.playPause();
-        case "slower":
-          return player.slower();
-        case "faster":
-          return player.faster();
-        case "restart":
-          return player.restartEdit();
-        case "next":
-          return player.nextEdit();
-        case "live":
-          return player.goLive();
-        case "nextChange":
-          return jumpChange(1);
-        case "prevChange":
-          return jumpChange(-1);
-      }
+      if (action !== "swallow") runAction(action);
     },
     { capture: true },
   );

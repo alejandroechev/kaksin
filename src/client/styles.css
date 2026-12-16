@@ -1946,3 +1946,31 @@ input[type="range"] {
 .qo-item.qo-create {
   color: var(--driver);
 }
+
+/* the Shortcuts pane */
+.sc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0 10px;
+}
+.sc-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.sc-key {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 12px;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel-2);
+  min-width: 2.5em;
+  text-align: center;
+}
+.sc-hint {
+  grid-column: 1 / -1;
+}

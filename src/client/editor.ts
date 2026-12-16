@@ -180,7 +180,8 @@ export class CodeEditor {
   }
 
   private editabilityExt(): Extension {
-    return [EditorState.readOnly.of(!this.editableOn), EditorView.editable.of(this.editableOn)];
+    // Read-only, it can still take the focus (a keyboard shortcut moves there, to select with the keys).
+    return [EditorState.readOnly.of(!this.editableOn), EditorView.editable.of(this.editableOn), EditorView.contentAttributes.of({ tabindex: "0" })];
   }
 
   /** The navigator takes (true) or hands back (false) the wheel: the editor becomes editable, or read-only again. */

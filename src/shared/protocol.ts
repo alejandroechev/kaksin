@@ -4,6 +4,7 @@ import type { AgentKind } from "./agents";
 import type { SessionSummary } from "./sessions";
 import type { PreviewLine } from "./editScript";
 import type { WheelState } from "./wheel";
+import { sanitizeOverrides, type Overrides } from "./keymap";
 
 export type AgentStatus = "idle" | "thinking" | "speaking" | "typing" | "running" | "waiting";
 
@@ -28,6 +29,8 @@ export interface Settings {
   speechRate?: number;
   /** The model new sessions start with. */
   model?: string;
+  /** The keyboard shortcuts: overrides of the defaults only ({action: combo | null (unbound)}; see keymap.ts). */
+  shortcuts?: Overrides;
 }
 
 /** One of the agent's edits, announced before it types (the chapter card and the timeline's chapters). */
@@ -240,6 +243,7 @@ export function applySettings(settings: Settings, msg: Partial<Record<keyof Sett
   if (text(msg.voice)) settings.voice = msg.voice;
   if (num(msg.speechRate)) settings.speechRate = Math.round(Math.max(0.7, Math.min(1.6, msg.speechRate)) * 100) / 100;
   if (text(msg.model, 200)) settings.model = msg.model;
+  if (msg.shortcuts !== undefined) settings.shortcuts = sanitizeOverrides(msg.shortcuts);
   if (num(msg.speed)) settings.speed = Math.max(0, Math.min(1000, msg.speed));
   if (typeof msg.muted === "boolean") settings.muted = msg.muted;
   if (num(msg.rate)) settings.rate = Math.max(PLAY_SPEEDS[0], Math.min(PLAY_SPEEDS[PLAY_SPEEDS.length - 1]!, msg.rate));

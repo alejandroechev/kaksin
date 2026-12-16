@@ -152,8 +152,8 @@ export function isNarrow(width: number): boolean {
 }
 
 /** The right rail's panes; at most one is open. */
-export type PaneId = "changes" | "chat" | "tools" | "settings";
-const PANES: readonly PaneId[] = ["changes", "chat", "tools", "settings"];
+export type PaneId = "changes" | "chat" | "tools" | "settings" | "shortcuts";
+const PANES: readonly PaneId[] = ["changes", "chat", "tools", "settings", "shortcuts"];
 /** The pane open until I choose: the Changes navigator. */
 export const DEFAULT_PANE: PaneId = "changes";
 
@@ -199,47 +199,6 @@ export function baseSpeed(stored: number | undefined): number {
 export function commandChipText(c: CommandState): string {
   if (!c.done) return `${c.command} …`;
   return `${c.command} → ${c.timedOut ? "timed out" : `exit ${c.code ?? "?"}`}${c.killed && !c.timedOut ? " (killed)" : ""}`;
-}
-
-export type PlayerKeyAction =
-  | { kind: "playPause" }
-  | { kind: "slower" }
-  | { kind: "faster" }
-  | { kind: "restart" }
-  | { kind: "next" }
-  | { kind: "live" }
-  | { kind: "nextChange" }
-  | { kind: "prevChange" }
-  | { kind: "wheel" }
-  | { kind: "none" };
-
-const KEYS: Record<string, PlayerKeyAction> = {
-  Space: { kind: "playPause" },
-  Minus: { kind: "slower" },
-  NumpadSubtract: { kind: "slower" },
-  Equal: { kind: "faster" },
-  NumpadAdd: { kind: "faster" },
-  ArrowLeft: { kind: "restart" },
-  ArrowRight: { kind: "next" },
-  KeyL: { kind: "live" },
-  ArrowDown: { kind: "nextChange" },
-  ArrowUp: { kind: "prevChange" },
-  KeyH: { kind: "wheel" },
-};
-
-/**
- * The player's keys (they win over the ask box's word jumps): Option+Space plays or
- * pauses, Option+−/= slower/faster, Option+← start of this edit (twice: the one
- * before), Option+→ next edit, Option+L live, Option+↓/↑ next/previous change, Option+H
- * takes the wheel (or hands it back). Alt on
- * Windows/Linux. Matched on the physical key, since Option changes `key` on macOS.
- * A held key is swallowed ("none"). Null: not a player key.
- */
-export function playerKey(e: { code: string; altKey: boolean; shiftKey: boolean; metaKey: boolean; ctrlKey: boolean; repeat: boolean }): PlayerKeyAction | null {
-  if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return null;
-  const action = KEYS[e.code];
-  if (!action) return null;
-  return e.repeat ? { kind: "none" } : action;
 }
 
 const NOT_A_TAB = /(^|\/)(\.[^/]*|node_modules\/.*|package(-lock)?\.json|yarn\.lock|pnpm-lock\.yaml)$/;

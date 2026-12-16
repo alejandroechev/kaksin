@@ -68,3 +68,13 @@ describe("reasoningLine", () => {
     expect(reasoningLine("   ")).toBe("");
   });
 });
+
+describe("the shortcuts are a global setting (overrides only)", () => {
+  it("takes validated overrides; replaced as a whole", () => {
+    const s = defaultSettings();
+    applySettings(s, { shortcuts: { followFile: { code: "KeyJ", alt: true }, live: null, bogus: {} } } as never);
+    expect(s.shortcuts).toEqual({ followFile: { code: "KeyJ", alt: true }, live: null });
+    applySettings(s, { shortcuts: {} } as never);
+    expect(s.shortcuts).toEqual({});
+  });
+});
