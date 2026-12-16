@@ -8,6 +8,7 @@ import { gatedRead } from "./gating";
 import { globFiles, grepFiles, viewFile } from "./readTools";
 import { TurnTracker } from "./turns";
 import { ABORTED_RESULT } from "../tools/toolHost";
+import { readActivity } from "../../shared/activity";
 
 type Sdk = typeof import("@openai/agents");
 /** The parts of @openai/agents the adapter uses (injectable for tests). */
@@ -217,6 +218,7 @@ export function createOpenAIAgentFactory(cfg: OpenAIConfig, deps: { sdk?: Agents
               `read-${++seq}`,
               () => run(args),
               () => opts.hooks.onToolNote(`🔍 ${name} ${String(args?.path ?? args?.pattern ?? "")}`.trim()),
+              readActivity(name, args),
             ),
         } as never);
       const tools = [

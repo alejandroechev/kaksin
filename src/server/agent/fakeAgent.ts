@@ -234,6 +234,21 @@ export class FakeAgent implements DriverAgent {
       await this.step("say", () => this.tools.say({ text: "I thought about it: the edge cases are covered." }));
       return;
     }
+    // "ask me a long question" asks a question too long for two subtitle lines.
+    if (/\blong question\b/i.test(words)) {
+      const question = [
+        "Before I go on, I want to check a few things with you, because there are several ways to take this.",
+        "First, I could add input validation so that fizzbuzz throws on negative numbers, zero, fractions and anything that isn't a number at all.",
+        "Second, I could make the words configurable, so you could pass your own pairs like three for Fizz and five for Buzz, or seven for Bazz.",
+        "Third, I could write a proper test suite with node test, covering the edge cases one by one with clear names.",
+        "Fourth, I could add a small command line entry point that reads the count from the arguments and prints the result.",
+        "Which of these do you want first?",
+        "Tell me which one, or say all.",
+      ].join(" ");
+      if ((await this.step("ask_navigator", () => this.tools.askNavigator({ question }))) === false) return;
+      await this.step("say", () => this.tools.say({ text: "Thanks, I'll start with that one and keep the others for later." }));
+      return;
+    }
     // "add a test" types a test file (another file: the file-switch interstitial).
     if (/\btest\b/i.test(words) && /\badd\b/i.test(words)) {
       await this.step("type_code", () => this.tools.typeCode({ path: "fizzbuzz.test.js", code: FAKE_TEST, explanation: "Now a small test so we can prove it works.", title: "A first test" }));

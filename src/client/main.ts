@@ -109,6 +109,8 @@ const state = {
   thinkingSince: 0,
   lastAction: "",
   reasoning: "",
+  /** What the agent waits on in a tool call (a command, a read), and since when. */
+  activity: null as { text: string; since: number } | null,
   /** Files collapsed in the Changes pane. */
   collapsed: new Set<string>(),
   hunks: [] as ChangeHunk[],
@@ -559,11 +561,12 @@ function render(): void {
 
   // Thinking: a centred card over the dimmed editor, with a timer.
   // While the navigator drives the agent is held, not thinking.
-  const thinking = overlay || drive.state === "navigator" ? null : thinkingCard({ status: state.status, behind: v.behind, since: state.thinkingSince, now: performance.now(), lastAction: state.lastAction, reasoning: state.reasoning });
+  const thinking = overlay || drive.state === "navigator" ? null : thinkingCard({ status: state.status, behind: v.behind, since: state.thinkingSince, now: performance.now(), lastAction: state.lastAction, reasoning: state.reasoning, activity: state.activity });
   $("thinking-card").hidden = !thinking;
   $("topline").hidden = !thinking;
   $("editor-area").classList.toggle("thinking", !!thinking);
   if (thinking) {
+    setText($("tc-title"), thinking.title);
     setText($("tc-time"), thinking.elapsed);
     setText($("tc-after"), thinking.after ? `after: ${thinking.after}` : "");
     $("tc-after").hidden = !thinking.after;
@@ -580,6 +583,8 @@ function render(): void {
   if (v.subtitle) {
     sub.dataset.role = v.subtitle.role;
     setText(sub, v.subtitle.text);
+    // The question scrolls once it's taller than ~40% of the editor; it's never cut.
+    sub.style.maxHeight = v.subtitle.role === "question" ? `${Math.round($("editor").clientHeight * 0.4)}px` : "";
   }
   const chipsKey = v.command ? JSON.stringify([commandChipText(v.command), v.command.code, v.command.changed]) : "";
   const subChips = $("sub-chips");
@@ -1346,6 +1351,7 @@ function handle(msg: ServerMessage): void {
       break;
     case "status":
       // A new spell of thinking: its timer starts, its reasoning is new.
+      if (msg.status === "idle") state.activity = null;
       if (msg.status === "thinking" && state.status !== "thinking") {
         state.thinkingSince = performance.now();
         state.reasoning = "";
@@ -1374,6 +1380,7 @@ function handle(msg: ServerMessage): void {
       state.pendingSel = null;
       state.lastAction = "";
       state.reasoning = "";
+      state.activity = null;
       state.collapsed.clear();
       renderChips();
       player.reset();
@@ -1453,6 +1460,9 @@ function handle(msg: ServerMessage): void {
       break;
     case "reasoning":
       state.reasoning = msg.text;
+      break;
+    case "activity":
+      state.activity = msg.text === null ? null : state.activity?.text === msg.text ? state.activity : { text: msg.text, since: performance.now() };
       break;
     case "error":
       setBanner(msg.message, true);

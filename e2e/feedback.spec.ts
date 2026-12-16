@@ -328,7 +328,7 @@ test("thinking: a centred card over the dimmed editor, with a timer, the last ac
   await send(page, "think about the edge cases");
   const card = page.locator("#thinking-card");
   await expect(card).toBeVisible({ timeout: 5_000 });
-  await expect(card).toContainText("Thinking");
+  await expect(page.locator("#tc-title")).toHaveText("Thinking…");
   await expect(page.locator("#tc-time")).toHaveText(/^0:0\d$/);
   await expect(page.locator("#tc-reasoning")).toHaveText("“Deciding how to cover the edge cases…”");
   await expect(page.locator("#tc-after")).toHaveText(/^after: /);
@@ -336,6 +336,45 @@ test("thinking: a centred card over the dimmed editor, with a timer, the last ac
   await expect(page.locator("#topline")).toBeVisible();
   await page.screenshot({ path: path.join(SHOTS, "16-thinking.png") });
   await expect(page.locator("#transcript")).toContainText("I thought about it", { timeout: 15_000 });
+  await expect(card).toBeHidden();
+});
+
+test("the agent's question is always readable in full: no 2-line clamp, its own scroll past ~40% of the editor", async ({ page }) => {
+  const ws = await freshWorkspace("long-question");
+  await startSession(page, ws, { cps: 80 });
+  await scriptedToIdle(page);
+  await send(page, "ask me a long question");
+  const sub = page.locator("#subtitle");
+  await expect(sub).toHaveAttribute("data-role", "question", { timeout: 20_000 });
+  await expect(sub).toContainText("Which of these do you want first?");
+  const box = await sub.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { clamp: cs.getPropertyValue("-webkit-line-clamp"), overflowY: cs.overflowY, height: el.getBoundingClientRect().height, scroll: el.scrollHeight, client: el.clientHeight, editor: document.getElementById("editor")!.getBoundingClientRect().height };
+  });
+  expect(box.clamp).toBe("none");
+  expect(box.overflowY).toBe("auto");
+  expect(box.height).toBeLessThanOrEqual(box.editor * 0.42);
+  expect(box.height).toBeGreaterThan(21 * 2 + 10);
+  // Scrolled to the end, its last sentence is there to read.
+  await sub.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await expect(sub).toContainText("Tell me which one, or say all.");
+  await page.screenshot({ path: path.join(SHOTS, "22-long-question.png") });
+  // Ordinary subtitles keep the 2-line rule.
+  await send(page, "fine");
+  await expect(sub).toHaveAttribute("data-role", "agent", { timeout: 15_000 });
+  expect(await sub.evaluate((el) => getComputedStyle(el).getPropertyValue("-webkit-line-clamp"))).toBe("2");
+});
+
+test("waiting on a tool shows the card too: the command it runs and for how long", async ({ page }) => {
+  const ws = await freshWorkspace("tool-wait");
+  await startSession(page, ws, { cps: 80 });
+  await scriptedToIdle(page);
+  await send(page, "run sleep 2");
+  const card = page.locator("#thinking-card");
+  await expect(card).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator("#tc-title")).toHaveText("Running `sleep 2`…");
+  await expect(page.locator("#tc-time")).toHaveText(/^0:0\d$/);
+  await expect(page.locator("#transcript")).toContainText("Done.", { timeout: 15_000 });
   await expect(card).toBeHidden();
 });
 

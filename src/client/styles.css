@@ -659,6 +659,14 @@ input[type="range"] {
   color: var(--question);
   border-color: var(--question);
   font-weight: 600;
+  /* The question is always readable in full: no clamp; past ~40% of the editor it scrolls. */
+  display: block;
+  -webkit-line-clamp: none;
+  line-clamp: none;
+  /* max-height: 40% of the editor, set by the page (main.ts). */
+  overflow-y: auto;
+  pointer-events: auto;
+  text-align: left;
 }
 .sub-chips {
   display: flex;

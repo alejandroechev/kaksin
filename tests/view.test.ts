@@ -24,6 +24,7 @@ import {
   readPane,
   resumedTabs,
   thinkingCard,
+  readActivity,
   togglePane,
   typingLine,
 } from "../src/client/view";
@@ -199,13 +200,34 @@ describe("chapters", () => {
 });
 
 describe("thinking", () => {
-  const base = { status: "thinking" as const, behind: false, since: 0, now: 5_000, lastAction: "node --test → exit 0", reasoning: "" };
+  const base = { status: "thinking" as const, behind: false, since: 0, now: 5_000, lastAction: "node --test → exit 0", reasoning: "", activity: null };
   it("shows after a moment of thinking at live, with a timer, the last action and any reasoning", () => {
     expect(thinkingCard({ ...base, now: 300 })).toBeNull();
-    expect(thinkingCard(base)).toEqual({ elapsed: "0:05", after: "node --test → exit 0", reasoning: "", still: false });
-    expect(thinkingCard({ ...base, now: 21_000, reasoning: "Deciding…" })).toEqual({ elapsed: "0:21", after: "node --test → exit 0", reasoning: "Deciding…", still: true });
+    expect(thinkingCard(base)).toEqual({ title: "Thinking…", elapsed: "0:05", after: "node --test → exit 0", reasoning: "", still: false });
+    expect(thinkingCard({ ...base, now: 21_000, reasoning: "Deciding…" })).toEqual({ title: "Thinking…", elapsed: "0:21", after: "node --test → exit 0", reasoning: "Deciding…", still: true });
     expect(thinkingCard({ ...base, behind: true })).toBeNull();
     expect(thinkingCard({ ...base, status: "typing" })).toBeNull();
+  });
+
+  it("waiting on a tool (a command, a read): the same card, with what it waits on and since when", () => {
+    const run = { ...base, status: "running" as const, activity: { text: "Running `node --test`…", since: 1_000 } };
+    expect(thinkingCard({ ...run, now: 1_300 })).toBeNull();
+    expect(thinkingCard({ ...run, now: 13_000 })).toMatchObject({ title: "Running `node --test`…", elapsed: "0:12", reasoning: "" });
+    const read = { ...base, activity: { text: "Reading fizzbuzz.js…", since: 2_000 } };
+    expect(thinkingCard({ ...read, now: 4_000 })).toMatchObject({ title: "Reading fizzbuzz.js…", elapsed: "0:02" });
+    // A command without a known activity, and nothing at all while it types, speaks or waits for my answer.
+    expect(thinkingCard({ ...base, status: "running" })).toMatchObject({ title: "Running a command…" });
+    for (const status of ["typing", "speaking", "waiting", "idle"] as const) expect(thinkingCard({ ...read, status, now: 9_000 })).toBeNull();
+    expect(thinkingCard({ ...run, behind: true, now: 9_000 })).toBeNull();
+  });
+
+  it("labels a built-in read by its tool and arguments", () => {
+    expect(readActivity("view", { path: "fizzbuzz.js" })).toBe("Reading fizzbuzz.js…");
+    expect(readActivity("Read", { file_path: "/ws/src/a.ts" })).toBe("Reading a.ts…");
+    expect(readActivity("grep", { pattern: "fizzbuzz" })).toBe("Searching for `fizzbuzz`…");
+    expect(readActivity("Glob", { pattern: "**/*.js" })).toBe("Looking for `**/*.js`…");
+    expect(readActivity("view", {})).toBe("Reading a file…");
+    expect(readActivity("something", null)).toBe("Waiting for a tool…");
   });
 
   it("names the last action from a tool result", () => {

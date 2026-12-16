@@ -6,6 +6,7 @@ import { CUSTOM_TOOLS, READ_ONLY_BUILTINS, permissionDecision, postToolUseGate, 
 import { CUSTOM_TOOL_SPECS } from "./toolSpecs";
 import { PREFERRED_MODEL } from "./models";
 import type { ModelInfo } from "../../shared/protocol";
+import { readActivity } from "../../shared/activity";
 
 export { CUSTOM_TOOLS, READ_ONLY_BUILTINS };
 
@@ -121,8 +122,8 @@ export function copilotSessionConfig(opts: AgentCreateOptions) {
     onPermissionRequest: async (request: { kind: string }) => traced(`permission ${request.kind}`, await permissionDecision(request.kind, () => tools.readPermission())),
     hooks: {
       // A read starts only at live and holds rewinds until its result is handed back, at live.
-      onPreToolUse: async (input: { toolName: string; toolCallId?: string }) =>
-        traced(`preToolUse ${input.toolName}`, await preToolUseDecision(input.toolName, () => tools.readStart(readId(input.toolCallId, true)))),
+      onPreToolUse: async (input: { toolName: string; toolCallId?: string; toolArgs?: unknown }) =>
+        traced(`preToolUse ${input.toolName}`, await preToolUseDecision(input.toolName, () => tools.readStart(readId(input.toolCallId, true), readActivity(input.toolName, input.toolArgs)))),
       onPostToolUse: (input: { toolName: string; toolCallId?: string }) => postToolUseGate(input.toolName, () => tools.readEnd(readId(input.toolCallId, false))),
       onPostToolUseFailure: (input: { toolName: string; toolCallId?: string }) => postToolUseGate(input.toolName, () => tools.readEnd(readId(input.toolCallId, false))),
     },

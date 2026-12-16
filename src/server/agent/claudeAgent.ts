@@ -8,6 +8,7 @@ import { driverSystemPrompt } from "./systemPrompt";
 import { CUSTOM_TOOL_SPECS } from "./toolSpecs";
 import { CLAUDE_MCP_SERVER, CLAUDE_READ_TOOLS, CLAUDE_TOOL_NAMES, NOT_READ, permissionDecision, postToolUseGate, preToolUseDecision } from "./gating";
 import { InputQueue, TurnTracker } from "./turns";
+import { readActivity } from "../../shared/activity";
 
 type Sdk = typeof import("@anthropic-ai/claude-agent-sdk");
 /** The parts of the Claude Agent SDK the adapter uses (injectable for tests). */
@@ -300,7 +301,7 @@ export function createClaudeAgentFactory(cfg: ClaudeConfig, deps: { sdk?: Claude
               hooks: [
                 async (input: any) => {
                   if (isRead(input.tool_name) && !insideWorkspace(workspace, readTarget(input.tool_input))) return deny("Only files inside the workspace can be read.");
-                  const d = await preToolUseDecision(input.tool_name, () => host.readStart(input.tool_use_id), CLAUDE_TOOL_NAMES);
+                  const d = await preToolUseDecision(input.tool_name, () => host.readStart(input.tool_use_id, readActivity(input.tool_name, input.tool_input)), CLAUDE_TOOL_NAMES);
                   if (!d.permissionDecision) return {};
                   // The chip shows once the read was approved, at live.
                   if (d.permissionDecision === "allow") opts.hooks.onToolNote(readNote(workspace, input.tool_name, input.tool_input));

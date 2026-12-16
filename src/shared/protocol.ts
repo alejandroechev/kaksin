@@ -175,6 +175,8 @@ export type ServerMessage =
    * back was refused (a save failed); the navigator keeps the wheel.
    */
   | { type: "wheel_error"; path: string; message: string; disk?: string | null; rev?: number; conflict?: boolean; handback?: boolean }
+  /** What the agent waits on in a tool call with nothing typed or spoken ("Running `node --test`…", "Reading a.js…"); null: nothing. */
+  | { type: "activity"; text: string | null }
   /** The latest line of the model's reasoning summary (backends that stream one), shown on the thinking card. */
   | { type: "reasoning"; text: string }
   | { type: "editor_saved"; path: string; content: string }

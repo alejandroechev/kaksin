@@ -63,13 +63,15 @@ export async function postToolUseGate(toolName: string, end: () => Promise<void>
  * result is handed back only at live. A denied read never runs.
  */
 export async function gatedRead(
-  host: { readStart(id: string): Promise<"approved" | "denied">; readEnd(id: string): Promise<void> },
+  host: { readStart(id: string, activity?: string): Promise<"approved" | "denied">; readEnd(id: string): Promise<void> },
   id: string,
   read: () => Promise<string>,
   /** Runs once approved (at live): e.g. the read's chip. */
   onApproved?: () => void,
+  /** What the thinking card says while it runs ("Reading a.js…"). */
+  activity?: string,
 ): Promise<string> {
-  if ((await host.readStart(id)) !== "approved") return NOT_READ;
+  if ((await host.readStart(id, activity)) !== "approved") return NOT_READ;
   onApproved?.();
   let out: string;
   try {

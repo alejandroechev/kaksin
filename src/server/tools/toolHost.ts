@@ -13,6 +13,7 @@ import { diffSnapshots, snapshotWorkspace } from "./snapshot";
 import { splitSentences } from "../../shared/sentences";
 import { editScript, hunkStats, lineRange, miniDiff, type Hunk } from "../../shared/editScript";
 import { WHEEL_INTERRUPT, WHEEL_SKIPPED } from "../../shared/wheel";
+import { commandActivity } from "../../shared/activity";
 import { MAX_EDIT_PAUSE_MS, PLAY_SPEEDS, type AgentStatus, type EditCard, type ServerMessage, type Settings, type TranscriptRole } from "../../shared/protocol";
 
 export interface UiPort {
@@ -258,7 +259,7 @@ export class ToolHost {
    * holds a "read" token until {@link readEnd}, so a rewind asked for meanwhile waits
    * for it instead of letting it run behind live.
    */
-  async readStart(id: string): Promise<"approved" | "denied"> {
+  async readStart(id: string, activity = "Waiting for a tool…"): Promise<"approved" | "denied"> {
     const epoch = this.epoch;
     const turn = this.turn;
     for (;;) {
@@ -279,6 +280,8 @@ export class ToolHost {
           clearTimeout(timer);
           release();
         });
+        // The thinking card says what it's reading (shown in the same step as the approval, at live).
+        this.deps.ui.broadcast({ type: "activity", text: activity });
         return "approved";
       }
       await this.deps.gate.wait();
@@ -287,7 +290,9 @@ export class ToolHost {
 
   /** A built-in read finished: its token is released and its result is handed back at live. */
   async readEnd(id: string): Promise<void> {
+    const was = this.reads.has(id) || this.lingering.has(id);
     this.endRead(id);
+    if (was && this.reads.size === 0) this.deps.ui.broadcast({ type: "activity", text: null });
     // A pending handover happens once the agent's step (this read) is over.
     await this.atLive("step", undefined, () => {
       if (!this.busy) this.deps.onStepEnd?.();
@@ -305,6 +310,7 @@ export class ToolHost {
 
   /** The turn ended (or was stopped): no read still in flight holds rewinds. */
   endReads(): void {
+    if (this.reads.size > 0) this.deps.ui.broadcast({ type: "activity", text: null });
     for (const id of [...this.reads.keys()]) this.endRead(id);
     this.lingering.clear();
     this.notifySettled();
@@ -892,6 +898,7 @@ export class ToolHost {
           ui.transcript("tool", `▶ ${command}`);
           ui.broadcast({ type: "term_start", id, command });
           ui.setStatus("running");
+          ui.broadcast({ type: "activity", text: commandActivity(command) });
           return runShell(command, {
             cwd: this.deps.workspace,
             timeoutMs,
@@ -902,6 +909,7 @@ export class ToolHost {
           }).then(async (res) => {
             const after = before ? await snapshotWorkspace(this.deps.workspace).catch(() => before) : null;
             const changed = before && after ? diffSnapshots(before, after) : [];
+            ui.broadcast({ type: "activity", text: null });
             if (!this.current(run)) return ABORTED_RESULT;
             ui.broadcast({ type: "term_exit", id, code: res.code, timedOut: res.timedOut, killed: res.killed, changed: changed.map((c) => c.path) });
             ui.transcript("tool", `■ exit ${res.code ?? "?"}${res.timedOut ? " (timed out)" : ""}${res.killed ? " (killed)" : ""}`);

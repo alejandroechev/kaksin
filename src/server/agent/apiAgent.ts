@@ -10,6 +10,7 @@ import { globFiles, grepFiles, viewFile } from "./readTools";
 import { TurnTracker } from "./turns";
 import { ABORTED_RESULT } from "../tools/toolHost";
 import { createLlmClient, protocolFor, toolSchema, type ApiMessage, type ApiTool, type ApiToolCall, type LlmClient, type ApiEndpoint } from "./llmApi";
+import { readActivity } from "../../shared/activity";
 
 /**
  * The LLM API mode: PairPilot's own agent loop over a provider's HTTP API, no SDK.
@@ -161,6 +162,7 @@ class ApiAgent implements DriverAgent {
         c.id,
         () => READS[name](this.workspace, args as never),
         () => this.hooks.onToolNote(`🔍 ${name} ${String(args.path ?? args.pattern ?? "")}`.trim()),
+        readActivity(name, args),
       );
     } catch (e) {
       return `ERROR: ${e instanceof Error ? e.message : String(e)}`;

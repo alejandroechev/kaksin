@@ -968,3 +968,17 @@ describe("the agent's writes can't escape the workspace through a symbolic link"
     expect(await fs.readFile(path.join(ws, "n.js"), "utf8")).toBe("theirs\n");
   });
 });
+
+describe("ToolHost: what the agent waits on (the thinking card's activity)", () => {
+  it("a command shows while it runs; an approved read shows until its post-tool hook", async () => {
+    const t = setup({ speed: 0 });
+    expect(await t.run(t.host.runCommand({ command: "node -e 0", explanation: "" }))).toMatch(/exit code 0/);
+    expect(t.ui.of("activity").map((m) => m.text)).toEqual(["Running `node -e 0`…", null]);
+    expect(await t.host.readStart("r1", "Reading a.js…")).toBe("approved");
+    expect(t.ui.of("activity").at(-1)).toEqual({ type: "activity", text: "Reading a.js…" });
+    await t.host.readEnd("r1");
+    expect(t.ui.of("activity").at(-1)).toEqual({ type: "activity", text: null });
+    await t.host.readStart("r2");
+    expect(t.ui.of("activity").at(-1)).toEqual({ type: "activity", text: "Waiting for a tool…" });
+  });
+});

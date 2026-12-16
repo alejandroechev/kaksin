@@ -93,11 +93,29 @@ export const THINKING_DELAY_MS = 600;
 /** After this long, the card suggests typing to steer. */
 export const STILL_WORKING_MS = 20_000;
 
-/** The thinking card (at live, after a moment of thinking): elapsed time, the last action, the reasoning summary if any. */
-export function thinkingCard(p: { status: AgentStatus; behind: boolean; since: number; now: number; lastAction: string; reasoning: string }): { elapsed: string; after: string; reasoning: string; still: boolean } | null {
-  const ms = p.now - p.since;
-  if (p.status !== "thinking" || p.behind || ms < THINKING_DELAY_MS) return null;
-  return { elapsed: formatClock(ms), after: p.lastAction, reasoning: p.reasoning, still: ms >= STILL_WORKING_MS };
+export { readActivity } from "../shared/activity";
+
+/**
+ * The thinking card (at live, after a moment): "Thinking…" while the model works out its
+ * next step, or what it's waiting on in a tool call with nothing typed or spoken (a command
+ * running, a built-in read: `activity`, timed from its own start). Elapsed time, the last
+ * action, the reasoning summary if any. Never while it types, speaks or waits for my answer.
+ */
+export function thinkingCard(p: {
+  status: AgentStatus;
+  behind: boolean;
+  since: number;
+  now: number;
+  lastAction: string;
+  reasoning: string;
+  activity: { text: string; since: number } | null;
+}): { title: string; elapsed: string; after: string; reasoning: string; still: boolean } | null {
+  if (p.behind || (p.status !== "thinking" && p.status !== "running")) return null;
+  const act = p.activity;
+  const title = act ? act.text : p.status === "running" ? "Running a command…" : "Thinking…";
+  const ms = p.now - (act ? act.since : p.since);
+  if (ms < THINKING_DELAY_MS) return null;
+  return { title, elapsed: formatClock(ms), after: p.lastAction, reasoning: act ? "" : p.reasoning, still: ms >= STILL_WORKING_MS };
 }
 
 /** What the driver just did, from its latest tool result ("node --test → exit 0"). */
