@@ -886,7 +886,7 @@ function stopDriving(): void {
   drive.sent = false;
   askInput.readOnly = false;
   state.viewPath = null;
-  setFollowFile(true, false);
+  setFollowFile(true);
   askInput.placeholder = "Ask or instruct… (typing pauses the driver; Enter sends, Shift+Enter new line)";
   $("send-btn").textContent = "Send";
   setText($("wheel-saved"), "");
@@ -1184,10 +1184,10 @@ function renderMenu(): void {
   $("menu").replaceChildren(...items);
 }
 
-function openPane(pane: PaneId | null, push = true): void {
+function openPane(pane: PaneId | null): void {
   state.pane = pane;
+  // This tab's own (remembered in this browser, not a global setting).
   localStorage.setItem(PANE_KEY, pane ?? "none");
-  if (push) pushSetting({ pane: pane ?? "none" });
   const el = $("pane");
   el.hidden = pane === null;
   el.dataset.pane = pane ?? "";
@@ -1289,10 +1289,6 @@ function applyPrefs(p: Settings): void {
       $<HTMLInputElement>("rate").value = String(speaker.rate);
       setText($("rate-label"), `${speaker.rate.toFixed(2)}×`);
     } else if (speaker.rate !== 1) missing.speechRate = speaker.rate;
-    if (typeof p.followFile === "boolean") setFollowFile(p.followFile, false);
-    else if (localStorage.getItem(FOLLOW_FILE_KEY) !== null) missing.followFile = state.follow;
-    if (typeof p.followScroll === "boolean") setFollowScroll(p.followScroll, false);
-    else if (localStorage.getItem(FOLLOW_SCROLL_KEY) !== null) missing.followScroll = state.followScroll;
     if (p.changeView) {
       state.changeView = readView(p.changeView);
       localStorage.setItem(VIEW_KEY, state.changeView);
@@ -1302,10 +1298,6 @@ function applyPrefs(p: Settings): void {
       localStorage.setItem(BASELINE_KEY, state.baseline);
     } else if (localStorage.getItem(BASELINE_KEY) !== null) missing.baseline = state.baseline;
     renderChangeBar();
-    if (p.pane) {
-      const pane = readPane(p.pane);
-      if (pane !== state.pane) openPane(pane, false);
-    } else if (localStorage.getItem(PANE_KEY) !== null) missing.pane = state.pane ?? "none";
     if (p.model) {
       const start = $<HTMLSelectElement>("start-model");
       if ([...start.options].some((o) => o.value === p.model)) start.value = p.model;
@@ -1425,7 +1417,7 @@ function handle(msg: ServerMessage): void {
       state.workspace = msg.session.workspace;
       state.opened = [];
       state.viewPath = null;
-      setFollowFile(true, false);
+      setFollowFile(true);
       state.disk.clear();
       state.chips = [];
       state.pendingSel = null;
@@ -1810,18 +1802,15 @@ function wireControls(): void {
   }).observe($("subtitles"));
 }
 
-function setFollowFile(on: boolean, push = true): void {
-  const changed = state.follow !== on;
+/** Follow file and Follow scroll are this tab's own (remembered in this browser, not global settings). */
+function setFollowFile(on: boolean): void {
   state.follow = on;
   localStorage.setItem(FOLLOW_FILE_KEY, String(on));
-  if (push && changed) pushSetting({ followFile: on });
 }
 
-function setFollowScroll(on: boolean, push = true): void {
-  const changed = state.followScroll !== on;
+function setFollowScroll(on: boolean): void {
   state.followScroll = on;
   localStorage.setItem(FOLLOW_SCROLL_KEY, String(on));
-  if (push && changed) pushSetting({ followScroll: on });
 }
 
 /** The settings are global (every session and tab): a change here goes to the server, which tells every tab. */
@@ -1964,7 +1953,7 @@ wireVoices();
 checkSupport();
 renderMenu();
 renderChips();
-openPane(state.pane, false);
+openPane(state.pane);
 void startAgent.load();
 void settingsAgent.load();
 render();

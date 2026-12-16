@@ -54,11 +54,11 @@ describe("one global settings record (every session and tab)", () => {
   it("is saved to its own file (0600) and read back", async () => {
     const file = path.join(ROOT, `cfg-${++n}`, "settings.json");
     const g = await GlobalSettings.open(file, { debounceMs: 1 });
-    g.apply({ rate: 2, voice: "Daniel", followScroll: false });
+    g.apply({ rate: 2, voice: "Daniel" });
     await g.flush();
     expect(((await fs.stat(file)).mode & 0o777).toString(8)).toBe("600");
     const again = await GlobalSettings.open(file);
-    expect(again.settings).toMatchObject({ rate: 2, voice: "Daniel", followScroll: false });
+    expect(again.settings).toMatchObject({ rate: 2, voice: "Daniel" });
   });
 
   it("with no file yet, starts from the most recently used stored session's settings", async () => {
@@ -89,5 +89,37 @@ describe("one global settings record (every session and tab)", () => {
     const c = await start(hub);
     expect(c.room.settings).toMatchObject({ rate: 2, changeView: "off" });
     await hub.shutdown();
+  });
+});
+
+describe("only the Settings panel is global: Follow file, Follow scroll and the open pane stay per tab", () => {
+  it("toggling them in one tab doesn't reach another tab, nor the saved settings", async () => {
+    const file = path.join(ROOT, `cfg-${++n}`, "settings.json");
+    const hub = new Hub({ factory: fakeAgentFactory, workspaceRoot: ROOT, settings: await GlobalSettings.open(file, { debounceMs: 1 }) });
+    await hub.init();
+    const a = await start(hub);
+    const b = await start(hub);
+    const before = b.ws.received.filter((m) => m.type === "settings").length;
+    a.ws.msg({ type: "settings", followFile: false, followScroll: false, pane: "chat" } as unknown as ClientMessage);
+    a.ws.msg({ type: "settings", narrateFirst: false });
+    await waitFor(() => b.ws.last("settings")?.settings.narrateFirst === false);
+    for (const m of b.ws.received.filter((x) => x.type === "settings").slice(before) as unknown as Array<{ settings: Record<string, unknown> }>) {
+      expect(m.settings).not.toHaveProperty("followFile");
+      expect(m.settings).not.toHaveProperty("followScroll");
+      expect(m.settings).not.toHaveProperty("pane");
+    }
+    await hub.shutdown();
+    const saved = JSON.parse(await fs.readFile(file, "utf8")) as Record<string, unknown>;
+    expect(saved.narrateFirst).toBe(false);
+    for (const k of ["followFile", "followScroll", "pane"]) expect(saved).not.toHaveProperty(k);
+  });
+
+  it("an older settings file with them: ignored on load", async () => {
+    const file = path.join(ROOT, `cfg-${++n}`, "settings.json");
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, JSON.stringify({ speed: 25, followFile: false, followScroll: false, pane: "tools" }));
+    const g = await GlobalSettings.open(file);
+    expect(g.settings.speed).toBe(25);
+    for (const k of ["followFile", "followScroll", "pane"]) expect(g.settings).not.toHaveProperty(k);
   });
 });

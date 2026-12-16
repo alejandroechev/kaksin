@@ -6,7 +6,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { test, expect, type Page } from "@playwright/test";
 import { installSpeechMocks } from "./speechMocks";
-import { resetSettings } from "./settings";
+import { E2E_TOKEN, resetSettings } from "./settings";
 import { FAKE_LONG, FAKE_TEST } from "../src/server/agent/fakeAgent";
 
 const WS_ROOT = path.resolve(".test-workspaces/e2e");
@@ -484,7 +484,7 @@ test("every utterance uses the chosen voice: before the voice list has loaded, l
   expect(all.filter((u) => u.voice !== "Daniel")).toEqual([]);
 });
 
-test("settings are global: a change in one tab shows in the others live, and a reload (or another session) keeps it", async ({ page, context }) => {
+test("the Settings panel is global (live in other tabs, kept by the server); Follow file, Follow scroll and the open pane stay per tab", async ({ page, context }) => {
   const ws = await freshWorkspace("global-settings");
   await startSession(page, ws, { cps: 80 });
   await scriptedToIdle(page);
@@ -492,28 +492,37 @@ test("settings are global: a change in one tab shows in the others live, and a r
   await other.addInitScript(installSpeechMocks, { msPerChar: 8 });
   await other.goto(page.url());
   await expect(other.locator("#pp-speed")).toHaveText("1×");
-  // Change them in the first tab.
+  await expect(other.locator("#pane")).toHaveAttribute("data-pane", "changes");
+  // Change them in the first tab (and its own toggles too).
+  await page.locator("#follow-btn").click();
   await page.locator("#follow-scroll-btn").click();
   await page.locator('#change-bar .seg-btn[data-view="off"]').click();
   await page.locator('.rail-btn[data-pane="settings"]').click();
   await page.locator("#voice-select").selectOption("Daniel");
   await page.locator("#narrate-btn").click();
   await page.locator("#rate").fill("1.3");
-  // The other tab follows, live.
-  await expect(other.locator("#follow-scroll-btn")).toHaveAttribute("aria-pressed", "false");
+  // The other tab follows the settings, live…
   await expect(other.locator('#change-bar .seg-btn[data-view="off"]')).toHaveAttribute("aria-pressed", "true");
-  await expect(other.locator("#pane")).toHaveAttribute("data-pane", "settings");
+  await other.locator('.rail-btn[data-pane="settings"]').click();
   await expect(other.locator("#voice-select")).toHaveValue("Daniel");
   await expect(other.locator("#narrate-btn")).toHaveAttribute("aria-pressed", "false");
   await expect(other.locator("#rate")).toHaveValue("1.3");
+  // …but not the first tab's own toggles, which aren't saved either.
+  await expect(other.locator("#follow-btn")).toHaveAttribute("aria-pressed", "true");
+  await expect(other.locator("#follow-scroll-btn")).toHaveAttribute("aria-pressed", "true");
+  const saved = (await (await page.request.get("/api/settings", { headers: { "x-pairpilot-token": E2E_TOKEN } })).json()) as Record<string, unknown>;
+  for (const k of ["followFile", "followScroll", "pane"]) expect(saved).not.toHaveProperty(k);
+  await other.locator('.rail-btn[data-pane="changes"]').click();
+  await expect(page.locator("#pane")).toHaveAttribute("data-pane", "settings");
   // A fresh page (its own storage cleared) gets them from the server.
   await other.evaluate(() => localStorage.clear());
   await other.reload();
-  await expect(other.locator("#follow-scroll-btn")).toHaveAttribute("aria-pressed", "false");
   await expect(other.locator('#change-bar .seg-btn[data-view="off"]')).toHaveAttribute("aria-pressed", "true");
+  await other.locator('.rail-btn[data-pane="settings"]').click();
   await expect(other.locator("#voice-select")).toHaveValue("Daniel");
   await expect(other.locator("#narrate-btn")).toHaveAttribute("aria-pressed", "false");
   // Put them back (the server is shared by the other tests).
+  await page.locator("#follow-btn").click();
   await page.locator("#follow-scroll-btn").click();
   await page.locator('#change-bar .seg-btn[data-view="marks"]').click();
   await page.locator("#narrate-btn").click();
