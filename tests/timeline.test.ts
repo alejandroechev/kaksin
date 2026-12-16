@@ -441,17 +441,3 @@ describe("navigator chapters (the navigator at the wheel)", () => {
     expect(tl.versions("a.js", 50)).toHaveLength(2);
   });
 });
-
-describe("the reasoning summary on the timeline", () => {
-  it("a thinking sentence is a subtitle of its own role (replayed like narration)", async () => {
-    const { tl, at } = setup();
-    tl.record({ kind: "sentence", text: "Checking the loop.", thinking: true });
-    await at(10);
-    expect(tl.subtitleAt(10)).toEqual({ role: "thinking", text: "Checking the loop." });
-    tl.record({ kind: "sentence_end" });
-    tl.record({ kind: "sentence", text: "Now I write it." });
-    await at(20);
-    expect(tl.subtitleAt(20)).toEqual({ role: "agent", text: "Now I write it." });
-    expect(tl.sentencesIn(-1, 30).map((e) => e.text)).toEqual(["Checking the loop.", "Now I write it."]);
-  });
-});

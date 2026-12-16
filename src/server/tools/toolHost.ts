@@ -14,7 +14,6 @@ import { splitSentences } from "../../shared/sentences";
 import { editScript, hunkStats, lineRange, miniDiff, type Hunk } from "../../shared/editScript";
 import { WHEEL_INTERRUPT, WHEEL_SKIPPED } from "../../shared/wheel";
 import { APPLIED_RESULT, STEP_RESULT_MAX, capText, commandActivity, externalActivity, stepArgs } from "../../shared/activity";
-import { ReasoningNarrator } from "../../shared/reasoning";
 import { MAX_EDIT_PAUSE_MS, PLAY_SPEEDS, type AgentStatus, type EditCard, type ServerMessage, type Settings, type TranscriptRole } from "../../shared/protocol";
 
 export interface UiPort {
@@ -190,12 +189,6 @@ export class ToolHost {
   private waitingStart = 0;
   /** The navigator handed back: the next call to start is answered with it (NOT RUN), or, if none comes, the turn's end sends the prompt. */
   private notice: { notRun: string; prompt: string } | undefined;
-  /** Each reasoning sentence is narrated once. */
-  private readonly narrator = new ReasoningNarrator();
-  /** Reasoning sentences waiting to be narrated (a new update replaces them: stale ones are dropped). */
-  private thinkingQueue: string[] = [];
-  /** The reasoning narration under way (the agent's own speech stops it first). */
-  private thinkingSpeech: { ac: AbortController; done: Promise<void> } | undefined;
   /** The latest reasoning line not shown yet (it shows at live). */
   private pendingReasoning: string | undefined;
   /** Built-in reads in flight: each holds a "read" token from approval until its result is handed back. */
@@ -472,56 +465,18 @@ export class ToolHost {
     return new Promise((r) => this.settledWaiters.push(r));
   }
 
-  /** The model's reasoning summary (backends that stream one): its latest line shows on the thinking card, at live. */
+  /** The model's reasoning summary (backends that stream one): shown in full on the thinking card, at live — never narrated. */
   reasoning(text: string): void {
-    const line = reasoningLine(text);
-    if (!line) return;
+    const full = reasoningText(text);
+    if (!full) return;
     const queued = this.pendingReasoning !== undefined;
-    this.pendingReasoning = line;
+    this.pendingReasoning = full;
     if (queued) return;
     void this.atLive("step", undefined, () => {
       const t = this.pendingReasoning;
       this.pendingReasoning = undefined;
       if (t) this.deps.ui.broadcast({ type: "reasoning", text: t });
     });
-    this.narrateReasoning(text);
-  }
-
-  /**
-   * The reasoning's new complete sentences are subtitled ("thinking") and spoken like the
-   * agent's narration (voice at 1× only), each once — but never over the agent's own words:
-   * while a tool runs they're dropped, and the agent starting to speak cuts them.
-   */
-  private narrateReasoning(text: string): void {
-    const fresh = this.narrator.take(text);
-    if (!fresh.length || this.active) return;
-    this.thinkingQueue = fresh;
-    if (this.thinkingSpeech) return;
-    const ac = new AbortController();
-    const done = (async () => {
-      for (let s = this.thinkingQueue.shift(); s !== undefined && !ac.signal.aborted; s = this.thinkingQueue.shift()) {
-        const sentence = s;
-        const started = await this.atLive("step", ac.signal, () => {
-          this.deps.ui.broadcast({ type: "sentence_start", text: sentence, thinking: true });
-          return this.deps.speech.speak(sentence, ac.signal);
-        });
-        if (!started) break;
-        await started.value;
-        this.deps.ui.broadcast({ type: "sentence_end" });
-      }
-    })().finally(() => {
-      if (this.thinkingSpeech?.ac === ac) this.thinkingSpeech = undefined;
-    });
-    this.thinkingSpeech = { ac, done };
-  }
-
-  /** The agent's own speech comes first: the reasoning narration stops (and what's queued is dropped). */
-  private async stopReasoningSpeech(): Promise<void> {
-    this.thinkingQueue = [];
-    const t = this.thinkingSpeech;
-    if (!t) return;
-    t.ac.abort();
-    await t.done.catch(() => {});
   }
 
   /** The agent is mid-step: a call was requested and its result isn't handed back yet, or an approved built-in read is running. */
@@ -682,7 +637,6 @@ export class ToolHost {
 
   /** Ends the current turn: its queue is dropped (its waiting calls end ABORTED) and its late completions show nothing. */
   private retireTurn(): void {
-    void this.stopReasoningSpeech();
     this.endReads();
     this.turn++;
     this.endTurn();
@@ -696,7 +650,6 @@ export class ToolHost {
 
   /** Speaks sentence by sentence; each sentence's subtitle and voice start together, at live. */
   private async speak(text: string, signal: AbortSignal): Promise<void> {
-    await this.stopReasoningSpeech();
     const end = () => this.deps.ui.broadcast({ type: "sentence_end" });
     for (const sentence of splitSentences(text)) {
       const started = await this.atLive("step", signal, () => {
@@ -1239,13 +1192,13 @@ export function editCard(args: { path: string; title?: string; explanation?: str
   };
 }
 
-/** The last line of a reasoning summary, plain and short (markdown emphasis and headings dropped). */
-export function reasoningLine(text: string): string {
-  const lines = String(text ?? "")
+/** A reasoning summary, whole and plain (markdown emphasis and headings dropped, blank lines too). */
+export function reasoningText(text: string): string {
+  return String(text ?? "")
     .split(/\r?\n/)
     .map((l) => l.replace(/^#+\s*/, "").replace(/\*\*|__|`/g, "").trim())
-    .filter(Boolean);
-  return cap(lines[lines.length - 1] ?? "", 160);
+    .filter(Boolean)
+    .join("\n");
 }
 
 function answered(text: string): string {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_CHANGE_PAUSE_MS, applySettings, defaultSettings } from "../src/shared/protocol";
-import { playRate, reasoningLine } from "../src/server/tools/toolHost";
+import { playRate, reasoningText } from "../src/server/tools/toolHost";
 import { SpeechCoordinator } from "../src/server/tools/speech";
 import { PauseGate } from "../src/server/core/clock";
 import { ManualClock } from "./fakeClock";
@@ -64,11 +64,11 @@ describe("text-only speech at a faster player speed", () => {
   });
 });
 
-describe("reasoningLine", () => {
-  it("keeps the last plain line, capped", () => {
-    expect(reasoningLine("## Plan\n\n**Weighing** options\n")).toBe("Weighing options");
-    expect(reasoningLine("x".repeat(400)).length).toBe(160);
-    expect(reasoningLine("   ")).toBe("");
+describe("reasoningText", () => {
+  it("keeps the whole summary, plain (markdown emphasis and headings dropped), uncapped", () => {
+    expect(reasoningText("## Plan\n\n**Weighing** options\n\nThen the `tests`.")).toBe("Plan\nWeighing options\nThen the tests.");
+    expect(reasoningText("x".repeat(4000)).length).toBe(4000);
+    expect(reasoningText("   ")).toBe("");
   });
 });
 

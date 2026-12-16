@@ -93,9 +93,11 @@
             <button id="pp-play" class="pbtn play" type="button" aria-label="Pause" title="Play / pause (Option+Space)"></button>
             <span class="speed" role="group" aria-label="Speed">
               <button id="pp-slower" type="button" aria-label="Slower" title="Slower (Option+−)"></button>
-              <span id="pp-speed" class="mono">1×</span>
+              <span id="pp-speed" class="mono" title="Playback speed — the voice only plays at 1×; at other speeds, subtitles only">1×</span>
               <button id="pp-faster" type="button" aria-label="Faster" title="Faster (Option+=)"></button>
             </span>
+            <button id="pp-normal" data-testid="pp-normal-speed" class="pbtn pp-normal" type="button" aria-label="Back to 1×" title="Back to 1× (Option+0)" hidden>1×</button>
+            <span id="voice-off" data-testid="pp-voice-off" class="voice-off" title="The voice only plays at 1×: at other speeds you get subtitles only. Go back to 1× to hear it." hidden></span>
             <button id="pp-restart" class="pbtn" type="button" aria-label="Start of this edit" title="Start of this edit (Option+←; twice: the edit before)"></button>
             <button id="pp-next" class="pbtn" type="button" aria-label="Next edit" title="Next edit (Option+→)"></button>
             <span id="player-status" class="player-status" data-status="idle">Idle</span>

@@ -148,8 +148,13 @@ test("while handing over (the agent finishing its step), the speed still works: 
   await expect(page.locator("#pp-speed")).toHaveText("1.25×");
   await page.keyboard.press("Alt+Equal");
   await expect(page.locator("#pp-speed")).toHaveText("1.5×");
+  await page.getByTestId("pp-normal-speed").click();
+  await expect(page.locator("#pp-speed")).toHaveText("1×");
+  await page.keyboard.press("Alt+Equal");
+  await page.keyboard.press("Alt+Digit0");
+  await expect(page.locator("#pp-speed")).toHaveText("1×");
   await page.keyboard.press("Alt+Minus");
-  await page.locator("#pp-slower").click();
+  await page.locator("#pp-faster").click();
   await expect(page.locator("#pp-speed")).toHaveText("1×");
   await expect(wheelText(page)).toHaveText("Handing over after this step…");
   await page.locator("#wheel-now-btn").click();

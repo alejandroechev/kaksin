@@ -564,7 +564,15 @@ input[type="range"] {
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
   min-width: 240px;
   max-width: 80%;
+  /* A long reasoning summary scrolls inside the card, which stays within ~55% of the editor. */
+  max-height: 55%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   pointer-events: none;
+}
+.thinking-card[hidden] {
+  display: none;
 }
 .tc-big {
   font-size: 16px;
@@ -663,10 +671,6 @@ input[type="range"] {
   padding: 4px 12px;
   font-size: 15px;
   line-height: 21px;
-}
-.subtitle[data-role="thinking"] {
-  font-style: italic;
-  color: rgba(245, 245, 245, 0.72);
 }
 .subtitle[data-role="navigator"] {
   color: var(--nav);
@@ -2017,4 +2021,33 @@ input[type="range"] {
 }
 .sc-hint {
   grid-column: 1 / -1;
+}
+
+/* Away from 1×: the way back, and the voice-off note (the voice plays only at 1×). */
+.pp-normal {
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 2px 7px;
+}
+.voice-off {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.voice-off[hidden] {
+  display: none;
+}
+/* The reasoning summary in full: it wraps, and scrolls when very long. */
+.tc-reasoning {
+  max-width: 60ch;
+  min-height: 0;
+  flex: 0 1 auto;
+  overflow-y: auto;
+  /* The card lets clicks through; its reasoning can still be scrolled. */
+  pointer-events: auto;
+  white-space: pre-wrap;
+  text-align: left;
 }

@@ -36,6 +36,7 @@ import {
   readPane,
   resumedTabs,
   thinkingCard,
+  speedUi,
   togglePane,
   typingLine,
   type PaneId,
@@ -576,7 +577,7 @@ function render(): void {
     setText($("tc-time"), thinking.elapsed);
     setText($("tc-after"), thinking.after ? `after: ${thinking.after}` : "");
     $("tc-after").hidden = !thinking.after;
-    setText($("tc-reasoning"), thinking.reasoning ? `“${thinking.reasoning}”` : "");
+    setText($("tc-reasoning"), thinking.reasoning ?? "");
     $("tc-reasoning").hidden = !thinking.reasoning;
     $("tc-still").hidden = !thinking.still;
   }
@@ -597,7 +598,7 @@ function render(): void {
   $("sub-chips").hidden = drive.on;
   if (v.subtitle) {
     sub.dataset.role = v.subtitle.role;
-    setText(sub, v.subtitle.role === "thinking" ? `Thinking: ${v.subtitle.text}` : v.subtitle.text);
+    setText(sub, v.subtitle.text);
   }
   const chipsKey = JSON.stringify([v.command ? [commandChipText(v.command), v.command.code, v.command.changed] : null, v.tool ? [v.tool.id, v.tool.result] : null]);
   const subChips = $("sub-chips");
@@ -664,6 +665,10 @@ function render(): void {
     play.setAttribute("aria-label", playIcon === "play" ? "Play" : "Pause");
   }
   setText($("pp-speed"), formatSpeed(v.speed));
+  // The voice plays only at 1×: away from it, a way back and a note saying so.
+  const sp = speedUi(v.speed);
+  $("pp-normal").hidden = !sp.showNormal;
+  $("voice-off").hidden = !sp.voiceOff;
   const label = playerStatus({ paused: v.paused, status: state.status, behind: v.behind, speed: v.speed, pending: v.pending });
   const statusEl = $("player-status");
   const wheel = wheelUi(drive.state, drive.mine);
@@ -1118,6 +1123,8 @@ function runAction(id: ActionId): void {
       return player.nextEdit();
     case "live":
       return player.goLive();
+    case "normalSpeed":
+      return player.setSpeed(1);
     case "nextChange":
       return jumpChange(1);
     case "prevChange":
@@ -1242,6 +1249,7 @@ const KEY_TITLES: Array<[string, ActionId]> = [
   ["pp-restart", "restartEdit"],
   ["pp-next", "nextEdit"],
   ["behind-chip", "live"],
+  ["pp-normal", "normalSpeed"],
   ["chg-prev", "prevChange"],
   ["chg-next", "nextChange"],
   ["open-file-btn", "openFile"],
@@ -1865,6 +1873,9 @@ function wireControls(): void {
     }
     $("ac-copy").textContent = "Copied";
   };
+  $("pp-normal").onclick = () => player.setSpeed(1);
+  $("voice-off").innerHTML = icon("speaker-x-mark", 13);
+  $("voice-off").append("Voice off · 1× only");
   $("sc-reset").onclick = () => {
     recording = null;
     setShortcuts({});

@@ -42,6 +42,7 @@ export const ACTIONS = [
   { id: "restartEdit", label: "Start of this edit (twice: the previous)", group: "Player", defaults: alt("ArrowLeft"), playback: true },
   { id: "nextEdit", label: "Next edit", group: "Player", defaults: alt("ArrowRight"), playback: true },
   { id: "live", label: "Go live", group: "Player", defaults: alt("KeyL"), playback: true },
+  { id: "normalSpeed", label: "Back to 1×", group: "Player", defaults: alt("Digit0"), playback: true },
   { id: "mute", label: "Mute / unmute the voice", group: "Player", defaults: salt("KeyV") },
   { id: "wheel", label: "Take the wheel / take it now / hand back", group: "Editor", defaults: alt("KeyH") },
   { id: "openFile", label: "Open a file…", group: "Editor", defaults: (mac) => (mac ? { code: "KeyP", meta: true } : { code: "KeyP", ctrl: true }) },

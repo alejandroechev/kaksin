@@ -333,19 +333,18 @@ test("thinking: a centred card over the dimmed editor, with a timer, the last ac
   await send(page, "think about the edge cases");
   const card = page.locator("#thinking-card");
   await expect(card).toBeVisible({ timeout: 5_000 });
-  await expect(page.locator("#tc-title")).toHaveText("Thinking…");
-  await expect(page.locator("#tc-time")).toHaveText(/^0:0\d$/);
-  await expect(page.locator("#tc-reasoning")).toHaveText("“Deciding how to cover the edge cases…”");
-  // The reasoning is narrated too: a "Thinking:" subtitle of its own style, and spoken (once).
-  await expect(page.locator("#subtitle")).toHaveAttribute("data-role", "thinking");
-  await expect(page.locator("#subtitle")).toHaveText("Thinking: Deciding how to cover the edge cases…");
-  await expect.poll(async () => (await spoken(page)).filter((t) => t === "Deciding how to cover the edge cases…").length).toBe(1);
-  await expect(page.locator("#tc-after")).toHaveText(/^after: /);
   await expect(page.locator("#editor-area")).toHaveClass(/thinking/);
   await expect(page.locator("#topline")).toBeVisible();
+  await expect(page.locator("#tc-title")).toHaveText("Thinking…");
+  await expect(page.locator("#tc-time")).toHaveText(/^0:0\d$/);
+  // The whole reasoning summary, on the card (not narrated: no subtitle, no voice).
+  await expect(page.locator("#tc-reasoning")).toHaveText("Weighing options\nDeciding how to cover the edge cases…");
+  await expect(page.locator("#tc-after")).toHaveText(/^after: /);
+  await expect(page.locator("#subtitle")).toBeHidden();
   await page.screenshot({ path: path.join(SHOTS, "16-thinking.png") });
   await expect(page.locator("#transcript")).toContainText("I thought about it", { timeout: 15_000 });
   await expect(card).toBeHidden();
+  expect((await spoken(page)).some((t) => t.includes("Weighing") || t.includes("Deciding how to cover"))).toBe(false);
 });
 
 test("the agent's question is a centred card (needs you): readable in full, its own scroll past ~40% of the editor, and a Copy button", async ({ page, context }) => {
@@ -554,6 +553,28 @@ test("the Settings panel is global (live in other tabs, kept by the server); Fol
   await page.locator("#rate").fill("1");
   await page.locator('.rail-btn[data-pane="changes"]').click();
   await expect(other.locator("#narrate-btn")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("away from 1×: Back to 1× (button and Option+0) and a note that the voice is off", async ({ page }) => {
+  const ws = await freshWorkspace("normal-speed");
+  await startSession(page, ws, { cps: 80 });
+  await scriptedToIdle(page);
+  await expect(page.locator("#pp-normal")).toBeHidden();
+  await expect(page.locator("#voice-off")).toBeHidden();
+  await expect(page.locator("#pp-speed")).toHaveAttribute("title", /the voice only plays at 1×/);
+  await page.locator("#pp-faster").click();
+  await expect(page.locator("#pp-normal")).toBeVisible();
+  await expect(page.getByTestId("pp-voice-off")).toHaveText("Voice off · 1× only");
+  await expect(page.locator("#voice-off")).toHaveAttribute("title", /only at 1×/);
+  await expect(page.locator("#pp-normal")).toHaveAttribute("title", "Back to 1× (⌥0)");
+  await page.locator("#pp-normal").click();
+  await expect(page.locator("#pp-speed")).toHaveText("1×");
+  await expect(page.locator("#pp-normal")).toBeHidden();
+  await expect(page.locator("#voice-off")).toBeHidden();
+  await page.locator("#pp-slower").click();
+  await expect(page.locator("#pp-speed")).toHaveText("0.75×");
+  await page.keyboard.press("Alt+Digit0");
+  await expect(page.locator("#pp-speed")).toHaveText("1×");
 });
 
 test("two tabs on one session: the speed one sets is the speed the other shows and steps from", async ({ page, context }) => {

@@ -23,6 +23,7 @@ import {
   readPane,
   resumedTabs,
   thinkingCard,
+  speedUi,
   readActivity,
   togglePane,
   typingLine,
@@ -303,4 +304,12 @@ describe("the wheel", () => {
     expect(createCandidate("a b?", files)).toBe("a b?");
   });
 
+});
+
+describe("the speed control", () => {
+  it("away from 1×: a Back to 1× button and the voice-off note; at 1×: neither; the tooltip says the voice plays only at 1×", () => {
+    expect(speedUi(1)).toEqual({ showNormal: false, voiceOff: false, title: "Playback speed — the voice only plays at 1×; at other speeds, subtitles only" });
+    expect(speedUi(1.25)).toMatchObject({ showNormal: true, voiceOff: true });
+    expect(speedUi(0.5)).toMatchObject({ showNormal: true, voiceOff: true });
+  });
 });

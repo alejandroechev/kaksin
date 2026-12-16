@@ -181,7 +181,7 @@ export class Player {
         break;
       }
       case "sentence_start":
-        tl.record(msg.thinking ? { kind: "sentence", text: msg.text, thinking: true } : { kind: "sentence", text: msg.text });
+        tl.record({ kind: "sentence", text: msg.text });
         break;
       case "sentence_end":
         tl.record({ kind: "sentence_end" });

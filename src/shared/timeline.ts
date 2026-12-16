@@ -22,8 +22,7 @@ export type TimelineInput =
   | { kind: "insert"; path: string; at: number; text: string }
   | { kind: "delete"; path: string; from: number; to: number }
   | { kind: "highlight"; path: string; from: number; to: number }
-  /** `thinking`: from the model's reasoning summary (its own subtitle style). */
-  | { kind: "sentence"; text: string; thinking?: boolean }
+  | { kind: "sentence"; text: string }
   | { kind: "sentence_end" }
   | { kind: "command"; id: string; command: string }
   /** One of the backend's own tools (web, MCP, a sub-agent): its arguments, then its result. */
@@ -58,7 +57,7 @@ export interface TimelineDoc {
 /** A file at a moment: a known version, known not to exist yet, or no history for it (never edited this lifetime). */
 export type FileVersion = { state: "known"; content: string } | { state: "absent" } | { state: "unknown" };
 
-export type SubtitleRole = "agent" | "navigator" | "question" | "thinking";
+export type SubtitleRole = "agent" | "navigator" | "question";
 export interface Subtitle {
   role: SubtitleRole;
   text: string;
@@ -375,7 +374,7 @@ export class Timeline {
       if (navigator && sentence) break;
     }
     if (navigator && navigatorLater) return { role: "navigator", text: navigator.text };
-    if (sentence && !sentenceOver) return { role: sentence.thinking ? "thinking" : "agent", text: sentence.text };
+    if (sentence && !sentenceOver) return { role: "agent", text: sentence.text };
     return null;
   }
 

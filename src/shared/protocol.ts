@@ -214,8 +214,8 @@ export type ServerMessage =
   /** `changed`: workspace files the command changed anyway (it should never). */
   /** `shown`: the backend's own shell — the files it changed are each a step of their own (not a warning). */
   | { type: "term_exit"; id: string; code: number | null; timedOut: boolean; killed: boolean; changed?: string[]; shown?: boolean }
-  /** A spoken sentence starts / ends (subtitles, timeline beats); sent even when muted. `thinking`: a sentence of the model's reasoning summary. */
-  | { type: "sentence_start"; text: string; thinking?: boolean }
+  /** A spoken sentence starts / ends (subtitles, timeline beats); sent even when muted. */
+  | { type: "sentence_start"; text: string }
   | { type: "sentence_end" }
   | { type: "settings"; settings: Settings }
   /** The driver is held (some navigator is paused or behind live). */

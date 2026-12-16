@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ACTIONS, comboLabel, keymap, matchKey, rebind, sanitizeOverrides, type Combo } from "../src/shared/keymap";
+import { ACTIONS, actionSpec, comboLabel, keymap, matchKey, rebind, sanitizeOverrides, type Combo } from "../src/shared/keymap";
 
 const key = (code: string, mods: Partial<{ altKey: boolean; shiftKey: boolean; metaKey: boolean; ctrlKey: boolean; repeat: boolean }> = {}) => ({ code, altKey: false, shiftKey: false, metaKey: false, ctrlKey: false, repeat: false, ...mods });
 
@@ -86,5 +86,13 @@ describe("the keymap", () => {
     expect(sanitizeOverrides(null)).toEqual({});
     const c: Combo = { code: "KeyQ", ctrl: true };
     expect(sanitizeOverrides({ focusAsk: c })).toEqual({ focusAsk: c });
+  });
+});
+
+describe("Back to 1×", () => {
+  it("is a player action on Option+0", () => {
+    expect(keymap({}, true).normalSpeed).toEqual({ code: "Digit0", alt: true });
+    expect(actionSpec("normalSpeed")).toMatchObject({ label: "Back to 1×", group: "Player", playback: true });
+    expect(comboLabel(keymap({}, true).normalSpeed, true)).toBe("⌥0");
   });
 });

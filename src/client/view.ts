@@ -321,3 +321,9 @@ export function createCandidate(query: string, files: readonly string[]): string
   if (p.split("/").some((part) => part === ".." || part === "." || part === "")) return null;
   return files.includes(p) ? null : p;
 }
+
+/** The speed control: away from 1× a Back to 1× button and the voice-off note (the voice plays only at 1×). */
+export function speedUi(speed: number): { showNormal: boolean; voiceOff: boolean; title: string } {
+  const off = !voiceAt(speed);
+  return { showNormal: speed !== 1, voiceOff: off, title: "Playback speed — the voice only plays at 1×; at other speeds, subtitles only" };
+}
