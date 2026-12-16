@@ -112,9 +112,9 @@ test("keyboard only: panes, follow toggles, marks and baseline, mute, chips, foc
   await expect(status(page)).toHaveText("Paused");
   await page.keyboard.press("Alt+ArrowLeft");
   await expect(page.locator("#behind-chip")).toBeVisible();
+  // Live plays again.
   await page.keyboard.press("Alt+KeyL");
   await expect(page.locator("#behind-chip")).toBeHidden();
-  await page.keyboard.press("Alt+Space");
   await expect(status(page)).not.toHaveText("Paused");
   await page.keyboard.press("ControlOrMeta+KeyP");
   await expect(page.locator("#quick-open")).toBeVisible();

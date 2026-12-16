@@ -137,6 +137,27 @@ test("take the wheel after the current step: drive, edit, autosave, create a fil
   expect(await readDisk(file)).toContain("// the navigator was here");
 });
 
+test("while handing over (the agent finishing its step), the speed still works: −/+ and the keys", async ({ page }) => {
+  test.setTimeout(120_000);
+  const ws = await freshWorkspace("wheel-speed");
+  await startSession(page, ws, 15);
+  await expect.poll(async () => (await editorText(page)).length, { timeout: 30_000 }).toBeGreaterThan(10);
+  await page.locator("#wheel-btn").click();
+  await expect(wheelText(page)).toHaveText("Handing over after this step…");
+  await page.locator("#pp-faster").click();
+  await expect(page.locator("#pp-speed")).toHaveText("1.25×");
+  await page.keyboard.press("Alt+Equal");
+  await expect(page.locator("#pp-speed")).toHaveText("1.5×");
+  await page.keyboard.press("Alt+Minus");
+  await page.locator("#pp-slower").click();
+  await expect(page.locator("#pp-speed")).toHaveText("1×");
+  await expect(wheelText(page)).toHaveText("Handing over after this step…");
+  await page.locator("#wheel-now-btn").click();
+  await expect(wheelText(page)).toHaveText("You're driving — the agent is waiting. Hand back when done.", { timeout: 10_000 });
+  await page.locator("#wheel-back-btn").click();
+  await expect(page.locator("#wheel-btn")).toHaveText("Take the wheel");
+});
+
 test("“Take it now” ends the step early; the agent finishes it after the hand back", async ({ page }) => {
   test.setTimeout(120_000);
   const ws = await freshWorkspace("wheel-now");
