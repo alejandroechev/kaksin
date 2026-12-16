@@ -320,6 +320,14 @@ export class FakeAgent implements DriverAgent {
       );
       return;
     }
+    // "delete <path>" deletes a file or folder with delete_file.
+    const del = /^delete (.+)$/i.exec(words.trim());
+    if (del) {
+      const result = await this.step("delete_file", () => this.tools.deleteFile({ path: del[1]!.trim(), explanation: "Deleting that, as you asked." }));
+      if (result === false) return;
+      await this.step("say", () => this.tools.say({ text: result.startsWith("deleted") ? "Done, it's deleted." : "I couldn't delete that." }));
+      return;
+    }
     // "run <command>" runs it, so tests can exercise run_command's guard and file check.
     const run = /^run (.+)$/i.exec(words.trim());
     if (run) {

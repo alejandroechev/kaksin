@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { fileWritingReason, refusedCommand } from "../src/server/tools/commandGuard";
 
+describe("refusedCommand points deletions to delete_file", () => {
+  it("names delete_file", () => {
+    expect(refusedCommand("rm a.js", "it uses rm")).toContain("To delete a file or folder, use delete_file");
+    expect(fileWritingReason("git rm a.js")).not.toBeNull();
+  });
+});
+
 describe("fileWritingReason: run_command never writes files", () => {
   it.each([
     "node --test",

@@ -19,6 +19,8 @@ export type TimelineInput =
   /** An edit starts: `content` is what it types over; `original` the file before it (null: it did not exist), when that differs. */
   | { kind: "open"; path: string; content: string; original?: string | null }
   | { kind: "saved" | "rollback"; path: string; content: string }
+  /** The agent deleted the file (delete_file). */
+  | { kind: "removed"; path: string }
   | { kind: "insert"; path: string; at: number; text: string }
   | { kind: "delete"; path: string; from: number; to: number }
   | { kind: "highlight"; path: string; from: number; to: number }
@@ -52,6 +54,8 @@ export interface TimelineDoc {
   /** The agent's caret, or null when it is not typing. */
   caret: number | null;
   highlight: { from: number; to: number } | null;
+  /** The agent deleted it: it's gone at this moment. */
+  deleted?: boolean;
 }
 
 /** A file at a moment: a known version, known not to exist yet, or no history for it (never edited this lifetime). */
@@ -106,8 +110,8 @@ export type Overlay =
   | { kind: "card"; chapter: Chapter; countdown: { elapsed: number; ms: number } | null }
   | null;
 
-const EDITOR_KINDS = new Set(["open", "saved", "rollback", "insert", "delete", "highlight", "nav"]);
-const SNAPSHOT_KINDS = new Set(["open", "saved", "rollback", "nav"]);
+const EDITOR_KINDS = new Set(["open", "saved", "rollback", "insert", "delete", "highlight", "nav", "removed"]);
+const SNAPSHOT_KINDS = new Set(["open", "saved", "rollback", "nav", "removed"]);
 
 /** A navigator chapter's card: the file they changed this drive, as a diff of their saves. */
 export function navigatorCard(path: string, original: string | null, content: string): EditCard {
@@ -241,6 +245,9 @@ export class Timeline {
       if (e.kind === "saved" || e.kind === "rollback") {
         out.push({ content: e.content, author: "agent" });
         drive = null;
+      } else if (e.kind === "removed") {
+        out.push({ content: null, author: "agent" });
+        drive = null;
       } else if (e.kind === "nav") {
         // A drive's first save: the file before it is its provenance boundary. What led there
         // (agent saves this page never saw, e.g. before a reload) isn't the navigator's.
@@ -345,6 +352,7 @@ export class Timeline {
   /** `path` at `t`: before its first edit, what it was then (or that it did not exist); never touched: unknown. */
   versionAt(path: string, t: number): FileVersion {
     const doc = this.docAt(t, path);
+    if (doc?.deleted) return { state: "absent" };
     if (doc) return { state: "known", content: doc.content };
     if (!this.baselines.has(path)) return { state: "unknown" };
     const before = this.baselines.get(path)!;
@@ -352,7 +360,8 @@ export class Timeline {
   }
 
   fileAt(path: string, t: number): string | null {
-    return this.docAt(t, path)?.content ?? null;
+    const doc = this.docAt(t, path);
+    return doc && !doc.deleted ? doc.content : null;
   }
 
   subtitleAt(t: number): Subtitle | null {
@@ -434,7 +443,7 @@ export class Timeline {
  * replays. A frame for another file leaves the document as it is.
  */
 export function applyEditorEvent(doc: TimelineDoc | null, e: EditorInput): TimelineDoc | null {
-  if (e.kind === "open" || e.kind === "saved" || e.kind === "rollback" || e.kind === "nav") return applyEditor({ path: e.path, content: "", caret: null, highlight: null }, e);
+  if (e.kind === "open" || e.kind === "saved" || e.kind === "rollback" || e.kind === "nav" || e.kind === "removed") return applyEditor({ path: e.path, content: "", caret: null, highlight: null }, e);
   return doc && doc.path === e.path ? applyEditor(doc, e) : doc;
 }
 
@@ -454,6 +463,8 @@ function applyEditor(doc: TimelineDoc, e: EditorInput): TimelineDoc {
       return { ...doc, content: c.slice(0, e.from) + c.slice(e.to), caret: e.from, highlight: null };
     case "highlight":
       return { ...doc, highlight: { from: e.from, to: e.to } };
+    case "removed":
+      return { path: e.path, content: "", caret: null, highlight: null, deleted: true };
   }
 }
 

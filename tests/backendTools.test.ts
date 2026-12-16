@@ -23,6 +23,7 @@ function tools() {
     shellStart: async (id: string, cmd: string) => (log.push(`shellStart:${id}:${cmd}`), "approved" as const),
     shellOutput: (id: string, text: string) => void log.push(`shellOutput:${id}:${text}`),
     shellEnd: async (id: string, d: { output?: string }) => void log.push(`shellEnd:${id}:${d.output ?? ""}`),
+    deleteFile: async (a: { path: string }) => (log.push(`delete:${path.basename(a.path)}`), `deleted ${path.basename(a.path)}`),
     applyExternalEdit: async (e: { path: string; before: unknown; after: string }) => (
       log.push(`edit:${path.basename(e.path)}:${JSON.stringify(e.before)}→${JSON.stringify(e.after)}`), { ok: true, message: "Applied in the navigator's shared editor (typed live): typed. do not retry" }
     ),
@@ -84,6 +85,14 @@ describe("Copilot: the backend's own tools", () => {
     const created = await cfg.onPermissionRequest({ kind: "write", fileName: path.join(WS, "b.js"), intention: "", diff: "", newFileContents: "b\n", toolCallId: "e2" });
     expect(created.kind).toBe("reject");
     expect(log.at(-1)).toBe('edit:b.js:null→"b\\n"');
+  });
+
+  it("a built-in deletion goes the delete_file way (a step), not refused", async () => {
+    const { cfg, log } = await config();
+    const out = await cfg.onPermissionRequest({ kind: "write", fileName: path.join(WS, "c.js"), intention: "Drop it", diff: "", fileEdits: [{ before: { path: path.join(WS, "c.js"), content: "c\n" } }], toolCallId: "e3" });
+    expect(out.kind).toBe("reject");
+    expect(out.feedback).toContain("deleted c.js");
+    expect(log).toEqual(["delete:c.js"]);
   });
 });
 

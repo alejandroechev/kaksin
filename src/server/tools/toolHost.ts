@@ -2,8 +2,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { backspaceOut, typeOut, type Rng } from "../core/pacing";
 import { LiveEdit, findExactlyOnce } from "../core/edits";
-import { PathError, resolveInWorkspace } from "../core/paths";
-import { checkWritePath, conditionalWrite } from "../core/safeWrite";
+import { PathError, resolveInWorkspace, toRelative } from "../core/paths";
+import { checkDeletePath, checkWritePath, conditionalWrite } from "../core/safeWrite";
 import { gatedSleep, type Clock, type EffectKind, type PauseGate } from "../core/clock";
 import type { InterruptRouter, Interruptible } from "../core/router";
 import type { SpeechCoordinator } from "./speech";
@@ -65,6 +65,13 @@ export interface ReplaceCodeArgs {
   explanation: string;
   title?: string;
 }
+export interface DeleteFileArgs {
+  path: string;
+  explanation?: string;
+  /** A short chapter title; default "Deleted `path`". */
+  title?: string;
+}
+
 export interface RunCommandArgs {
   command: string;
   explanation: string;
@@ -565,6 +572,9 @@ export class ToolHost {
   replaceCode(args: ReplaceCodeArgs): Promise<string> {
     return this.serialized("replace_code", () => this.replaceCodeImpl(args), args.path);
   }
+  deleteFile(args: DeleteFileArgs): Promise<string> {
+    return this.serialized("delete_file", () => this.deleteFileImpl(args), args.path);
+  }
   runCommand(args: RunCommandArgs): Promise<string> {
     return this.serialized("run_command", () => this.runCommandImpl(args), args.command);
   }
@@ -1055,6 +1065,79 @@ export class ToolHost {
     return writing.value;
   }
 
+  /**
+   * delete_file: a file, or a folder and everything in it. Paced like an edit (its
+   * explanation first), done only at live holding a "write" token; each file it removes
+   * is a step of its own (shown, a "Deleted" card, then gone), a folder one entry more.
+   */
+  private async deleteFileImpl(args: DeleteFileArgs): Promise<string> {
+    this.afterEdit = false;
+    const ws = this.deps.workspace;
+    let abs: string;
+    let kind: "file" | "dir" | "missing";
+    let rel: string;
+    try {
+      abs = resolveInWorkspace(ws, args.path);
+      rel = toRelative(ws, abs);
+      if (rel.split("/").includes(".git")) return `ERROR: ${rel} is in .git; it can't be deleted.`;
+      kind = await checkDeletePath(ws, rel);
+    } catch (e) {
+      return `ERROR: ${(e as Error).message}`;
+    }
+    if (kind === "missing") return `ERROR: ${rel} does not exist.`;
+    return this.paced(
+      (u) => `INTERRUPTED by the navigator. Their words: "${u}". ${rel} was NOT deleted. Answer them with say (briefly), then continue — delete it again if still appropriate.`,
+      async (run) => {
+        const { ui } = this.deps;
+        if (args.explanation?.trim()) ui.transcript("agent", args.explanation.trim());
+        ui.setStatus("speaking");
+        await this.speak(args.explanation ?? "", run.signal);
+        if (run.signal.aborted) return "aborted";
+        const files = kind === "dir" ? await filesIn(abs, rel) : [rel];
+        const texts = new Map<string, string>();
+        for (const f of files) texts.set(f, this.known.get(f) ?? (await smallText(path.join(ws, f))) ?? "");
+        const title = String(args.title ?? "").trim();
+        // First each file is shown with its "Deleted" card (a rewind to here shows it), a beat, then it goes.
+        const shownFirst = await this.atLive("step", run.signal, () => {
+          for (const f of files) {
+            const content = texts.get(f) ?? "";
+            const card = editCard({ path: f, title: files.length === 1 && kind === "file" && title ? title : `Deleted \`${f}\``, explanation: args.explanation ?? "" }, "delete", content, content ? [{ at: 0, del: content.length, ins: "" }] : [], { from: content, to: "" }, content.length);
+            ui.broadcast({ type: "editor_open", path: f, content });
+            ui.broadcast({ type: "edit_card", card });
+          }
+        });
+        if (!shownFirst) return "aborted";
+        const s = this.deps.settings();
+        const linger = s.speed <= 0 ? 0 : Math.max(this.editPacing().pauseMs, Math.round(300 / playRate(s)));
+        if (linger > 0) await gatedSleep(this.deps.clock, this.deps.gate, linger, run.signal);
+        if (run.signal.aborted) return "aborted";
+        const done = await this.atLive("write", run.signal, () =>
+          (async () => {
+            // Checked again at the moment of deleting: no link swapped in meanwhile.
+            if ((await checkDeletePath(ws, rel)) === "missing") return `ERROR: ${rel} does not exist.`;
+            await fs.rm(abs, { recursive: true, force: false });
+            if (!this.current(run)) return ABORTED_RESULT;
+            for (const f of files) {
+              ui.broadcast({ type: "editor_removed", path: f });
+              this.known.delete(f);
+            }
+            if (kind === "dir") {
+              const label = `Deleted \`${rel}/\` (${files.length} file${files.length === 1 ? "" : "s"})`;
+              const id = `del-${++this.termSeq}-${Date.now().toString(36)}`;
+              ui.broadcast({ type: "tool_step", id, phase: "start", tool: "delete_file", label, args: JSON.stringify({ path: rel }) });
+              ui.broadcast({ type: "tool_step", id, phase: "end", result: files.length ? files.join("\n") : "(empty)" });
+              ui.transcript("tool", label);
+            } else ui.transcript("tool", `Deleted \`${rel}\``);
+            ui.filesChanged();
+            return kind === "dir" ? `deleted directory ${rel} (${files.length} file${files.length === 1 ? "" : "s"})` : `deleted ${rel}`;
+          })(),
+        );
+        if (!done) return "aborted";
+        return done.value;
+      },
+    );
+  }
+
   private async runCommandImpl(args: RunCommandArgs): Promise<string> {
     this.afterEdit = false;
     const command = String(args.command ?? "").trim();
@@ -1255,6 +1338,27 @@ function firstLine(text: string): string {
 
 function normalizeRel(p: string): string {
   return path.posix.normalize(String(p).replace(/\\/g, "/")).replace(/^\.\//, "");
+}
+
+/** The regular files under a folder (links not followed), workspace-relative, sorted. */
+async function filesIn(absDir: string, relDir: string): Promise<string[]> {
+  const out: string[] = [];
+  async function walk(abs: string, rel: string): Promise<void> {
+    const entries = await fs.readdir(abs, { withFileTypes: true }).catch(() => []);
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const e of entries) {
+      if (e.isDirectory()) await walk(path.join(abs, e.name), `${rel}/${e.name}`);
+      else if (e.isFile()) out.push(`${rel}/${e.name}`);
+    }
+  }
+  await walk(absDir, relDir);
+  return out;
+}
+
+/** A small text file's content (null: too big, binary or unreadable). */
+async function smallText(abs: string): Promise<string | null> {
+  const buf = await fs.readFile(abs).catch(() => null);
+  return buf && buf.length <= 256 * 1024 && !buf.includes(0) ? buf.toString("utf8") : null;
 }
 
 async function readOrNull(abs: string): Promise<string | null> {

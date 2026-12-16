@@ -8,7 +8,7 @@
  */
 
 export const READ_ONLY_BUILTINS = ["view", "glob", "grep"] as const;
-export const CUSTOM_TOOLS = ["say", "type_code", "replace_code", "run_command", "ask_navigator"] as const;
+export const CUSTOM_TOOLS = ["say", "type_code", "replace_code", "delete_file", "run_command", "ask_navigator"] as const;
 
 /** The names a backend uses for the read-only tools and for PairPilot's tools. */
 export interface ToolNames {

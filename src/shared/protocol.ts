@@ -48,7 +48,7 @@ export interface EditCard {
   titled: boolean;
   /** The first sentence of the explanation (the file-switch interstitial's "why"). */
   why: string;
-  op: "create" | "overwrite" | "append" | "replace";
+  op: "create" | "overwrite" | "append" | "replace" | "delete";
   /** The 1-based lines it changes in the file as it is now (0 for a new file). */
   fromLine: number;
   toLine: number;
@@ -205,6 +205,8 @@ export type ServerMessage =
   /** The latest line of the model's reasoning summary (backends that stream one), shown on the thinking card. */
   | { type: "reasoning"; text: string }
   | { type: "editor_saved"; path: string; content: string }
+  /** delete_file removed it: from here on the file is gone. */
+  | { type: "editor_removed"; path: string }
   | { type: "files"; files: string[] }
   /** Files mid-work: the one being typed right now (may not exist on disk yet), and files an interruption left partly edited. */
   | ({ type: "work_files" } & WorkFiles)

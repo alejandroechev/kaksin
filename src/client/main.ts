@@ -320,6 +320,8 @@ function shown(): Shown {
   const v = player.view();
   const agentPath = v.doc?.path ?? null;
   if (state.viewPath === null || state.viewPath === agentPath) {
+    // The agent deleted it: gone from here on (rewind before the deletion to see it).
+    if (v.doc?.deleted) return { path: agentPath, raw: "", caret: null, highlight: null, historical: true, absent: true, note: `${agentPath} was deleted.` };
     return { path: agentPath, raw: v.doc?.content ?? "", caret: v.doc?.caret ?? null, highlight: v.doc?.highlight ?? null, historical: true, absent: false, note: null };
   }
   const path = state.viewPath;
@@ -551,7 +553,7 @@ function render(): void {
     const c = overlay.chapter.card;
     setText($("ec-heading"), cardHeading(c, overlay.chapter.n, v.chapters.length));
     setText($("ec-title"), c.title);
-    setText($("ec-meta"), `${c.op === "create" ? "new file" : c.op === "append" ? "append" : c.op === "overwrite" ? "rewrite" : "replace"} · +${c.added} −${c.removed}`);
+    setText($("ec-meta"), `${c.op === "create" ? "new file" : c.op === "delete" ? "deleted" : c.op === "append" ? "append" : c.op === "overwrite" ? "rewrite" : "replace"} · +${c.added} −${c.removed}`);
     const progress = overlay.countdown ? Math.min(1, overlay.countdown.elapsed / Math.max(1, overlay.countdown.ms)) : 0;
     $("ec-ring").setAttribute("stroke-dashoffset", String(75.4 * (1 - progress)));
     cardEl.dataset.counting = String(!!overlay.countdown);

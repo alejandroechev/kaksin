@@ -499,6 +499,10 @@ export class Room implements UiPort {
       case "editor_delete":
         if (d?.path === msg.path) d.content = d.content.slice(0, msg.from) + d.content.slice(msg.to);
         break;
+      case "editor_removed":
+        // A reload shows no document for a file that's gone.
+        if (d?.path === msg.path) this.liveDoc = null;
+        break;
     }
   }
 

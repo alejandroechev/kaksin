@@ -132,7 +132,8 @@ async function applyCopilotWrite(tools: AgentCreateOptions["hooks"]["tools"], re
   const out: string[] = [];
   for (const e of edits) {
     if (e.after === null) {
-      out.push(`NOT applied: deleting or moving files is not allowed (ask the navigator) — ${e.path}.`);
+      // A deletion goes the same way as delete_file (paced, at live, a step).
+      out.push(await tools.deleteFile({ path: e.path, explanation: String(request.intention ?? "") }));
       continue;
     }
     out.push((await tools.applyExternalEdit({ path: e.path, before: e.before, after: e.after, explanation: String(request.intention ?? "") })).message);

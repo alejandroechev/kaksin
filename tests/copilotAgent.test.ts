@@ -40,7 +40,7 @@ describe("Copilot backend: resume", () => {
     expect(f.resumed[0]!.id).toBe("new-1");
     expect(cfg.systemMessage.content).toContain("You are PairPilot, the DRIVER");
     expect(cfg.availableTools).toEqual(f.created[0].availableTools);
-    expect(cfg.tools.map((t: any) => t.name)).toEqual(["say", "type_code", "replace_code", "run_command", "ask_navigator"]);
+    expect(cfg.tools.map((t: any) => t.name)).toEqual(["say", "type_code", "replace_code", "delete_file", "run_command", "ask_navigator"]);
     expect(cfg.workingDirectory).toBe("/ws");
     expect(typeof cfg.hooks.onPreToolUse).toBe("function");
   });

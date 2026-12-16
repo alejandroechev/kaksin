@@ -86,6 +86,22 @@ export async function checkWritePath(root: string, rel: string): Promise<void> {
   if (st && !st.isFile()) throw new PathError(`"${String(rel).replace(/\\/g, "/")}" is not a file; not written.`);
 }
 
+/**
+ * May `rel` be deleted? Inside the workspace (never the root itself), with no symbolic
+ * link among its folders and not a link itself. Throws a PathError; says what it is.
+ */
+export async function checkDeletePath(root: string, rel: string): Promise<"file" | "dir" | "missing"> {
+  const realRoot = await fs.realpath(root).catch(() => path.resolve(root));
+  const { abs } = await verifiedDir(realRoot, rel, false);
+  const st = await lstatOrNull(abs);
+  if (!st) return "missing";
+  const shown = String(rel).replace(/\\/g, "/");
+  if (st.isSymbolicLink()) throw new PathError(`"${shown}" is a symbolic link; not deleted.`);
+  if (st.isDirectory()) return "dir";
+  if (st.isFile()) return "file";
+  throw new PathError(`"${shown}" is not a file or a folder; not deleted.`);
+}
+
 const same = (disk: Buffer | null, expected: string | null) => (disk === null ? expected === null : expected !== null && disk.equals(Buffer.from(expected, "utf8")));
 const text = (b: Buffer | null) => (b === null ? null : b.toString("utf8"));
 

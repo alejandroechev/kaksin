@@ -1130,3 +1130,77 @@ describe("ToolHost: several files moved by one command", () => {
     expect(t.ui.of("tool_step").filter((s) => s.phase === "start")).toEqual([expect.objectContaining({ tool: "git mv", label: "Moved by `git mv a.js lib/a.js && git mv b.js lib/b.js`" })]);
   });
 });
+
+describe("ToolHost: delete_file", () => {
+  const exists = (p: string) => fs.stat(path.join(ws, p)).then(() => true, () => false);
+
+  it("deletes a file as a step: shown first, a \"Deleted\" card, then removed from the editor", async () => {
+    await fs.writeFile(path.join(ws, "old.js"), "gone soon\n");
+    const t = setup({ speed: 0 });
+    const r = await t.run(t.host.deleteFile({ path: "old.js", explanation: "We don't need it." }));
+    expect(r).toBe("deleted old.js");
+    expect(await exists("old.js")).toBe(false);
+    expect(t.ui.of("editor_open").at(-1)).toMatchObject({ path: "old.js", content: "gone soon\n" });
+    expect(t.ui.of("edit_card").at(-1)?.card).toMatchObject({ path: "old.js", op: "delete", title: "Deleted `old.js`", added: 0, removed: 1 });
+    expect(t.ui.of("editor_removed")).toEqual([{ type: "editor_removed", path: "old.js" }]);
+    expect(t.ui.transcriptLog.some((e) => e.role === "agent" && e.text === "We don't need it.")).toBe(true);
+  });
+
+  it("a folder: each file it held is a step, then one entry for the folder", async () => {
+    await fs.mkdir(path.join(ws, "lib/deep"), { recursive: true });
+    await fs.writeFile(path.join(ws, "lib/a.js"), "a\n");
+    await fs.writeFile(path.join(ws, "lib/deep/b.js"), "b\n");
+    const t = setup({ speed: 0 });
+    const r = await t.run(t.host.deleteFile({ path: "lib", explanation: "" }));
+    expect(r).toBe("deleted directory lib (2 files)");
+    expect(await exists("lib")).toBe(false);
+    expect(t.ui.of("edit_card").map((c) => [c.card.path, c.card.title])).toEqual([
+      ["lib/a.js", "Deleted `lib/a.js`"],
+      ["lib/deep/b.js", "Deleted `lib/deep/b.js`"],
+    ]);
+    expect(t.ui.of("editor_removed").map((m) => m.path)).toEqual(["lib/a.js", "lib/deep/b.js"]);
+    expect(t.ui.of("tool_step").filter((s) => s.phase === "start")).toEqual([expect.objectContaining({ tool: "delete_file", label: "Deleted `lib/` (2 files)" })]);
+  });
+
+  it("refuses what it may not delete: missing, outside, the root, .git, a symbolic link", async () => {
+    const outside = `${ws}-outside`;
+    await fs.mkdir(outside, { recursive: true });
+    await fs.writeFile(path.join(outside, "keep.txt"), "keep\n");
+    await fs.symlink(outside, path.join(ws, "linked"));
+    await fs.symlink(path.join(outside, "keep.txt"), path.join(ws, "keep.txt"));
+    await fs.mkdir(path.join(ws, ".git"));
+    const t = setup({ speed: 0 });
+    try {
+      expect(await t.run(t.host.deleteFile({ path: "nope.js", explanation: "" }))).toBe("ERROR: nope.js does not exist.");
+      expect(await t.run(t.host.deleteFile({ path: "../x", explanation: "" }))).toMatch(/^ERROR: .*outside the workspace/);
+      expect(await t.run(t.host.deleteFile({ path: ".", explanation: "" }))).toMatch(/^ERROR: /);
+      expect(await t.run(t.host.deleteFile({ path: ".git", explanation: "" }))).toMatch(/^ERROR: .*\.git/);
+      expect(await t.run(t.host.deleteFile({ path: "linked/keep.txt", explanation: "" }))).toMatch(/^ERROR: .*symbolic link/);
+      expect(await t.run(t.host.deleteFile({ path: "keep.txt", explanation: "" }))).toMatch(/^ERROR: .*symbolic link/);
+      expect(await fs.readFile(path.join(outside, "keep.txt"), "utf8")).toBe("keep\n");
+      expect(await exists(".git")).toBe(true);
+      expect(t.ui.of("editor_removed")).toEqual([]);
+    } finally {
+      await fs.rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("waits while the navigator is held: nothing is deleted until live", async () => {
+    await fs.writeFile(path.join(ws, "old.js"), "x\n");
+    const t = setup({ speed: 0 });
+    t.gate.pause();
+    let result: string | undefined;
+    void t.host.deleteFile({ path: "old.js", explanation: "" }).then((r) => (result = r));
+    for (let i = 0; i < 20; i++) {
+      await settle();
+      await t.clock.advance(100);
+    }
+    expect(await exists("old.js")).toBe(true);
+    expect(t.ui.of("editor_removed")).toEqual([]);
+    expect(result).toBeUndefined();
+    t.gate.resume();
+    await t.run(new Promise<void>((r) => void (async () => { while (result === undefined) await settle(); r(); })()));
+    expect(result).toBe("deleted old.js");
+    expect(await exists("old.js")).toBe(false);
+  });
+});

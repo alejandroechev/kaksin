@@ -441,3 +441,19 @@ describe("navigator chapters (the navigator at the wheel)", () => {
     expect(tl.versions("a.js", 50)).toHaveLength(2);
   });
 });
+
+describe("Timeline: a deleted file", () => {
+  it("is known before its deletion and absent after it", async () => {
+    const { tl, at } = setup();
+    await at(100);
+    tl.record({ kind: "open", path: "a.js", content: "x\n" });
+    await at(200);
+    tl.record({ kind: "removed", path: "a.js" });
+    expect(tl.versionAt("a.js", 150)).toEqual({ state: "known", content: "x\n" });
+    expect(tl.versionAt("a.js", 250)).toEqual({ state: "absent" });
+    expect(tl.fileAt("a.js", 250)).toBeNull();
+    expect(tl.docAt(250)).toMatchObject({ path: "a.js", deleted: true, content: "" });
+    expect(tl.versions("a.js", 250).at(-1)).toEqual({ content: null, author: "agent" });
+    expect(applyEditorEvent({ path: "a.js", content: "x\n", caret: null, highlight: null }, { kind: "removed", path: "a.js" })).toMatchObject({ deleted: true });
+  });
+});

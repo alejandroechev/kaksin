@@ -62,7 +62,7 @@ export function fileHeader(path: string | null, chapters: readonly Chapter[], cu
 /** A chapter card's heading: "Edit 3 of 7 · fizzbuzz.js · lines 4–5". */
 export function cardHeading(card: EditCard, n: number, total: number): string {
   const name = card.path.split("/").pop() ?? card.path;
-  const where = card.op === "create" ? "new file" : card.fromLine === 0 ? "no changes" : card.fromLine === card.toLine ? `line ${card.fromLine}` : `lines ${card.fromLine}–${card.toLine}`;
+  const where = card.op === "create" ? "new file" : card.op === "delete" ? "deleted" : card.fromLine === 0 ? "no changes" : card.fromLine === card.toLine ? `line ${card.fromLine}` : `lines ${card.fromLine}–${card.toLine}`;
   return `Edit ${n} of ${total} · ${name} · ${where}`;
 }
 

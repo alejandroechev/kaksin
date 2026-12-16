@@ -31,7 +31,14 @@ describe("the driver can't change files with run_command", () => {
 
   it("only view, glob and grep are built in, beside PairPilot's own tools", () => {
     expect([...READ_ONLY_BUILTINS]).toEqual(["view", "glob", "grep"]);
-    expect([...CUSTOM_TOOLS].sort()).toEqual(["ask_navigator", "replace_code", "run_command", "say", "type_code"]);
+    expect([...CUSTOM_TOOLS].sort()).toEqual(["ask_navigator", "delete_file", "replace_code", "run_command", "say", "type_code"]);
+  });
+
+  it("files and folders are deleted with delete_file, never by asking the navigator", () => {
+    expect(DRIVER_SYSTEM_PROMPT).toContain("To delete a file or folder, use delete_file (never ask the navigator)");
+    expect(DRIVER_SYSTEM_PROMPT).not.toContain("If a file must be deleted, ask the navigator");
+    expect(backendToolsRule("bash", "edit")).not.toContain("Deleting files is not allowed");
+    expect(TOOL_DESCRIPTIONS.delete_file).toContain("directory");
   });
 });
 

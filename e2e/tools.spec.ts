@@ -90,3 +90,24 @@ test("the backend's own shell: its output in the terminal, and each file it chan
   await expect.poll(() => editorText(page)).toBe("made by bash\n");
   await expect(page.locator(".pp-gutter-mark").first()).toBeVisible();
 });
+
+test("delete_file: the deleted file is a step in the Changes pane; rewinding before it shows the file again", async ({ page }) => {
+  const ws = await idleSession(page, "tool-delete");
+  await fs.writeFile(path.join(ws, "old.js"), "const old = true;\n");
+  await send(page, "delete old.js");
+  await expect.poll(() => readDisk(path.join(ws, "old.js")), { timeout: 15_000 }).toBeNull();
+  await expect.poll(async () => (await playerView(page)).chapters.at(-1)?.card.title).toBe("Deleted `old.js`");
+  await expect(page.locator("#history-note")).toHaveText("old.js was deleted.");
+  await expect(page.locator("#fh-path")).toHaveText("old.js");
+  await expect(page.locator('.fgroup[data-path="old.js"] .edit-row')).toContainText("Deleted `old.js`");
+  await expect(status(page)).toHaveText("1× · Idle", { timeout: 15_000 });
+  // Rewound to the deletion's card, the file is there again; at live it's gone.
+  await page.keyboard.press("Alt+Space");
+  await page.locator(".edit-row", { hasText: "Deleted `old.js`" }).click();
+  await expect.poll(async () => (await playerView(page)).behind).toBe(true);
+  await expect.poll(() => editorText(page)).toBe("const old = true;\n");
+  await expect(page.locator("#history-note")).toBeHidden();
+  await page.keyboard.press("Alt+KeyL");
+  await expect(page.locator("#history-note")).toHaveText("old.js was deleted.");
+  expect(await editorText(page)).toBe("");
+});

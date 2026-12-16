@@ -4,7 +4,7 @@ import { TOOL_DESCRIPTIONS } from "./systemPrompt";
 import { CUSTOM_TOOLS } from "./gating";
 
 /**
- * PairPilot's five driver tools, described once for every backend: the name, what the
+ * PairPilot's six driver tools, described once for every backend: the name, what the
  * model is told, the parameters (a zod shape), and the ToolHost call that implements
  * it. Each adapter only wraps these in its SDK's tool type; the handler blocks until
  * the ToolHost returns (pacing, interruptions and the rewind hold live there).
@@ -13,7 +13,7 @@ export interface CustomToolSpec {
   name: (typeof CUSTOM_TOOLS)[number];
   description: string;
   shape: z.ZodRawShape;
-  invoke(host: Pick<ToolHost, "say" | "typeCode" | "replaceCode" | "runCommand" | "askNavigator">, args: any): Promise<string>;
+  invoke(host: Pick<ToolHost, "say" | "typeCode" | "replaceCode" | "deleteFile" | "runCommand" | "askNavigator">, args: any): Promise<string>;
 }
 
 const TITLE_HINT = "A short chapter title for this edit, 2–6 words (e.g. 'Handle 15 first'). Shown on the edit's card and in the timeline.";
@@ -49,6 +49,16 @@ export const CUSTOM_TOOL_SPECS: readonly CustomToolSpec[] = [
       title: z.string().optional().describe(TITLE_HINT),
     },
     invoke: (host, args) => host.replaceCode({ path: args.path, find: args.find, replace: args.replace, explanation: args.explanation, ...titleArg(args) }),
+  },
+  {
+    name: "delete_file",
+    description: TOOL_DESCRIPTIONS.delete_file,
+    shape: {
+      path: z.string().describe("File or folder path relative to the workspace root."),
+      explanation: z.string().optional().describe("One spoken sentence: what you're deleting and why."),
+      title: z.string().optional().describe("A short chapter title (default: \"Deleted `path`\")."),
+    },
+    invoke: (host, args) => host.deleteFile({ path: args.path, ...(typeof args.explanation === "string" ? { explanation: args.explanation } : {}), ...titleArg(args) }),
   },
   {
     name: "run_command",

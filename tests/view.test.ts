@@ -166,6 +166,7 @@ describe("chapters", () => {
   it("heads a card: edit n of m, file, lines and title", () => {
     expect(cardHeading(card(), 3, 7)).toBe("Edit 3 of 7 · fizzbuzz.js · lines 4–5");
     expect(cardHeading(card({ fromLine: 4, toLine: 4 }), 1, 1)).toBe("Edit 1 of 1 · fizzbuzz.js · line 4");
+    expect(cardHeading(card({ op: "delete" }), 2, 2)).toBe("Edit 2 of 2 · fizzbuzz.js · deleted");
     expect(cardHeading(card({ op: "create", path: "src/a/b.test.js" }), 2, 2)).toBe("Edit 2 of 2 · b.test.js · new file");
     expect(cardHeading(card({ op: "overwrite", fromLine: 0, toLine: 0 }), 2, 2)).toBe("Edit 2 of 2 · fizzbuzz.js · no changes");
   });
