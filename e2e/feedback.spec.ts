@@ -331,6 +331,10 @@ test("thinking: a centred card over the dimmed editor, with a timer, the last ac
   await expect(page.locator("#tc-title")).toHaveText("Thinking…");
   await expect(page.locator("#tc-time")).toHaveText(/^0:0\d$/);
   await expect(page.locator("#tc-reasoning")).toHaveText("“Deciding how to cover the edge cases…”");
+  // The reasoning is narrated too: a "Thinking:" subtitle of its own style, and spoken (once).
+  await expect(page.locator("#subtitle")).toHaveAttribute("data-role", "thinking");
+  await expect(page.locator("#subtitle")).toHaveText("Thinking: Deciding how to cover the edge cases…");
+  await expect.poll(async () => (await spoken(page)).filter((t) => t === "Deciding how to cover the edge cases…").length).toBe(1);
   await expect(page.locator("#tc-after")).toHaveText(/^after: /);
   await expect(page.locator("#editor-area")).toHaveClass(/thinking/);
   await expect(page.locator("#topline")).toBeVisible();

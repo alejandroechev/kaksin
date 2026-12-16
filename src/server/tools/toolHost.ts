@@ -14,6 +14,7 @@ import { splitSentences } from "../../shared/sentences";
 import { editScript, hunkStats, lineRange, miniDiff, type Hunk } from "../../shared/editScript";
 import { WHEEL_INTERRUPT, WHEEL_SKIPPED } from "../../shared/wheel";
 import { commandActivity } from "../../shared/activity";
+import { ReasoningNarrator } from "../../shared/reasoning";
 import { MAX_EDIT_PAUSE_MS, PLAY_SPEEDS, type AgentStatus, type EditCard, type ServerMessage, type Settings, type TranscriptRole } from "../../shared/protocol";
 
 export interface UiPort {
@@ -187,6 +188,12 @@ export class ToolHost {
   private waitingStart = 0;
   /** The navigator handed back: the next call to start is answered with it (NOT RUN), or, if none comes, the turn's end sends the prompt. */
   private notice: { notRun: string; prompt: string } | undefined;
+  /** Each reasoning sentence is narrated once. */
+  private readonly narrator = new ReasoningNarrator();
+  /** Reasoning sentences waiting to be narrated (a new update replaces them: stale ones are dropped). */
+  private thinkingQueue: string[] = [];
+  /** The reasoning narration under way (the agent's own speech stops it first). */
+  private thinkingSpeech: { ac: AbortController; done: Promise<void> } | undefined;
   /** The latest reasoning line not shown yet (it shows at live). */
   private pendingReasoning: string | undefined;
   /** Built-in reads in flight: each holds a "read" token from approval until its result is handed back. */
@@ -348,6 +355,44 @@ export class ToolHost {
       this.pendingReasoning = undefined;
       if (t) this.deps.ui.broadcast({ type: "reasoning", text: t });
     });
+    this.narrateReasoning(text);
+  }
+
+  /**
+   * The reasoning's new complete sentences are subtitled ("thinking") and spoken like the
+   * agent's narration (voice at 1× only), each once — but never over the agent's own words:
+   * while a tool runs they're dropped, and the agent starting to speak cuts them.
+   */
+  private narrateReasoning(text: string): void {
+    const fresh = this.narrator.take(text);
+    if (!fresh.length || this.active) return;
+    this.thinkingQueue = fresh;
+    if (this.thinkingSpeech) return;
+    const ac = new AbortController();
+    const done = (async () => {
+      for (let s = this.thinkingQueue.shift(); s !== undefined && !ac.signal.aborted; s = this.thinkingQueue.shift()) {
+        const sentence = s;
+        const started = await this.atLive("step", ac.signal, () => {
+          this.deps.ui.broadcast({ type: "sentence_start", text: sentence, thinking: true });
+          return this.deps.speech.speak(sentence, ac.signal);
+        });
+        if (!started) break;
+        await started.value;
+        this.deps.ui.broadcast({ type: "sentence_end" });
+      }
+    })().finally(() => {
+      if (this.thinkingSpeech?.ac === ac) this.thinkingSpeech = undefined;
+    });
+    this.thinkingSpeech = { ac, done };
+  }
+
+  /** The agent's own speech comes first: the reasoning narration stops (and what's queued is dropped). */
+  private async stopReasoningSpeech(): Promise<void> {
+    this.thinkingQueue = [];
+    const t = this.thinkingSpeech;
+    if (!t) return;
+    t.ac.abort();
+    await t.done.catch(() => {});
   }
 
   /** The agent is mid-step: a call was requested and its result isn't handed back yet, or an approved built-in read is running. */
@@ -508,6 +553,7 @@ export class ToolHost {
 
   /** Ends the current turn: its queue is dropped (its waiting calls end ABORTED) and its late completions show nothing. */
   private retireTurn(): void {
+    void this.stopReasoningSpeech();
     this.endReads();
     this.turn++;
     this.endTurn();
@@ -521,6 +567,7 @@ export class ToolHost {
 
   /** Speaks sentence by sentence; each sentence's subtitle and voice start together, at live. */
   private async speak(text: string, signal: AbortSignal): Promise<void> {
+    await this.stopReasoningSpeech();
     const end = () => this.deps.ui.broadcast({ type: "sentence_end" });
     for (const sentence of splitSentences(text)) {
       const started = await this.atLive("step", signal, () => {

@@ -982,3 +982,40 @@ describe("ToolHost: what the agent waits on (the thinking card's activity)", () 
     expect(t.ui.of("activity").at(-1)).toEqual({ type: "activity", text: "Waiting for a tool…" });
   });
 });
+
+describe("ToolHost: the reasoning summary is narrated (subtitles and voice), the agent's own words first", () => {
+  it("new complete sentences become 'thinking' sentences, each once", async () => {
+    const t = setup({ speed: 0 });
+    const spin = async () => {
+      for (let i = 0; i < 40; i++) {
+        await settle();
+        await t.clock.advance(100);
+      }
+    };
+    t.host.reasoning("**Plan**\n\nI will check the loop first.");
+    await spin();
+    t.host.reasoning("I will check the loop first.");
+    await spin();
+    expect(t.ui.of("sentence_start")).toEqual([{ type: "sentence_start", text: "I will check the loop first.", thinking: true }]);
+    expect(t.ui.of("sentence_end")).toHaveLength(1);
+  });
+
+  it("the agent starting to speak cuts the reasoning (and drops what's queued): they never overlap", async () => {
+    const t = setup({ speed: 0, muted: false });
+    // Listening browser: reasoning speech waits for speech_done (it never comes here).
+    t.host.reasoning("First thought here. Second thought here.");
+    await settle();
+    expect(t.ui.of("sentence_start").map((m) => m.text)).toEqual(["First thought here."]);
+    const said = t.host.say({ text: "Now I speak." });
+    for (let i = 0; i < 20 && t.ui.of("sentence_start").length < 2; i++) {
+      await settle();
+      await t.clock.advance(50);
+      for (const id of t.speech.outstanding) if (t.ui.of("speak").find((m) => m.id === id)?.text === "Now I speak.") t.speech.done(id);
+    }
+    const kinds = t.ui.messages.filter((m) => m.type === "sentence_start" || m.type === "sentence_end" || m.type === "speech_stop").map((m) => (m.type === "sentence_start" ? `start:${m.text}` : m.type));
+    expect(kinds.slice(0, 4)).toEqual(["start:First thought here.", "speech_stop", "sentence_end", "start:Now I speak."]);
+    for (const id of t.speech.outstanding) t.speech.done(id);
+    expect(await t.run(said)).toBe("said");
+    expect(t.ui.of("sentence_start").some((m) => m.text === "Second thought here.")).toBe(false);
+  });
+});

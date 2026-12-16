@@ -652,6 +652,10 @@ input[type="range"] {
   font-size: 15px;
   line-height: 21px;
 }
+.subtitle[data-role="thinking"] {
+  font-style: italic;
+  color: rgba(245, 245, 245, 0.72);
+}
 .subtitle[data-role="navigator"] {
   color: var(--nav);
 }

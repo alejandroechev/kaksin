@@ -188,8 +188,8 @@ export type ServerMessage =
   | { type: "term_data"; id: string; data: string }
   /** `changed`: workspace files the command changed anyway (it should never). */
   | { type: "term_exit"; id: string; code: number | null; timedOut: boolean; killed: boolean; changed?: string[] }
-  /** A spoken sentence starts / ends (subtitles, timeline beats); sent even when muted. */
-  | { type: "sentence_start"; text: string }
+  /** A spoken sentence starts / ends (subtitles, timeline beats); sent even when muted. `thinking`: a sentence of the model's reasoning summary. */
+  | { type: "sentence_start"; text: string; thinking?: boolean }
   | { type: "sentence_end" }
   | { type: "settings"; settings: Settings }
   /** The driver is held (some navigator is paused or behind live). */

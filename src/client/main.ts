@@ -582,7 +582,7 @@ function render(): void {
   $("sub-chips").hidden = drive.on;
   if (v.subtitle) {
     sub.dataset.role = v.subtitle.role;
-    setText(sub, v.subtitle.text);
+    setText(sub, v.subtitle.role === "thinking" ? `Thinking: ${v.subtitle.text}` : v.subtitle.text);
     // The question scrolls once it's taller than ~40% of the editor; it's never cut.
     sub.style.maxHeight = v.subtitle.role === "question" ? `${Math.round($("editor").clientHeight * 0.4)}px` : "";
   }
