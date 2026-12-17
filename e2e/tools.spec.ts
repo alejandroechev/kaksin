@@ -99,7 +99,7 @@ test("delete_file: the deleted file is a step in the Changes pane; rewinding bef
   await expect.poll(async () => (await playerView(page)).chapters.at(-1)?.card.title).toBe("Deleted `old.js`");
   await expect(page.locator("#history-note")).toHaveText("old.js was deleted.");
   await expect(page.locator("#fh-path")).toHaveText("old.js");
-  await expect(page.locator('.fgroup[data-path="old.js"] .edit-row')).toContainText("Deleted `old.js`");
+  await expect(page.locator('.edit-row[data-path="old.js"]')).toContainText("Deleted `old.js`");
   await expect(status(page)).toHaveText("1× · Idle", { timeout: 15_000 });
   // Rewound to the deletion's card, the file is there again; at live it's gone.
   await page.keyboard.press("Alt+Space");

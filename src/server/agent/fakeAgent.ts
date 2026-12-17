@@ -308,6 +308,11 @@ export class FakeAgent implements DriverAgent {
       );
       return;
     }
+    // "change the top of the long file": a small replacement near the top of long.js (no jump to its end first).
+    if (/\btop of the long file\b/i.test(words)) {
+      await this.step("replace_code", () => this.tools.replaceCode({ path: "long.js", find: "const line2 = 2;", replace: "const line2 = 22;", explanation: "Bumping line two.", title: "Bump line two" }));
+      return;
+    }
     // "write a long file" types a 140-line file (so the editor has something to scroll).
     if (/\blong file\b/i.test(words)) {
       await this.step("type_code", () => this.tools.typeCode({ path: "long.js", code: FAKE_LONG, explanation: "A long file of constants.", title: "A long file" }));

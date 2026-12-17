@@ -10,6 +10,7 @@ import {
   baseSpeed,
   cardHeading,
   changeGroups,
+  changesHead,
   chapterSegments,
   commandChipText,
   fileHeader,
@@ -165,6 +166,12 @@ describe("chapters", () => {
       { path: "a.js", added: 9, removed: 2, edits: [0, 2] },
       { path: "fizzbuzz.js", added: 2, removed: 1, edits: [1] },
     ]);
+  });
+
+  it("the Changes pane's head: edits and files", () => {
+    expect(changesHead(chapters)).toBe("3 edits · 2 files");
+    expect(changesHead(chapters.slice(0, 1))).toBe("1 edit · 1 file");
+    expect(changesHead([])).toBe("");
   });
 
   it("heads a card: edit n of m, file, lines and title", () => {

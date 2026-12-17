@@ -34,6 +34,11 @@ describe("the driver can't change files with run_command", () => {
     expect([...CUSTOM_TOOLS].sort()).toEqual(["ask_navigator", "delete_file", "replace_code", "run_command", "say", "type_code"]);
   });
 
+  it("run_command's description doesn't promise a fixed 120 s: it's the navigator's limit", () => {
+    expect(TOOL_DESCRIPTIONS.run_command).not.toContain("120 s timeout");
+    expect(TOOL_DESCRIPTIONS.run_command).toContain("the navigator's command time limit");
+  });
+
   it("files and folders are deleted with delete_file, never by asking the navigator", () => {
     expect(DRIVER_SYSTEM_PROMPT).toContain("To delete a file or folder, use delete_file (never ask the navigator)");
     expect(DRIVER_SYSTEM_PROMPT).not.toContain("If a file must be deleted, ask the navigator");

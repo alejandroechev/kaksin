@@ -1219,3 +1219,12 @@ describe("ToolHost: delete_file", () => {
     expect(await exists("old.js")).toBe(false);
   });
 });
+
+describe("ToolHost: run_command's time limit is the navigator's setting", () => {
+  it("a command past the limit is killed, and the result says the limit", async () => {
+    const t = setup({ speed: 0 });
+    t.settings.commandTimeoutSec = 1;
+    const r = await t.run(t.host.runCommand({ command: "node -e \"setTimeout(() => {}, 10000)\"", explanation: "" }), 50, 2000);
+    expect(r).toMatch(/TIMED OUT after 1 s \(the navigator's command time limit\) and was killed/);
+  });
+});

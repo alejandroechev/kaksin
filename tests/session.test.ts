@@ -263,3 +263,20 @@ describe("resuming a stored session", () => {
     expect(session.resumeHandle()).toEqual({ turns: 2 });
   });
 });
+
+describe("the command time limit reaches the driver", () => {
+  it("told with the first prompt when it isn't the default, and again with the next prompt after it changes", async () => {
+    const settings: Settings = { speed: 0, muted: true, commandTimeoutSec: 300 };
+    const h = harness(settings);
+    await h.session.start();
+    await waitFor(() => h.session.router.state === "asking");
+    expect(h.agent().received[0]).toContain("The command time limit (run_command) is 300 s.");
+    h.session.utterance("yes, add it");
+    await waitFor(() => h.statuses[h.statuses.length - 1] === "idle", 15_000);
+    settings.commandTimeoutSec = 60;
+    h.session.utterance("and a test");
+    await waitFor(() => h.agent().received.some((x) => x.includes("and a test")));
+    expect(h.agent().received.find((x) => x.includes("and a test"))).toContain("The command time limit (run_command) is 60 s.");
+    expect(h.agent().received.filter((x) => x.includes("time limit (run_command)"))).toHaveLength(2);
+  });
+});

@@ -128,8 +128,8 @@
         <aside id="pane" class="pane" data-keep-focus hidden>
           <div id="pane-title" class="pane-title"></div>
           <div id="pane-changes" class="pane-body" hidden>
-            <div id="changes-head" class="changes-head"></div>
-            <div id="changes-list" class="changes-list"><span class="empty">The driver's edits show here, grouped by file.</span></div>
+            <div class="changes-bar"><div id="changes-head" class="changes-head"></div><button id="changes-group" class="chip-btn" type="button" aria-pressed="false" title="Group the edits by file (this tab)">Group by file</button></div>
+            <div id="changes-list" class="changes-list"><span class="empty">The driver's edits show here, in order.</span></div>
           </div>
           <div id="pane-chat" class="pane-body" hidden>
             <div id="transcript" aria-live="polite"></div>
@@ -147,6 +147,7 @@
             <label class="setting">Base typing speed (1×): <span id="speed-label" class="mono">18 chars/s</span><input type="range" id="speed" min="5" max="80" step="1" value="18" /></label>
             <label class="setting">Pause between edits: <span id="edit-pause-label" class="mono">1.2 s</span><input type="range" id="edit-pause" min="0" max="10" step="0.1" value="1.2" /><span class="hint">Half lingers on the edit just made (the interstitial when the next one is in another file), half is the next card's countdown. Shrinks with the speed.</span></label>
             <label class="setting">Pause between changes: <span id="change-pause-label" class="mono">0.8 s</span><input type="range" id="change-pause" min="0" max="10" step="0.1" value="0.8" /><span class="hint">Within one edit: how long it lingers on a change before moving to the next. Shrinks with the speed.</span></label>
+            <label class="setting">Command time limit: <span class="mono"><input type="number" id="cmd-timeout" min="10" max="1800" step="10" value="120" class="num-input" /> s</span><span class="hint">How long a command the driver runs may take before it's stopped (10–1800 s). The driver is told the limit.</span></label>
             <div class="setting">Narrate before typing <button id="narrate-btn" class="chip-btn" type="button" aria-pressed="true">On</button><span class="hint">The explanation is spoken in full before the edit types.</span></div>
             <details id="voice-lab" class="setting voice-lab">
               <summary>Voice lab: compare voices</summary>

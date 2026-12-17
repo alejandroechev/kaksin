@@ -37,11 +37,16 @@ export interface Settings {
   model?: string;
   /** The keyboard shortcuts: overrides of the defaults only ({action: combo | null (unbound)}; see keymap.ts). */
   shortcuts?: Overrides;
+  /** "Command time limit" (s, 10–1800): run_command's timeout. Default {@link DEFAULT_COMMAND_TIMEOUT_SEC}. */
+  commandTimeoutSec?: number;
   /** The last workspaces sessions ran in, most recent first (at most {@link MAX_RECENT_WORKSPACES}). */
   recentWorkspaces?: string[];
 }
 
 export const MAX_RECENT_WORKSPACES = 8;
+export const DEFAULT_COMMAND_TIMEOUT_SEC = 120;
+export const MIN_COMMAND_TIMEOUT_SEC = 10;
+export const MAX_COMMAND_TIMEOUT_SEC = 1800;
 
 /** One of the agent's edits, announced before it types (the chapter card and the timeline's chapters). */
 export interface EditCard {
@@ -277,9 +282,10 @@ export function applySettings(settings: Settings, msg: Partial<Record<keyof Sett
   if (num(msg.editPauseMs)) settings.editPauseMs = Math.round(Math.max(0, Math.min(MAX_EDIT_PAUSE_MS, msg.editPauseMs)));
   if (num(msg.changePauseMs)) settings.changePauseMs = Math.round(Math.max(0, Math.min(MAX_EDIT_PAUSE_MS, msg.changePauseMs)));
   if (typeof msg.narrateFirst === "boolean") settings.narrateFirst = msg.narrateFirst;
+  if (num(msg.commandTimeoutSec)) settings.commandTimeoutSec = Math.round(Math.max(MIN_COMMAND_TIMEOUT_SEC, Math.min(MAX_COMMAND_TIMEOUT_SEC, msg.commandTimeoutSec)));
 }
 
 /** What a new session starts with. */
 export function defaultSettings(): Settings {
-  return { speed: DEFAULT_SPEED, muted: false, rate: 1, editPauseMs: DEFAULT_EDIT_PAUSE_MS, changePauseMs: DEFAULT_CHANGE_PAUSE_MS, narrateFirst: true };
+  return { speed: DEFAULT_SPEED, muted: false, rate: 1, editPauseMs: DEFAULT_EDIT_PAUSE_MS, changePauseMs: DEFAULT_CHANGE_PAUSE_MS, narrateFirst: true, commandTimeoutSec: DEFAULT_COMMAND_TIMEOUT_SEC };
 }

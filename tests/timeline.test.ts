@@ -85,7 +85,7 @@ describe("Timeline files", () => {
   it("rebuilds the agent's file at any time from the edit snapshots", async () => {
     const { tl } = await scripted();
     expect(tl.docAt(50)).toBeNull();
-    expect(tl.docAt(1000)).toEqual({ path: "a.js", content: "", caret: 0, highlight: null });
+    expect(tl.docAt(1000)).toEqual({ path: "a.js", content: "", caret: null, highlight: null });
     expect(tl.docAt(1300)).toEqual({ path: "a.js", content: "const a", caret: 7, highlight: null });
     expect(tl.docAt(1450)?.content).toBe("const a = 1;\n");
     expect(tl.docAt(1500)).toEqual({ path: "a.js", content: "const a = 1;\n", caret: null, highlight: null });
@@ -103,7 +103,7 @@ describe("Timeline files", () => {
     tl.record({ kind: "open", path: "c.js", content: "c" });
     await at(40);
     tl.record({ kind: "rollback", path: "b.js", content: "abcdef" });
-    expect(tl.docAt(10)).toEqual({ path: "b.js", content: "abcdef", caret: 6, highlight: { from: 1, to: 3 } });
+    expect(tl.docAt(10)).toEqual({ path: "b.js", content: "abcdef", caret: null, highlight: { from: 1, to: 3 } });
     expect(tl.docAt(20)).toEqual({ path: "b.js", content: "abdef", caret: 2, highlight: null });
     expect(tl.docAt(30)?.path).toBe("c.js");
     expect(tl.fileAt("b.js", 30)).toBe("abdef");
@@ -364,6 +364,13 @@ describe("baselines and the shared editor reducer", () => {
     tl.record({ kind: "open", path: "new.js", content: "x", original: "x" });
     expect(tl.baseline("a.js")).toBe("BEFORE THE SESSION");
     expect(tl.baseline("new.js")).toBeNull();
+  });
+
+  it("opening a file for an edit puts no caret at its end: the caret appears where the typing starts", () => {
+    let doc = applyEditorEvent(null, { kind: "open", path: "a.js", content: "line 1\nline 2\nline 3\n" });
+    expect(doc?.caret).toBeNull();
+    doc = applyEditorEvent(doc, { kind: "insert", path: "a.js", at: 7, text: "x" });
+    expect(doc?.caret).toBe(8);
   });
 
   it("live and replayed documents come from the same reducer", () => {

@@ -14,7 +14,7 @@ import { splitSentences } from "../../shared/sentences";
 import { editScript, hunkStats, lineRange, miniDiff, type Hunk } from "../../shared/editScript";
 import { WHEEL_INTERRUPT, WHEEL_SKIPPED } from "../../shared/wheel";
 import { APPLIED_RESULT, STEP_RESULT_MAX, capText, commandActivity, externalActivity, stepArgs } from "../../shared/activity";
-import { MAX_EDIT_PAUSE_MS, PLAY_SPEEDS, type AgentStatus, type EditCard, type ServerMessage, type Settings, type TranscriptRole } from "../../shared/protocol";
+import { DEFAULT_COMMAND_TIMEOUT_SEC, MAX_EDIT_PAUSE_MS, PLAY_SPEEDS, type AgentStatus, type EditCard, type ServerMessage, type Settings, type TranscriptRole } from "../../shared/protocol";
 
 export interface UiPort {
   broadcast(msg: ServerMessage): void;
@@ -1155,7 +1155,8 @@ export class ToolHost {
         if (run.signal.aborted) return "aborted";
         const limits = this.deps.snapshotLimits;
         const before = await snapshotContents(this.deps.workspace, limits).catch(() => null);
-        const timeoutMs = this.deps.commandTimeoutMs ?? 120_000;
+        // The navigator's "Command time limit" (Settings); tests may fix it.
+        const timeoutMs = this.deps.commandTimeoutMs ?? commandTimeoutSec(this.deps.settings()) * 1000;
         // It launches (and shows) only at live, in one step with the check, and holds a
         // "command" token until it has exited (or been killed): no rewind while it may write.
         const launched = await this.atLive("command", run.signal, () => {
@@ -1197,7 +1198,7 @@ export class ToolHost {
             ui.broadcast({ type: "term_exit", id, code: res.code, timedOut: res.timedOut, killed: res.killed, changed: changed.map((c) => c.path), ...(changed.length ? { shown: true } : {}) });
             ui.transcript("tool", `■ exit ${res.code ?? "?"}${res.timedOut ? " (timed out)" : ""}${res.killed ? " (killed)" : ""}`);
             ui.filesChanged();
-            const status = res.timedOut ? `TIMED OUT after ${Math.round(timeoutMs / 1000)} s and was killed` : `exit code ${res.code}`;
+            const status = res.timedOut ? `TIMED OUT after ${Math.round(timeoutMs / 1000)} s (the navigator's command time limit) and was killed` : `exit code ${res.code}`;
             const listed = shown.map((c) => `${c.path} (${c.change}${c.after === undefined ? ", too big to show" : ""})`);
             const files = changed.length ? `\nFiles it changed (shown to the navigator as steps): ${listed.join(", ")}.` : "";
             const moved = moves.length ? `\n${moves.join("\n")}` : "";
@@ -1275,6 +1276,12 @@ export class ToolHost {
       if (this.current(run)) this.deps.ui.setStatus("thinking");
     }
   }
+}
+
+/** run_command's time limit in seconds: the navigator's setting, else the default. */
+export function commandTimeoutSec(settings: Settings): number {
+  const s = settings.commandTimeoutSec;
+  return typeof s === "number" && Number.isFinite(s) && s > 0 ? s : DEFAULT_COMMAND_TIMEOUT_SEC;
 }
 
 /** The player's speed as the server paces by it (1 when unset or unknown). */

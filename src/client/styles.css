@@ -2273,3 +2273,30 @@ input[type="range"] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.num-input {
+  width: 70px;
+  font: inherit;
+}
+
+.changes-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-right: 12px;
+}
+.changes-bar .changes-head {
+  padding-bottom: 0;
+}
+#changes-group[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.er-file {
+  color: var(--text);
+  opacity: 0.8;
+}
+.changes-list > .edit-row {
+  padding-left: 12px;
+}

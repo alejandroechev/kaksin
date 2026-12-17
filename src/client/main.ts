@@ -23,6 +23,7 @@ import {
   baseSpeed,
   cardHeading,
   changeGroups,
+  changesHead,
   chapterSegments,
   commandChipText,
   fileHeader,
@@ -51,7 +52,7 @@ import { attributeHunks, changeCounts, lineAuthors, nextChange, prevChange, type
 import { formatClock, formatSpeed, type TimelineMarker } from "../shared/timeline";
 import { lfOffset, rawSlice, toLf } from "../shared/eol";
 import { WorkspacePicker } from "./workspacePicker";
-import { DEFAULT_CHANGE_PAUSE_MS, DEFAULT_EDIT_PAUSE_MS, type AgentStatus, type ClientMessage, type ModelInfo, type ServerMessage, type Settings, type TranscriptEntry } from "../shared/protocol";
+import { DEFAULT_CHANGE_PAUSE_MS, DEFAULT_COMMAND_TIMEOUT_SEC, DEFAULT_EDIT_PAUSE_MS, MAX_COMMAND_TIMEOUT_SEC, MIN_COMMAND_TIMEOUT_SEC, type AgentStatus, type ClientMessage, type ModelInfo, type ServerMessage, type Settings, type TranscriptEntry } from "../shared/protocol";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -60,6 +61,7 @@ const FOLLOW_FILE_KEY = "pairspective.followFile";
 const FOLLOW_SCROLL_KEY = "pairspective.followScroll";
 const VIEW_KEY = "pairspective.changeView";
 const BASELINE_KEY = "pairspective.baseline";
+const GROUP_KEY = "pairspective.changesByFile";
 const VOICE_KEY = "pairspective.voice";
 const PANE_TITLES: Record<PaneId, string> = { changes: "Changes", chat: "Chat", tools: "Tools", settings: "Settings", shortcuts: "Shortcuts" };
 const PANE_ICONS = { changes: "list-bullet", chat: "chat-bubble-left-right", tools: "command-line", settings: "cog-6-tooth", shortcuts: "keyboard" } as const;
@@ -123,6 +125,8 @@ const state = {
   activity: null as { text: string; since: number } | null,
   /** Files collapsed in the Changes pane. */
   collapsed: new Set<string>(),
+  /** The Changes pane grouped by file (this tab's own; default: time order). */
+  groupByFile: readStored(localStorage, GROUP_KEY) === "true",
   hunks: [] as ChangeHunk[],
 };
 
@@ -812,20 +816,64 @@ function previewLines(lines: ReadonlyArray<{ k: "+" | "-"; text: string }>): HTM
   });
 }
 
-/** The Changes pane: the edits grouped by file, the current one highlighted with its diff; a click seeks there. */
+/** One edit's row in the Changes pane (the current one with its diff; a click seeks there); `file`: the row names its file. */
+function changeRow(v: PlayerView, i: number, file: boolean): HTMLElement {
+  const ch = v.chapters[i]!;
+  const row = document.createElement("button");
+  row.type = "button";
+  row.className = `edit-row${i === v.chapter ? " cur" : ""}`;
+  row.dataset.n = String(ch.n);
+  row.dataset.author = ch.author;
+  row.dataset.path = ch.card.path;
+  const t = document.createElement("div");
+  t.className = "er-title";
+  t.textContent = `${ch.n}. ${ch.card.title}`;
+  if (ch.author === "navigator") {
+    const tag = document.createElement("span");
+    tag.className = "author-tag";
+    tag.textContent = "You";
+    t.append(tag);
+  }
+  const meta = document.createElement("div");
+  meta.className = "er-meta";
+  if (file) {
+    const f = document.createElement("span");
+    f.className = "er-file mono";
+    f.textContent = ch.card.path;
+    meta.append(f, " · ");
+  }
+  const rest = document.createElement("span");
+  rest.innerHTML = `${formatClock(ch.t)} · <span class="add">+${ch.card.added}</span> <span class="rem">−${ch.card.removed}</span>`;
+  meta.append(rest);
+  row.append(t, meta);
+  if (i === v.chapter && ch.card.preview.length) {
+    const peek = document.createElement("div");
+    peek.className = "er-peek";
+    peek.append(...previewLines(ch.card.preview));
+    row.append(peek);
+  }
+  row.onclick = () => player.seek(player.view().chapters[i]!.t);
+  return row;
+}
+
+/** The Changes pane: the edits in time order (each naming its file), or grouped by file (this tab's toggle). */
 function renderChanges(v: PlayerView): void {
   if (state.pane !== "changes") return;
-  const key = JSON.stringify([v.chapters.map((c) => [c.card.added, c.card.removed]), v.chapter, [...state.collapsed]]);
+  const key = JSON.stringify([v.chapters.map((c) => [c.card.added, c.card.removed, c.card.title]), v.chapter, [...state.collapsed], state.groupByFile]);
   if (key === lastChangesKey) return;
   lastChangesKey = key;
-  const groups = changeGroups(v.chapters);
-  setText($("changes-head"), v.chapters.length ? `${v.chapters.length} edit${v.chapters.length === 1 ? "" : "s"} · ${groups.length} file${groups.length === 1 ? "" : "s"}` : "");
-  if (!groups.length) {
-    $("changes-list").innerHTML = '<span class="empty">The driver\'s edits show here, grouped by file.</span>';
+  $("changes-group").setAttribute("aria-pressed", String(state.groupByFile));
+  setText($("changes-head"), changesHead(v.chapters));
+  if (!v.chapters.length) {
+    $("changes-list").innerHTML = '<span class="empty">The driver\'s edits show here, in order.</span>';
+    return;
+  }
+  if (!state.groupByFile) {
+    $("changes-list").replaceChildren(...v.chapters.map((_, i) => changeRow(v, i, true)));
     return;
   }
   $("changes-list").replaceChildren(
-    ...groups.map((g) => {
+    ...changeGroups(v.chapters).map((g) => {
       const d = document.createElement("details");
       d.className = "fgroup";
       d.dataset.path = g.path;
@@ -843,35 +891,7 @@ function renderChanges(v: PlayerView): void {
         if (d.open) state.collapsed.delete(g.path);
         else state.collapsed.add(g.path);
       });
-      for (const i of g.edits) {
-        const ch = v.chapters[i]!;
-        const row = document.createElement("button");
-        row.type = "button";
-        row.className = `edit-row${i === v.chapter ? " cur" : ""}`;
-        row.dataset.n = String(ch.n);
-        row.dataset.author = ch.author;
-        const t = document.createElement("div");
-        t.className = "er-title";
-        t.textContent = `${ch.n}. ${ch.card.title}`;
-        if (ch.author === "navigator") {
-          const tag = document.createElement("span");
-          tag.className = "author-tag";
-          tag.textContent = "You";
-          t.append(tag);
-        }
-        const meta = document.createElement("div");
-        meta.className = "er-meta";
-        meta.innerHTML = `${formatClock(ch.t)} · <span class="add">+${ch.card.added}</span> <span class="rem">−${ch.card.removed}</span>`;
-        row.append(t, meta);
-        if (i === v.chapter && ch.card.preview.length) {
-          const peek = document.createElement("div");
-          peek.className = "er-peek";
-          peek.append(...previewLines(ch.card.preview));
-          row.append(peek);
-        }
-        row.onclick = () => player.seek(player.view().chapters[i]!.t);
-        d.append(row);
-      }
+      for (const i of g.edits) d.append(changeRow(v, i, false));
       return d;
     }),
   );
@@ -1528,6 +1548,7 @@ function applySettings(settings: Extract<ServerMessage, { type: "settings" }>["s
   $<HTMLInputElement>("change-pause").value = String(change);
   setText($("change-pause-label"), `${change.toFixed(1)} s`);
   renderNarrate(settings.narrateFirst !== false);
+  if (document.activeElement !== $("cmd-timeout")) $<HTMLInputElement>("cmd-timeout").value = String(settings.commandTimeoutSec ?? DEFAULT_COMMAND_TIMEOUT_SEC);
   // The server-confirmed speed (mine echoed, or another tab's), set quietly: no echo back.
   const rate = typeof settings.rate === "number" ? rateSync.received(settings.rate) : null;
   if (rate !== null) {
@@ -1951,6 +1972,18 @@ function wireControls(): void {
     const sec = Number((e.target as HTMLInputElement).value);
     setText($("change-pause-label"), `${sec.toFixed(1)} s`);
     send({ type: "settings", changePauseMs: Math.round(sec * 1000) });
+  });
+  $("changes-group").onclick = () => {
+    state.groupByFile = !state.groupByFile;
+    localStorage.setItem(GROUP_KEY, String(state.groupByFile));
+    lastChangesKey = "";
+    scheduleRender();
+  };
+  $("cmd-timeout").addEventListener("change", (e) => {
+    const input = e.target as HTMLInputElement;
+    const sec = Math.round(Math.max(MIN_COMMAND_TIMEOUT_SEC, Math.min(MAX_COMMAND_TIMEOUT_SEC, Number(input.value) || DEFAULT_COMMAND_TIMEOUT_SEC)));
+    input.value = String(sec);
+    send({ type: "settings", commandTimeoutSec: sec });
   });
   $("narrate-btn").onclick = () => {
     const on = $("narrate-btn").getAttribute("aria-pressed") !== "true";

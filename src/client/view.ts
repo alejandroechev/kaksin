@@ -371,3 +371,10 @@ export function clearOfBand(line: { top: number; bottom: number }, band: { top: 
   if (line.bottom - down <= viewport) options.push(down);
   return options[0] ?? 0;
 }
+
+/** The Changes pane's head: "3 edits · 2 files" ("" with none). */
+export function changesHead(chapters: readonly Chapter[]): string {
+  if (!chapters.length) return "";
+  const files = new Set(chapters.map((c) => c.card.path)).size;
+  return `${chapters.length} edit${chapters.length === 1 ? "" : "s"} · ${files} file${files === 1 ? "" : "s"}`;
+}

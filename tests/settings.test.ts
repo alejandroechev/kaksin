@@ -91,3 +91,16 @@ describe("the recent workspaces (global)", () => {
     expect(s.recentWorkspaces).toHaveLength(8);
   });
 });
+
+describe("the command time limit (global)", () => {
+  it("seconds, 10–1800, default 120", () => {
+    const s = defaultSettings();
+    expect(s.commandTimeoutSec).toBe(120);
+    applySettings(s, { commandTimeoutSec: 5 });
+    expect(s.commandTimeoutSec).toBe(10);
+    applySettings(s, { commandTimeoutSec: 99999 });
+    expect(s.commandTimeoutSec).toBe(1800);
+    applySettings(s, { commandTimeoutSec: 300.4 });
+    expect(s.commandTimeoutSec).toBe(300);
+  });
+});

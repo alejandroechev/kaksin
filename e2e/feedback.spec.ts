@@ -227,12 +227,19 @@ test("chapters on the timeline and the Changes pane; one file header with the ed
   // The Changes pane: grouped by file with +/− totals; the current edit highlighted with its diff.
   await expect(page.locator("#pane")).toHaveAttribute("data-pane", "changes");
   await expect(page.locator("#changes-head")).toHaveText("3 edits · 2 files");
+  // In time order by default (like the timeline), each edit naming its file.
+  await expect(page.locator(".fgroup")).toHaveCount(0);
+  await expect(page.locator(".changes-list > .edit-row .er-title")).toHaveText([/1\. Write fizzbuzz/, /2\. Add a runner/, /3\. A first test/]);
+  await expect(page.locator(".changes-list > .edit-row .er-file")).toHaveText(["fizzbuzz.js", "fizzbuzz.js", "fizzbuzz.test.js"]);
+  await page.screenshot({ path: path.join(SHOTS, "15-chapters-changes.png") });
+  // Group by file (this tab's toggle): the grouped view.
+  await page.locator("#changes-group").click();
+  await expect(page.locator("#changes-group")).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".fgroup")).toHaveCount(2);
   await expect(page.locator('.fgroup[data-path="fizzbuzz.js"] .edit-row')).toHaveText([/1\. Write fizzbuzz/, /2\. Add a runner/]);
   await expect(page.locator('.fgroup[data-path="fizzbuzz.js"] .fg-cnt')).toHaveText(/^\+1\d −0$/);
   await expect(page.locator(".edit-row.cur")).toContainText("3. A first test");
   await expect(page.locator(".edit-row.cur .er-peek")).toContainText('+ const test = require("node:test");');
-  await page.screenshot({ path: path.join(SHOTS, "15-chapters-changes.png") });
   await page.locator(".tl-seg").first().hover();
 
   // Clicking an edit seeks there (paused): behind live, the header names the edit and its title.
@@ -247,6 +254,8 @@ test("chapters on the timeline and the Changes pane; one file header with the ed
   // A file group collapses.
   await page.locator('.fgroup[data-path="fizzbuzz.js"] > summary').click();
   await expect(page.locator('.fgroup[data-path="fizzbuzz.js"] .edit-row').first()).toBeHidden();
+  await page.locator("#changes-group").click();
+  await expect(page.locator(".fgroup")).toHaveCount(0);
 
   // The sessions switcher and New session are in the header.
   await page.locator("#sessions-btn").click();
@@ -755,4 +764,43 @@ test("the header has two rows: the file and its edit, then the toggles and actio
   expect(wide).toEqual([]);
   await expect(page.locator("#chg-next")).toBeInViewport();
   await expect(page.locator("#sessions-btn")).toBeVisible();
+});
+
+test("an edit in the same file never jumps to the end of the file first: the editor goes to the edit's lines", async ({ page }) => {
+  const ws = await freshWorkspace("nojump");
+  await startSession(page, ws, { cps: 80 });
+  await scriptedToIdle(page);
+  await send(page, "write a long file");
+  await expect.poll(() => readDisk(path.join(ws, "long.js")), { timeout: 60_000 }).not.toBeNull();
+  await expect(status(page)).toHaveText("1× · Idle", { timeout: 30_000 });
+  // Back at the top (as a reader would be), then a small change near the top of the same file.
+  await page.evaluate(() => (document.querySelector(".cm-scroller") as HTMLElement).scrollTo({ top: 0 }));
+  await send(page, "change the top of the long file");
+  let max = 0;
+  const end = Date.now() + 8000;
+  while (Date.now() < end) {
+    max = Math.max(max, await page.evaluate(() => (document.querySelector(".cm-scroller") as HTMLElement).scrollTop));
+    if ((await readDisk(path.join(ws, "long.js")))?.includes("const line2 = 22;")) break;
+    await page.waitForTimeout(40);
+  }
+  expect(await readDisk(path.join(ws, "long.js"))).toContain("const line2 = 22;");
+  expect(max).toBeLessThan(200);
+});
+
+test("the command time limit (Settings): saved globally, and a command past it is stopped with the limit in its result", async ({ page, request }) => {
+  test.setTimeout(120_000);
+  const ws = await freshWorkspace("cmdlimit");
+  await startSession(page, ws, { cps: 80 });
+  await scriptedToIdle(page);
+  await page.locator('.rail-btn[data-pane="settings"]').click();
+  await expect(page.locator("#cmd-timeout")).toHaveValue("120");
+  await page.locator("#cmd-timeout").fill("5");
+  await page.locator("#cmd-timeout").press("Enter");
+  await page.locator("#cmd-timeout").blur();
+  // Clamped to the 10 s minimum, and global.
+  await expect(page.locator("#cmd-timeout")).toHaveValue("10");
+  await expect.poll(async () => ((await (await request.get("/api/settings", { headers: { "x-pairspective-token": E2E_TOKEN } })).json()) as { commandTimeoutSec?: number }).commandTimeoutSec).toBe(10);
+  await send(page, 'run node -e "setTimeout(() => {}, 30000)"');
+  await page.locator('.rail-btn[data-pane="tools"]').click();
+  await expect(page.locator('.tool-call[data-tool="run_command"]').last()).toHaveAttribute("title", /TIMED OUT after 10 s \(the navigator's command time limit\)/, { timeout: 40_000 });
 });

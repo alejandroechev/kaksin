@@ -451,7 +451,8 @@ function applyEditor(doc: TimelineDoc, e: EditorInput): TimelineDoc {
   const c = doc.content;
   switch (e.kind) {
     case "open":
-      return { path: e.path, content: e.content, caret: e.content.length, highlight: null };
+      // No caret yet: it appears where the typing starts (never at the end of the file, which would scroll there first).
+      return { path: e.path, content: e.content, caret: null, highlight: null };
     case "saved":
     case "rollback":
     case "nav":

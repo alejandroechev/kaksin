@@ -1,3 +1,5 @@
+import { commandTimeoutSec } from "./tools/toolHost";
+import { DEFAULT_COMMAND_TIMEOUT_SEC } from "../shared/protocol";
 import { InterruptRouter } from "./core/router";
 import { realClock, type Clock, type PauseGate } from "./core/clock";
 import { SpeechCoordinator } from "./tools/speech";
@@ -233,10 +235,17 @@ export class PairSession {
     await this.agent?.dispose();
   }
 
+  /** The command time limit the driver was last told (its tool description says the default). */
+  private toldLimit = DEFAULT_COMMAND_TIMEOUT_SEC;
+
   private sendToAgent(text: string): void {
     const agent = this.agent;
     if (!agent) return;
-    const prompt = this.preamble ? `${this.preamble}\n\n${text}` : text;
+    // The command time limit, when the driver doesn't know it yet (the tool description says 120 s).
+    const limit = commandTimeoutSec(this.deps.settings());
+    const note = limit !== this.toldLimit ? `\n\n(The command time limit (run_command) is ${limit} s.)` : "";
+    this.toldLimit = limit;
+    const prompt = `${this.preamble ? `${this.preamble}\n\n${text}` : text}${note}`;
     this.preamble = undefined;
     this.turnActive = true;
     this.deps.ui.setStatus("thinking");
