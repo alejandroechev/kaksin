@@ -395,7 +395,7 @@ test("the agent's question is a centred card (needs you): readable in full, its 
   await expect(card).toBeHidden({ timeout: 15_000 });
   const sub = page.locator("#subtitle");
   await expect(sub).toHaveAttribute("data-role", "agent", { timeout: 15_000 });
-  expect(await sub.evaluate((el) => getComputedStyle(el).getPropertyValue("-webkit-line-clamp"))).toBe("2");
+  expect(await sub.evaluate((el) => getComputedStyle(el).getPropertyValue("-webkit-line-clamp"))).toBe("3");
 });
 
 test("waiting on a tool shows the card too: the command it runs and for how long", async ({ page }) => {

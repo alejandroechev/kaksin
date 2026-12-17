@@ -307,7 +307,7 @@ The change bar sums it up (`+3 −1 ~2 since session start`) and picks the **bas
   - **Follow file** keeps the editor on the driver's file; opening another file turns it off.
   - **Follow scroll** (on by default) keeps the driver's caret — or the next edit's outlined target — in view. You can scroll the editor by hand at any time; that doesn't turn it off — the driver's next move (an edit, the caret) scrolls back to it. Only the button turns it off: then nothing scrolls the editor for you until you turn it back on, which jumps to where the driver is. **While paused, nothing ever scrolls the editor**: not a seek (the timeline, a chapter, the Changes pane, ↺, <kbd>Option</kbd>+<kbd>←</kbd>/<kbd>→</kbd>), not a replayed frame. A file that comes into view then keeps where you left it (or starts at the top). Both toggles are this tab's own (remembered in this browser, not [global settings](#settings-are-global)).
   - **Open file…** (<kbd>⌘</kbd>+<kbd>P</kbd>, <kbd>Ctrl</kbd>+<kbd>P</kbd> elsewhere) is a quick switcher over the workspace's files and the driver's (even before they exist on disk): type to filter, <kbd>↑</kbd>/<kbd>↓</kbd>, <kbd>Enter</kbd>. With nothing typed, a **Recent** group comes first — the files you opened and the ones the agent worked on (edited, created, typed), newest first, at most 8, deleted ones dropped — then **All files**; while filtering, recent matches rank first. The list is the session's own, stored with it (it survives a reload or a restart).
-  - **Find in file** (<kbd>⌘</kbd>+<kbd>F</kbd>, <kbd>Ctrl</kbd>+<kbd>F</kbd> elsewhere) opens CodeMirror's find bar at the top of the editor — read-only or at the wheel: <kbd>Enter</kbd> / <kbd>Shift</kbd>+<kbd>Enter</kbd> for the next / previous match, <kbd>Esc</kbd> closes it and gives the focus back to the ask box (at the wheel, to the editor).
+  - **Find in file** (<kbd>⌘</kbd>+<kbd>F</kbd>, <kbd>Ctrl</kbd>+<kbd>F</kbd> elsewhere) opens CodeMirror's find bar at the top of the editor — read-only or at the wheel: <kbd>Enter</kbd> / <kbd>Shift</kbd>+<kbd>Enter</kbd> for the next / previous match, <kbd>Esc</kbd> closes it and gives the focus back to the ask box (at the wheel, to the editor); <kbd>Esc</kbd> in the read-only editor does too.
   - **Sessions** lists your other sessions (with their status), **All sessions** and **New session**.
 
 ### The ask box is the control
@@ -367,10 +367,10 @@ The Settings panel is one global record, for every session and every tab: the ba
 
 What's being said shows in **one card in the middle of the editor**, in the thinking card's style (a little translucent, so the code shows through), with an icon that says who:
 
-- **The driver's sentence:** a speaker icon and **Agent**, white, at most two lines. It shows even when you've muted the voice.
+- **The driver's sentence:** a speaker icon and **Speaking**, white, at most three lines. It shows even when you've muted the voice.
 - **Your last message:** a person icon and **You**, in blue, until the driver speaks again.
 - **One card at a time:** the driver's question first, then its sentence, then your message, then the thinking card — except that your message while it thinks rides on the thinking card, as a small quoted line above its label (`You: “…”`). Rewinds and replays show the same.
-- **The line being typed is never under the card:** while the driver types, Follow scroll keeps its caret above or below it.
+- **The line being typed is never under the card:** while the driver types, Follow scroll keeps its caret just above it (an 8 px gap), or below it when there's no room above. The card doesn't dim the editor.
 - **The driver's question** is a **card in the middle of the editor** too, like the thinking card — white text in the same font, a yellow border and a raised-hand icon ("Needs your input") — and it stays up until you answer. It's never cut: a long question wraps, and past about 40% of the editor's height it scrolls on its own. **Copy** copies it (the driver is told to put the exact command in the question when it needs you to run one).
 - **Tool chips** at the bottom of the editor:
   - a command, e.g. `▶ node fizzbuzz.js → exit 0` (click it to open the Tools pane)

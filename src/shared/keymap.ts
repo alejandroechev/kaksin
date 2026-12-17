@@ -46,7 +46,7 @@ export const ACTIONS = [
   { id: "mute", label: "Mute / unmute the voice", group: "Player", defaults: salt("KeyV") },
   { id: "wheel", label: "Take the wheel / take it now / hand back", group: "Editor", defaults: alt("KeyH") },
   { id: "openFile", label: "Open a file…", group: "Editor", defaults: (mac) => (mac ? { code: "KeyP", meta: true } : { code: "KeyP", ctrl: true }) },
-  { id: "findInFile", label: "Find in file", group: "Editor", defaults: (mac) => (mac ? { code: "KeyF", meta: true } : { code: "KeyF", ctrl: true }) },
+  { id: "find", label: "Find in file", group: "Editor", defaults: (mac) => (mac ? { code: "KeyF", meta: true } : { code: "KeyF", ctrl: true }) },
   { id: "followFile", label: "Follow file", group: "Editor", defaults: salt("KeyF") },
   { id: "followScroll", label: "Follow scroll", group: "Editor", defaults: salt("KeyS") },
   { id: "marks", label: "Change marks: next view", group: "Editor", defaults: salt("KeyM") },

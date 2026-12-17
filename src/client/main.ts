@@ -621,7 +621,8 @@ function render(): void {
     if (card.dataset.role !== saying.role) {
       card.dataset.role = saying.role;
       $("sc-icon").innerHTML = icon(saying.role === "agent" ? "speaker-wave" : "user", 14);
-      setText($("sc-label"), saying.role === "agent" ? "Agent" : "You");
+      $("sc-icon").dataset.icon = saying.role === "agent" ? "speaking" : "you";
+      setText($("sc-label"), saying.role === "agent" ? "Speaking" : "You");
     }
   }
   // The line being typed stays clear of the card in the middle.
@@ -1165,7 +1166,7 @@ function runAction(id: ActionId): void {
       return wheelAction();
     case "openFile":
       return openQuickOpen();
-    case "findInFile":
+    case "find":
       return editor.openFind();
     case "followFile":
       return $("follow-btn").click();
@@ -1374,6 +1375,7 @@ function renderQuickOpen(): void {
   const header = (text: string) => {
     const h = document.createElement("div");
     h.className = "qo-group";
+    h.dataset.testid = "pp-switcher-group";
     h.textContent = text;
     return h;
   };
@@ -1396,8 +1398,7 @@ function renderQuickOpen(): void {
       return b;
     });
   // The recent files first, under their own heading, then the rest ("All files" when not filtering).
-  const filtering = $<HTMLInputElement>("qo-input").value.trim() !== "";
-  const grouped: HTMLElement[] = recentCount ? [header("Recent"), ...rows.slice(0, recentCount), ...(rows.length > recentCount ? [header(filtering ? "Other files" : "All files")] : []), ...rows.slice(recentCount)] : rows;
+  const grouped: HTMLElement[] = recentCount ? [header("Recent"), ...rows.slice(0, recentCount), ...(rows.length > recentCount ? [header("All files")] : []), ...rows.slice(recentCount)] : rows;
   list.replaceChildren(...grouped, ...(create ? [createRow()] : []));
   list.querySelectorAll<HTMLElement>(".qo-item")[qoSelected]?.scrollIntoView({ block: "nearest" });
 }
@@ -2002,6 +2003,10 @@ function wireControls(): void {
   editor.onSelect = onSelect;
   // The find bar closed: back to the ask box (at the wheel, the editor keeps it).
   editor.onFindClosed = () => (drive.on ? editor.focus() : askInput.focus({ preventScroll: true }));
+  // Esc in the (read-only) editor gives the focus back to the ask box.
+  editor.view.dom.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !drive.on && !editor.findOpen) askInput.focus({ preventScroll: true });
+  });
 
   // The player's keys win over the ask box's word jumps (Option/Alt+arrows) while the app is focused.
   window.addEventListener(

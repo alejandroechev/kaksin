@@ -368,13 +368,11 @@ describe("clearOfBand: the typed line stays clear of the centred card", () => {
     expect(clearOfBand({ top: 10, bottom: 28 }, { top: 200, bottom: 300 }, 600)).toBe(0);
     expect(clearOfBand({ top: 320, bottom: 338 }, { top: 200, bottom: 300 }, 600)).toBe(0);
   });
-  it("overlapping: the smaller move, above or below the card (with a margin)", () => {
-    // Near the card's top: scroll down so the line sits above it.
+  it("overlapping: just above the card (8 px gap)", () => {
     expect(clearOfBand({ top: 210, bottom: 228 }, { top: 200, bottom: 300 }, 600)).toBe(36);
-    // Near its bottom: scroll up so the line sits below it.
-    expect(clearOfBand({ top: 290, bottom: 308 }, { top: 200, bottom: 300 }, 600)).toBe(-18);
+    expect(clearOfBand({ top: 290, bottom: 308 }, { top: 200, bottom: 300 }, 600)).toBe(116);
   });
-  it("a move that would push the line out of view isn't taken; the other side is", () => {
+  it("no room above: below it", () => {
     expect(clearOfBand({ top: 5, bottom: 23 }, { top: 0, bottom: 300 }, 600)).toBe(-303);
   });
 });

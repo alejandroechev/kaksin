@@ -359,8 +359,8 @@ export function centerCard(p: { question: boolean; subtitle: Subtitle | null; th
 
 /**
  * How far to scroll (px, + is down) so the typed line (its top and bottom in the viewport)
- * clears the centred card's band: the smaller of moving it above or below the card that keeps
- * it in view; 0 when it's already clear (or no move works).
+ * clears the centred card's band: just above the card (a `margin` gap), or below it when
+ * there's no room above; 0 when it's already clear (or neither fits).
  */
 export function clearOfBand(line: { top: number; bottom: number }, band: { top: number; bottom: number }, viewport: number, margin = 8): number {
   if (line.bottom <= band.top || line.top >= band.bottom) return 0;
@@ -369,6 +369,5 @@ export function clearOfBand(line: { top: number; bottom: number }, band: { top: 
   if (line.top - up >= 0) options.push(up);
   const down = line.top - band.bottom - margin;
   if (line.bottom - down <= viewport) options.push(down);
-  if (!options.length) return 0;
-  return options.reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a));
+  return options[0] ?? 0;
 }

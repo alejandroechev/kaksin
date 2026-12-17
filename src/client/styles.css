@@ -2219,7 +2219,7 @@ input[type="range"] {
   transform: translate(-50%, -50%);
   z-index: 6;
   width: min(640px, 86%);
-  background: rgba(17, 17, 27, 0.84);
+  background: rgba(30, 30, 46, 0.88);
   border: 1px solid #45475a;
   border-radius: 12px;
   padding: 12px 20px;
@@ -2241,21 +2241,23 @@ input[type="range"] {
   color: #9aa0b4;
   margin-bottom: 4px;
 }
-/* A sentence keeps the two-line rule (the question, in its own card, never does). */
+/* A sentence is clamped at three lines (the question, in its own card, never is). */
 .say-card .subtitle {
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
   background: none;
   border: 0;
   padding: 0;
   margin: 0;
   width: auto;
-  color: #ffffff;
+  color: #f5f5f5;
   font-size: 16px;
   font-weight: 600;
   line-height: 1.4;
 }
 .say-card[data-role="navigator"] .subtitle,
 .say-card[data-role="navigator"] .sc-head {
-  color: var(--nav);
+  color: #89b4fa;
 }
 /* The thinking card is a little translucent too, so the code shows through. */
 .thinking-card {

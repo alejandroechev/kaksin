@@ -454,7 +454,7 @@ test("the quick switcher puts recent files first (the agent's and mine), kept af
   await expect(page.locator("#subtitle")).toHaveAttribute("data-role", "question", { timeout: 30_000 });
   // The agent worked on fizzbuzz.js: it's the Recent group's first file.
   await page.keyboard.press("ControlOrMeta+KeyP");
-  await expect(page.locator(".qo-group").first()).toHaveText("Recent");
+  await expect(page.getByTestId("pp-switcher-group").first()).toHaveText("Recent");
   await expect(page.locator(".qo-item").first()).toHaveAttribute("data-path", "fizzbuzz.js");
   await expect(page.locator(".qo-item").first()).toHaveAttribute("data-recent", "true");
   await expect(page.locator(".qo-group").nth(1)).toHaveText("All files");
@@ -491,8 +491,9 @@ test("what's said shows in the middle: the agent's sentence (speaker), my messag
   const ws = await freshWorkspace("center");
   await startSession(page, ws, { cps: 25 });
   await expect(page.locator("#say-card")).toBeVisible({ timeout: 20_000 });
-  await expect(page.locator("#say-card")).toHaveAttribute("data-role", "agent");
-  await expect(page.locator("#sc-label")).toHaveText("Agent");
+  await expect(page.getByTestId("pp-speech-card")).toHaveAttribute("data-role", "agent");
+  await expect(page.locator("#sc-label")).toHaveText("Speaking");
+  await expect(page.getByTestId("pp-speech-icon")).toHaveAttribute("data-icon", "speaking");
   await expect(page.locator('#say-card [data-testid="pp-subtitle"][data-role="agent"]')).not.toBeEmpty();
   // No strip at the bottom: the sentence is in the card in the middle of the editor.
   const pos = await page.evaluate(() => {
@@ -520,7 +521,7 @@ test("what's said shows in the middle: the agent's sentence (speaker), my messag
   await expect(status(page)).toHaveText("1× · Idle", { timeout: 40_000 });
   await send(page, "think slowly about the edge cases");
   await expect(page.locator("#thinking-card")).toBeVisible({ timeout: 10_000 });
-  await expect(page.locator("#tc-you")).toHaveText("You: “think slowly about the edge cases”");
+  await expect(page.getByTestId("pp-thinking-you")).toHaveText("You: “think slowly about the edge cases”");
   await expect(page.locator("#say-card")).toBeHidden();
   await expect(page.locator("#transcript")).toContainText("I thought about it", { timeout: 25_000 });
 });
