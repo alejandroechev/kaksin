@@ -1,5 +1,5 @@
 /** Pure view helpers for the focus layout and the player. */
-import { formatClock, formatSpeed, type Chapter, type CommandState } from "../shared/timeline";
+import { formatClock, formatSpeed, type Chapter, type CommandState, type Subtitle } from "../shared/timeline";
 import type { WheelState } from "../shared/wheel";
 import { DEFAULT_SPEED, MAX_SPEED, MIN_SPEED, voiceAt, type AgentStatus, type EditCard } from "../shared/protocol";
 
@@ -331,4 +331,44 @@ export function speedUi(speed: number): { showNormal: boolean; voiceOff: boolean
 /** A stored preference, or (saved before the rename) the same one under the old "pairpilot." prefix. */
 export function readStored(storage: Pick<Storage, "getItem">, key: string): string | null {
   return storage.getItem(key) ?? (key.startsWith("pairspective.") ? storage.getItem(`pairpilot.${key.slice("pairspective.".length)}`) : null);
+}
+
+/**
+ * The quick switcher's rows: with no query, the recent files that still exist (newest
+ * first), then all the others; filtering, recent matches first, each group in match order.
+ */
+export function quickOpenEntries(files: readonly string[], recent: readonly string[], query: string): Array<{ path: string; recent: boolean }> {
+  const have = new Set(files);
+  const rec = [...new Set(recent)].filter((p) => have.has(p));
+  const isRecent = new Set(rec);
+  if (!query.trim()) return [...rec.map((path) => ({ path, recent: true })), ...files.filter((f) => !isRecent.has(f)).map((path) => ({ path, recent: false }))];
+  const matches = quickOpenMatches(files, query);
+  return [...matches.filter((p) => isRecent.has(p)).map((path) => ({ path, recent: true })), ...matches.filter((p) => !isRecent.has(p)).map((path) => ({ path, recent: false }))];
+}
+
+/**
+ * The one card in the middle of the editor: the agent's question, else its sentence, else my
+ * message, else the thinking card. My message while it thinks rides on the thinking card ("You: …").
+ */
+export function centerCard(p: { question: boolean; subtitle: Subtitle | null; thinking: boolean }): { kind: "question" | "agent" | "navigator" | "thinking" | null; you: string | null } {
+  if (p.question) return { kind: "question", you: null };
+  if (p.subtitle?.role === "agent") return { kind: "agent", you: null };
+  if (p.subtitle?.role === "navigator") return p.thinking ? { kind: "thinking", you: p.subtitle.text } : { kind: "navigator", you: null };
+  return { kind: p.thinking ? "thinking" : null, you: null };
+}
+
+/**
+ * How far to scroll (px, + is down) so the typed line (its top and bottom in the viewport)
+ * clears the centred card's band: the smaller of moving it above or below the card that keeps
+ * it in view; 0 when it's already clear (or no move works).
+ */
+export function clearOfBand(line: { top: number; bottom: number }, band: { top: number; bottom: number }, viewport: number, margin = 8): number {
+  if (line.bottom <= band.top || line.top >= band.bottom) return 0;
+  const options: number[] = [];
+  const up = line.bottom - band.top + margin;
+  if (line.top - up >= 0) options.push(up);
+  const down = line.top - band.bottom - margin;
+  if (line.bottom - down <= viewport) options.push(down);
+  if (!options.length) return 0;
+  return options.reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a));
 }

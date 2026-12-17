@@ -2201,3 +2201,73 @@ input[type="range"] {
     transform: rotate(360deg);
   }
 }
+
+/* The quick switcher's groups: Recent first, then the rest. */
+.qo-group {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  padding: 8px 12px 2px;
+}
+
+/* The centred card for what's being said (the agent's sentence, my message): like the thinking card, a little translucent. */
+.say-card {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  transform: translate(-50%, -50%);
+  z-index: 6;
+  width: min(640px, 86%);
+  background: rgba(17, 17, 27, 0.84);
+  border: 1px solid #45475a;
+  border-radius: 12px;
+  padding: 12px 20px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+  text-align: center;
+}
+.say-card[hidden] {
+  display: none;
+}
+.sc-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #9aa0b4;
+  margin-bottom: 4px;
+}
+/* A sentence keeps the two-line rule (the question, in its own card, never does). */
+.say-card .subtitle {
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  width: auto;
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.say-card[data-role="navigator"] .subtitle,
+.say-card[data-role="navigator"] .sc-head {
+  color: var(--nav);
+}
+/* The thinking card is a little translucent too, so the code shows through. */
+.thinking-card {
+  background: rgba(17, 17, 27, 0.86);
+}
+/* My message while the agent thinks: a small quoted line above the card's label. */
+.tc-you {
+  color: var(--nav);
+  font-size: 12.5px;
+  margin-bottom: 4px;
+  max-width: 60ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

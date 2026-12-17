@@ -74,6 +74,7 @@
               <div id="fs-why" class="fs-why"></div>
             </div>
             <div id="thinking-card" class="thinking-card" hidden>
+              <div id="tc-you" class="tc-you" hidden></div>
               <div class="tc-big"><span id="tc-title" class="tc-title">Thinking…</span> <span id="tc-time" class="mono tc-time">0:00</span></div>
               <div id="tc-detail" class="tc-detail mono" hidden></div>
               <div id="tc-after" class="tc-sm"></div>
@@ -84,8 +85,12 @@
               <div class="ac-head"><span id="ac-icon" class="ac-icon" data-testid="pp-question-icon"></span><span id="ac-title" class="ac-title">Needs your input</span><button id="ac-copy" class="chip-btn ac-copy" type="button" data-testid="pp-question-copy" title="Copy the question">Copy</button></div>
               <div id="ac-text" class="ac-text" data-testid="pp-subtitle" data-role="question"></div>
             </div>
+            <!-- What's being said: the agent's sentence, or my message — in the middle, like the thinking card. -->
+            <div id="say-card" class="say-card" hidden>
+              <div class="sc-head"><span id="sc-icon" class="sc-icon"></span><span id="sc-label" class="sc-label"></span></div>
+              <div id="subtitle" class="subtitle" data-testid="pp-subtitle" hidden></div>
+            </div>
             <div id="subtitles" class="subtitles">
-              <div id="subtitle" class="subtitle" hidden></div>
               <div id="sub-chips" class="sub-chips"></div>
             </div>
           </div>

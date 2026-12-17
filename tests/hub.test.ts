@@ -392,3 +392,20 @@ describe("Hub: choosing the workspace", () => {
     expect(ws.of("error").map((e) => e.message)).toEqual([expect.stringMatching(/absolute/), expect.stringMatching(/\.git/)]);
   });
 });
+
+describe("Room: a session's recent files", () => {
+  it("files I open and files the agent works on, newest first; a deleted one dropped; sent to the tabs, in hello, and stored", async () => {
+    const hub = new Hub({ factory: factory([], { busy: true }), workspaceRoot: WS_ROOT });
+    const { room, ws } = await started(hub, "recent");
+    room.broadcast({ type: "editor_open", path: "a.js", content: "" });
+    ws.msg({ type: "recent_file", path: "notes.md" });
+    await waitFor(() => ws.of("recent_files").length >= 2);
+    room.broadcast({ type: "editor_open", path: "b.js", content: "" });
+    room.broadcast({ type: "editor_open", path: "a.js", content: "x" });
+    room.broadcast({ type: "editor_removed", path: "b.js" });
+    expect(ws.of("recent_files").at(-1)!.files).toEqual(["a.js", "notes.md"]);
+    expect(room.toRecord().recentFiles).toEqual(["a.js", "notes.md"]);
+    const again = connect(hub, room.id);
+    expect(again.of("hello")[0]!.recentFiles).toEqual(["a.js", "notes.md"]);
+  });
+});

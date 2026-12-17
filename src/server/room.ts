@@ -1,3 +1,4 @@
+import { dropRecent, MAX_RECENT_FILES, pushRecent } from "../shared/recentFiles";
 import fs from "node:fs/promises";
 import { WebSocket } from "ws";
 import { PauseGate } from "./core/clock";
@@ -61,6 +62,8 @@ export class Room implements UiPort {
   private files: string[] = [];
   private work: WorkFiles = { editing: null, unfinished: [] };
   private liveDoc: { path: string; content: string } | null = null;
+  /** Files opened by the navigator or worked on by the agent, newest first. */
+  private recentFiles: string[] = [];
   /** Each file the driver edited this lifetime, as it was before its first edit (the change marks' baseline after a reload). */
   private baselines = new Map<string, string | null>();
   private filesTimer: NodeJS.Timeout | undefined;
@@ -91,6 +94,7 @@ export class Room implements UiPort {
       this.seq = this.transcriptLog.reduce((m, e) => Math.max(m, e.id), 0);
       this.work = s.work;
       this.files = s.files ?? [];
+      this.recentFiles = Array.isArray(s.recentFiles) ? s.recentFiles.filter((p): p is string => typeof p === "string").slice(0, MAX_RECENT_FILES) : [];
       this.storedResume = s.resume;
     }
     const pendingNotice = s?.wheelNotice;
@@ -233,6 +237,7 @@ export class Room implements UiPort {
       paused: this.gate.paused,
       resumed: this.resumedFromStore && !this.live,
       baselines: Object.fromEntries(this.baselines),
+      recentFiles: this.recentFiles,
     });
     this.send(ws, this.wheelFrame(ws));
   }
@@ -316,6 +321,9 @@ export class Room implements UiPort {
         }
         break;
       }
+      case "recent_file":
+        if (typeof msg.path === "string" && msg.path.length > 0 && msg.path.length <= 1000) this.setRecent(pushRecent(this.recentFiles, msg.path));
+        break;
       case "open_file": {
         let content: string | null = null;
         try {
@@ -478,8 +486,18 @@ export class Room implements UiPort {
     }, 150);
   }
 
+  /** The session's recent files: told to its tabs and stored. */
+  private setRecent(next: string[]): void {
+    if (next.length === this.recentFiles.length && next.every((p, i) => p === this.recentFiles[i])) return;
+    this.recentFiles = next;
+    this.broadcast({ type: "recent_files", files: next });
+    this.persist();
+  }
+
   private track(msg: ServerMessage): void {
     const d = this.liveDoc;
+    if (msg.type === "editor_open" || msg.type === "wheel_saved") this.setRecent(pushRecent(this.recentFiles, msg.path));
+    else if (msg.type === "editor_removed") this.setRecent(dropRecent(this.recentFiles, msg.path));
     switch (msg.type) {
       case "work_files":
         this.work = { editing: msg.editing, unfinished: msg.unfinished };
@@ -547,6 +565,7 @@ export class Room implements UiPort {
       settings: this.settings,
       ...(resume ? { resume } : {}),
       ...(this.wheel.pendingNotice ? { wheelNotice: this.wheel.pendingNotice } : {}),
+      ...(this.recentFiles.length ? { recentFiles: this.recentFiles } : {}),
     };
   }
 

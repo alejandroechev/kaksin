@@ -1,11 +1,12 @@
-import { EditorState, StateEffect, StateField, Compartment, type Extension, RangeSetBuilder } from "@codemirror/state";
-import { Decoration, EditorView, WidgetType, lineNumbers, highlightActiveLineGutter, drawSelection, type DecorationSet } from "@codemirror/view";
+import { EditorState, StateEffect, StateField, Compartment, Prec, type Extension, RangeSetBuilder } from "@codemirror/state";
+import { Decoration, EditorView, WidgetType, keymap, lineNumbers, highlightActiveLineGutter, drawSelection, type DecorationSet } from "@codemirror/view";
+import { closeSearchPanel, openSearchPanel, search, searchPanelOpen } from "@codemirror/search";
 import { syntaxHighlighting, defaultHighlightStyle, bracketMatching, foldGutter } from "@codemirror/language";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { minimalEdit } from "./minimalEdit";
 import { changeMarks, targetLines, setChangeMarks, setFlashLine, setTargetLines, setTypingLine, type ChangeView } from "./changeMarks";
 import type { ChangeHunk } from "../shared/changes";
-import { scrollOnShow } from "./view";
+import { clearOfBand, scrollOnShow } from "./view";
 import { javascript } from "@codemirror/lang-javascript";
 import { python } from "@codemirror/lang-python";
 import { markdown } from "@codemirror/lang-markdown";
@@ -125,7 +126,11 @@ export class CodeEditor {
   onUserEdit: ((text: string) => void) | undefined;
   path: string | null = null;
   obscuredBottom = 0;
+  /** The card in the middle of the editor (px from the top of the editor's viewport): the typed line is kept clear of it. */
+  obscuredBand: { top: number; bottom: number } | null = null;
   onSelect: ((sel: EditorSelection) => void) | undefined;
+  /** The find bar closed (Esc, its ×). */
+  onFindClosed: (() => void) | undefined;
   /** I scrolled the editor by hand (wheel, touch, the scrollbar, scrolling keys); never a programmatic scroll. */
   onUserScroll: (() => void) | undefined;
   /** Each file's last scroll position, restored when it comes back into view without following. */
@@ -162,6 +167,12 @@ export class CodeEditor {
       typingLine,
       changeMarks(),
       EditorView.scrollMargins.of(() => ({ bottom: this.obscuredBottom })),
+      // Find in file: CodeMirror's search panel (it works read-only too); Esc closes it.
+      search({ top: true }),
+      Prec.highest(keymap.of([{ key: "Escape", scope: "editor search-panel", run: (v) => searchPanelOpen(v.state) && closeSearchPanel(v) }])),
+      EditorView.updateListener.of((u) => {
+        if (searchPanelOpen(u.startState) && !searchPanelOpen(u.state)) this.onFindClosed?.();
+      }),
       EditorView.updateListener.of((u) => {
         if (u.docChanged && !this.applying) this.onUserEdit?.(u.state.doc.toString());
       }),
@@ -200,6 +211,15 @@ export class CodeEditor {
   /** Puts the caret in the editor (at the wheel). */
   focus(): void {
     this.view.focus();
+  }
+
+  /** Opens the find bar (or focuses it), with the selection as the query. */
+  openFind(): void {
+    openSearchPanel(this.view);
+  }
+
+  get findOpen(): boolean {
+    return searchPanelOpen(this.view.state);
   }
 
   get text(): string {
@@ -321,8 +341,31 @@ export class CodeEditor {
       if (h) effects.push(EditorView.scrollIntoView(h.from, { y: "center" }));
       else effects.push(EditorView.scrollIntoView(c!, { y: "nearest", yMargin: 24 }));
     }
+    const scrolled = scrollTo !== null && scrollTo !== this.scrolledTo;
     this.scrolledTo = scrollTo;
     if (effects.length) this.view.dispatch({ effects });
+    // Following the caret: once scrolled to it, move it out from under the card in the middle.
+    if (scrolled && !h && c !== null && this.obscuredBand) requestAnimationFrame(() => this.clearCaret());
+  }
+
+  /** Scrolls the driver's caret clear of {@link obscuredBand} (above or below the card, whichever is nearer). */
+  private clearCaret(): void {
+    const band = this.obscuredBand;
+    if (!band) return;
+    this.view.requestMeasure({
+      key: "clear-caret",
+      read: (v) => {
+        const caret = v.state.field(agentMarks).caret;
+        if (caret === null) return 0;
+        const at = v.coordsAtPos(Math.min(caret, v.state.doc.length));
+        if (!at) return 0;
+        const box = v.scrollDOM.getBoundingClientRect();
+        return clearOfBand({ top: at.top - box.top, bottom: at.bottom - box.top }, band, box.height - this.obscuredBottom);
+      },
+      write: (delta, v) => {
+        if (delta) v.scrollDOM.scrollTop += delta;
+      },
+    });
   }
 
   /** Where the editor last scrolled to follow the driver (so it scrolls again only when that moves). */

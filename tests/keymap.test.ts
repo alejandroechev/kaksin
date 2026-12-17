@@ -17,6 +17,10 @@ describe("the keymap", () => {
     expect(mac.wheel).toEqual({ code: "KeyH", alt: true });
     expect(mac.openFile).toEqual({ code: "KeyP", meta: true });
     expect(keymap({}, false).openFile).toEqual({ code: "KeyP", ctrl: true });
+    expect(mac.findInFile).toEqual({ code: "KeyF", meta: true });
+    expect(keymap({}, false).findInFile).toEqual({ code: "KeyF", ctrl: true });
+    expect(actionSpec("findInFile")).toMatchObject({ label: "Find in file", group: "Editor" });
+    expect(actionSpec("findInFile").playback).toBeFalsy();
     // The new actions are Shift+Option (the Workstreams tile's keys); the panes' Settings and Shortcuts stay Option.
     const more = { followFile: "KeyF", followScroll: "KeyS", marks: "KeyM", baseline: "KeyB", mute: "KeyV", paneChanges: "KeyD", paneChat: "KeyT", paneTools: "KeyR", removeChip: "KeyK", focusAsk: "KeyA", focusEditor: "KeyW" } as const;
     for (const [id, code] of Object.entries(more)) expect(mac[id as keyof typeof mac]).toEqual({ code, alt: true, shift: true });

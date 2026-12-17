@@ -19,6 +19,9 @@ import {
   openableFiles,
   playerStatus,
   quickOpenMatches,
+  quickOpenEntries,
+  centerCard,
+  clearOfBand,
   RateSync,
   readPane,
   resumedTabs,
@@ -323,5 +326,55 @@ describe("readStored: a key saved before the rename", () => {
     expect(readStored(s, "pairspective.pane")).toBe("chat");
     expect(readStored(s, "pairspective.voice")).toBe("new");
     expect(readStored(s, "pairspective.none")).toBeNull();
+  });
+});
+
+describe("the quick switcher's recent files", () => {
+  const files = ["a.js", "b.js", "lib/c.js", "test/a.test.js"];
+  it("with no query: the recent ones that still exist first (in their order), then the rest", () => {
+    expect(quickOpenEntries(files, ["lib/c.js", "gone.js", "a.js"], "")).toEqual([
+      { path: "lib/c.js", recent: true },
+      { path: "a.js", recent: true },
+      { path: "b.js", recent: false },
+      { path: "test/a.test.js", recent: false },
+    ]);
+  });
+  it("filtering: recent matches rank first, each group in match order", () => {
+    expect(quickOpenEntries(files, ["test/a.test.js"], "a").map((e) => [e.path, e.recent])).toEqual([
+      ["test/a.test.js", true],
+      ["a.js", false],
+    ]);
+    expect(quickOpenEntries(files, [], "zzz")).toEqual([]);
+  });
+});
+
+describe("the centred card: one at a time", () => {
+  const agent = { role: "agent" as const, text: "Typing the loop." };
+  const me = { role: "navigator" as const, text: "why a loop?" };
+  it("question > the agent's sentence > my message > thinking", () => {
+    expect(centerCard({ question: true, subtitle: agent, thinking: true })).toEqual({ kind: "question", you: null });
+    expect(centerCard({ question: false, subtitle: agent, thinking: true })).toEqual({ kind: "agent", you: null });
+    expect(centerCard({ question: false, subtitle: null, thinking: true })).toEqual({ kind: "thinking", you: null });
+    expect(centerCard({ question: false, subtitle: me, thinking: false })).toEqual({ kind: "navigator", you: null });
+    expect(centerCard({ question: false, subtitle: null, thinking: false })).toEqual({ kind: null, you: null });
+  });
+  it("my message while it thinks: the thinking card, with my words quoted on it", () => {
+    expect(centerCard({ question: false, subtitle: me, thinking: true })).toEqual({ kind: "thinking", you: "why a loop?" });
+  });
+});
+
+describe("clearOfBand: the typed line stays clear of the centred card", () => {
+  it("no overlap: no scroll", () => {
+    expect(clearOfBand({ top: 10, bottom: 28 }, { top: 200, bottom: 300 }, 600)).toBe(0);
+    expect(clearOfBand({ top: 320, bottom: 338 }, { top: 200, bottom: 300 }, 600)).toBe(0);
+  });
+  it("overlapping: the smaller move, above or below the card (with a margin)", () => {
+    // Near the card's top: scroll down so the line sits above it.
+    expect(clearOfBand({ top: 210, bottom: 228 }, { top: 200, bottom: 300 }, 600)).toBe(36);
+    // Near its bottom: scroll up so the line sits below it.
+    expect(clearOfBand({ top: 290, bottom: 308 }, { top: 200, bottom: 300 }, 600)).toBe(-18);
+  });
+  it("a move that would push the line out of view isn't taken; the other side is", () => {
+    expect(clearOfBand({ top: 5, bottom: 23 }, { top: 0, bottom: 300 }, 600)).toBe(-303);
   });
 });

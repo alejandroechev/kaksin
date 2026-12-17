@@ -118,6 +118,8 @@ export type ClientMessage =
    */
   | { type: "hold"; hold: boolean; rewind?: number }
   | { type: "open_file"; path: string }
+  /** I opened a file (the quick switcher, at the wheel): it goes to the front of the session's recent files. */
+  | { type: "recent_file"; path: string }
   /**
    * Whether this tab may speak: only a focused, visible tab does; the others show
    * subtitles only (so two sessions never talk over each other).
@@ -160,7 +162,11 @@ export type ServerMessage =
       resumed: boolean;
       /** Each file the driver edited this session, as it was before its first edit (null: it did not exist). */
       baselines?: Record<string, string | null>;
+      /** The session's recent files (opened by me or worked on by the agent), newest first. */
+      recentFiles?: string[];
     }
+  /** The session's recent files changed. */
+  | { type: "recent_files"; files: string[] }
   /** The stored sessions, newest activity first (the sessions home and the switcher). */
   | { type: "sessions"; sessions: SessionSummary[] }
   /** This tab's session was deleted (from another tab). */

@@ -31,11 +31,12 @@ import {
   lastActionLabel,
   openableFiles,
   playerStatus,
-  quickOpenMatches,
+  quickOpenEntries,
   RateSync,
   readPane,
   resumedTabs,
   thinkingCard,
+  centerCard,
   speedUi,
   readStored,
   togglePane,
@@ -86,6 +87,8 @@ const state = {
   followScroll: readToggle(readStored(localStorage, FOLLOW_SCROLL_KEY)),
   /** Tabs I opened. */
   opened: [] as string[],
+  /** The session's recent files (the quick switcher's Recent), newest first. */
+  recent: [] as string[],
   /** A file I'm looking at instead of the driver's; null: the driver's. */
   viewPath: null as string | null,
   lastAgentPath: null as string | null,
@@ -571,12 +574,18 @@ function render(): void {
     setText($("fs-why"), overlay.why ? `“${overlay.why}”` : "");
   }
 
-  // Thinking: a centred card over the dimmed editor, with a timer.
-  // While the navigator drives the agent is held, not thinking.
-  const thinking = overlay || drive.state === "navigator" ? null : thinkingCard({ status: state.status, behind: v.behind, since: state.thinkingSince, now: performance.now(), lastAction: state.lastAction, reasoning: state.reasoning, activity: state.activity && v.tool && v.tool.result === null && v.tool.label === state.activity.text ? { ...state.activity, detail: v.tool.args } : state.activity });
+  // One card in the middle at a time: the question, the agent's sentence, my message, thinking (centerCard).
+  // While the navigator drives the agent is held, not thinking; and silent: no subtitles.
+  const question = v.subtitle?.role === "question" && !drive.on ? v.subtitle.text : null;
+  const said = drive.on || v.subtitle?.role === "question" ? null : v.subtitle;
+  const thinkingNow = overlay || drive.state === "navigator" ? null : thinkingCard({ status: state.status, behind: v.behind, since: state.thinkingSince, now: performance.now(), lastAction: state.lastAction, reasoning: state.reasoning, activity: state.activity && v.tool && v.tool.result === null && v.tool.label === state.activity.text ? { ...state.activity, detail: v.tool.args } : state.activity });
+  const center = centerCard({ question: question !== null, subtitle: said, thinking: !!thinkingNow });
+  const thinking = center.kind === "thinking" ? thinkingNow : null;
   $("thinking-card").hidden = !thinking;
   $("topline").hidden = !thinking;
   $("editor-area").classList.toggle("thinking", !!thinking);
+  $("tc-you").hidden = !center.you;
+  setText($("tc-you"), center.you ? `You: “${center.you}”` : "");
   if (thinking) {
     setText($("tc-title"), thinking.title);
     setText($("tc-detail"), thinking.detail);
@@ -589,24 +598,39 @@ function render(): void {
     $("tc-still").hidden = !thinking.still;
   }
 
-  // Subtitles and tool chips.
+  // The agent's question (it needs you), the agent's sentence or my message, and the tool chips.
   const sub = $("subtitle");
-  // The agent's question is a centred card (it needs you), not a subtitle.
-  const question = v.subtitle?.role === "question" && !drive.on ? v.subtitle.text : null;
-  $("ask-card").hidden = question === null;
+  $("ask-card").hidden = center.kind !== "question";
   if (question !== null && $("ac-text").dataset.text !== question) {
     $("ac-text").dataset.text = question;
     setText($("ac-text"), question);
     $("ac-copy").textContent = "Copy";
   }
   $("ac-text").style.maxHeight = `${Math.round($("editor").clientHeight * 0.4)}px`;
-  // At the wheel the agent is silent: no subtitles.
-  sub.hidden = !v.subtitle || drive.on || question !== null;
+  const saying = center.kind === "agent" || center.kind === "navigator" ? said : null;
+  $("say-card").hidden = !saying;
+  sub.hidden = !saying;
   $("sub-chips").hidden = drive.on;
+  // The last subtitle's role and words stay on it even when another card shows (the question's included), as before.
   if (v.subtitle) {
     sub.dataset.role = v.subtitle.role;
     setText(sub, v.subtitle.text);
   }
+  if (saying) {
+    const card = $("say-card");
+    if (card.dataset.role !== saying.role) {
+      card.dataset.role = saying.role;
+      $("sc-icon").innerHTML = icon(saying.role === "agent" ? "speaker-wave" : "user", 14);
+      setText($("sc-label"), saying.role === "agent" ? "Agent" : "You");
+    }
+  }
+  // The line being typed stays clear of the card in the middle.
+  const mid = [$("say-card"), $("thinking-card"), $("ask-card")].find((el) => !el.hidden);
+  if (mid) {
+    const box = mid.getBoundingClientRect();
+    const sc = editor.view.scrollDOM.getBoundingClientRect();
+    editor.obscuredBand = { top: box.top - sc.top, bottom: box.bottom - sc.top };
+  } else editor.obscuredBand = null;
   const chipsKey = JSON.stringify([v.command ? [commandChipText(v.command), v.command.code, v.command.changed] : null, v.tool ? [v.tool.id, v.tool.result] : null]);
   const subChips = $("sub-chips");
   if (subChips.dataset.key !== chipsKey) {
@@ -866,6 +890,7 @@ function changeCursor(): number {
 }
 
 function openFile(path: string): void {
+  send({ type: "recent_file", path });
   if (drive.on) {
     driveTo(path);
     closeMenu();
@@ -1140,6 +1165,8 @@ function runAction(id: ActionId): void {
       return wheelAction();
     case "openFile":
       return openQuickOpen();
+    case "findInFile":
+      return editor.openFind();
     case "followFile":
       return $("follow-btn").click();
     case "followScroll":
@@ -1289,9 +1316,13 @@ function closeMenu(): void {
 
 // ---------- the quick file switcher (⌘P / Ctrl+P) ----------
 let qoSelected = 0;
+/** The switcher's rows: recent files first (see quickOpenEntries). */
+function qoEntries(): Array<{ path: string; recent: boolean }> {
+  const files = openableFiles(state.files, [...player.paths(), ...state.opened, ...(drive.on ? drive.drafts.paths() : [])], state.work.editing, state.work.unfinished).map((f) => f.path);
+  return quickOpenEntries(files, state.recent, $<HTMLInputElement>("qo-input").value);
+}
 function qoMatches(): string[] {
-  const files = openableFiles(state.files, [...player.paths(), ...state.opened], state.work.editing, state.work.unfinished).map((f) => f.path);
-  return quickOpenMatches(files, $<HTMLInputElement>("qo-input").value);
+  return qoEntries().map((e) => e.path);
 }
 
 function openQuickOpen(): void {
@@ -1317,7 +1348,8 @@ function qoCreate(): string | null {
 }
 
 function renderQuickOpen(): void {
-  const matches = qoMatches();
+  const entries = qoEntries();
+  const matches = entries.map((e) => e.path);
   const create = qoCreate();
   qoSelected = Math.max(0, Math.min(qoSelected, matches.length - (create ? 0 : 1)));
   const list = $("qo-list");
@@ -1339,8 +1371,14 @@ function renderQuickOpen(): void {
     else list.innerHTML = '<div class="qo-empty">No matching files</div>';
     return;
   }
-  list.replaceChildren(
-    ...matches.slice(0, 200).map((path, i) => {
+  const header = (text: string) => {
+    const h = document.createElement("div");
+    h.className = "qo-group";
+    h.textContent = text;
+    return h;
+  };
+  const recentCount = entries.filter((e) => e.recent).length;
+  const rows = matches.slice(0, 200).map((path, i) => {
       const b = document.createElement("button");
       b.type = "button";
       b.className = `qo-item${i === qoSelected ? " selected" : ""}`;
@@ -1350,15 +1388,18 @@ function renderQuickOpen(): void {
       const marker = fileMarker(path, state.work.editing, state.work.unfinished);
       b.innerHTML = icon(marker === "typing" ? "pencil" : marker === "unfinished" ? "exclamation-triangle" : "document", 13);
       b.append(path);
+      if (entries[i]!.recent) b.dataset.recent = "true";
       b.onclick = () => {
         closeQuickOpen();
         openFile(path);
       };
       return b;
-    }),
-    ...(create ? [createRow()] : []),
-  );
-  (list.children[qoSelected] as HTMLElement | undefined)?.scrollIntoView({ block: "nearest" });
+    });
+  // The recent files first, under their own heading, then the rest ("All files" when not filtering).
+  const filtering = $<HTMLInputElement>("qo-input").value.trim() !== "";
+  const grouped: HTMLElement[] = recentCount ? [header("Recent"), ...rows.slice(0, recentCount), ...(rows.length > recentCount ? [header(filtering ? "Other files" : "All files")] : []), ...rows.slice(recentCount)] : rows;
+  list.replaceChildren(...grouped, ...(create ? [createRow()] : []));
+  list.querySelectorAll<HTMLElement>(".qo-item")[qoSelected]?.scrollIntoView({ block: "nearest" });
 }
 
 function renderMenu(): void {
@@ -1555,6 +1596,7 @@ function handle(msg: ServerMessage): void {
       state.status = msg.status;
       state.thinkingSince = performance.now();
       state.files = msg.files;
+      state.recent = msg.recentFiles ?? [];
       state.work = msg.work;
       state.defaultModel = msg.defaultModel;
       if (!state.models.length) state.models = [{ id: msg.defaultModel, name: msg.defaultModel }];
@@ -1682,6 +1724,10 @@ function handle(msg: ServerMessage): void {
       break;
     case "work_files":
       state.work = { editing: msg.editing, unfinished: msg.unfinished };
+      break;
+    case "recent_files":
+      state.recent = msg.files;
+      if (!$("quick-open").hidden) renderQuickOpen();
       break;
     case "file_content":
       if (drive.loading.has(msg.path)) {
@@ -1954,6 +2000,8 @@ function wireControls(): void {
     else submitAsk();
   });
   editor.onSelect = onSelect;
+  // The find bar closed: back to the ask box (at the wheel, the editor keeps it).
+  editor.onFindClosed = () => (drive.on ? editor.focus() : askInput.focus({ preventScroll: true }));
 
   // The player's keys win over the ask box's word jumps (Option/Alt+arrows) while the app is focused.
   window.addEventListener(
@@ -1984,7 +2032,7 @@ function wireControls(): void {
   document.addEventListener("mouseup", (e) => {
     if (onStartScreen()) return;
     const t = e.target as HTMLElement;
-    if (t.closest("input, select, textarea, [data-keep-focus]")) return;
+    if (t.closest("input, select, textarea, [data-keep-focus], .cm-search")) return;
     // At the wheel, the editor keeps the focus: that's where they type.
     if (drive.on && t.closest("#editor")) return;
     askInput.focus({ preventScroll: true });

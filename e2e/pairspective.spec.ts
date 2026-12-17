@@ -448,6 +448,83 @@ test("the quick switcher (⌘P / Ctrl+P) opens workspace files; Follow returns t
   await expect.poll(async () => (await editorText(page)).length, { timeout: 10_000 }).toBeGreaterThan(before);
 });
 
+test("the quick switcher puts recent files first (the agent's and mine), kept after a reload; ⌘F finds in the file", async ({ page }) => {
+  const ws = await freshWorkspace("recent");
+  await startSession(page, ws, { cps: 80 });
+  await expect(page.locator("#subtitle")).toHaveAttribute("data-role", "question", { timeout: 30_000 });
+  // The agent worked on fizzbuzz.js: it's the Recent group's first file.
+  await page.keyboard.press("ControlOrMeta+KeyP");
+  await expect(page.locator(".qo-group").first()).toHaveText("Recent");
+  await expect(page.locator(".qo-item").first()).toHaveAttribute("data-path", "fizzbuzz.js");
+  await expect(page.locator(".qo-item").first()).toHaveAttribute("data-recent", "true");
+  await expect(page.locator(".qo-group").nth(1)).toHaveText("All files");
+  // I open package.json: now it's first.
+  await page.locator("#qo-input").fill("pkg");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#fh-path")).toHaveText("package.json");
+  await page.reload();
+  await expect(page.locator("#ask-input")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+KeyP");
+  await expect(page.locator(".qo-item[data-recent]")).toHaveCount(2);
+  await expect(page.locator(".qo-item").first()).toHaveAttribute("data-path", "package.json");
+  await expect(page.locator(".qo-item").nth(1)).toHaveAttribute("data-path", "fizzbuzz.js");
+  // Filtering: a recent match ranks first.
+  await page.locator("#qo-input").fill("js");
+  await expect(page.locator(".qo-item").first()).toHaveAttribute("data-path", "package.json");
+  await page.locator("#qo-input").fill("fizz");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#fh-path")).toHaveText("fizzbuzz.js");
+
+  // Find in file: ⌘F (Ctrl+F) opens CodeMirror's find bar, Enter goes to the next match, Esc closes and gives the ask box back.
+  await page.keyboard.press("ControlOrMeta+KeyF");
+  await expect(page.locator(".cm-search")).toBeVisible();
+  await expect(page.locator(".cm-search input[name=search]")).toBeFocused();
+  await page.keyboard.type("Buzz");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".cm-searchMatch-selected")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".cm-search")).toHaveCount(0);
+  await expect(page.locator("#ask-input")).toBeFocused();
+});
+
+test("what's said shows in the middle: the agent's sentence (speaker), my message (You), and my message on the thinking card", async ({ page }) => {
+  const ws = await freshWorkspace("center");
+  await startSession(page, ws, { cps: 25 });
+  await expect(page.locator("#say-card")).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator("#say-card")).toHaveAttribute("data-role", "agent");
+  await expect(page.locator("#sc-label")).toHaveText("Agent");
+  await expect(page.locator('#say-card [data-testid="pp-subtitle"][data-role="agent"]')).not.toBeEmpty();
+  // No strip at the bottom: the sentence is in the card in the middle of the editor.
+  const pos = await page.evaluate(() => {
+    const c = document.getElementById("say-card")!.getBoundingClientRect();
+    const e = document.getElementById("editor")!.getBoundingClientRect();
+    return { cy: c.top + c.height / 2, ey: e.top + e.height / 2, eh: e.height };
+  });
+  expect(Math.abs(pos.cy - pos.ey)).toBeLessThan(pos.eh * 0.12);
+  // While it types, the line being typed is never under the card.
+  const clear = async () =>
+    page.evaluate(() => {
+      const card = ["say-card", "thinking-card", "ask-card"].map((id) => document.getElementById(id)!).find((el) => !el.hidden);
+      const caret = document.querySelector(".pp-agent-caret");
+      if (!card || !caret) return true;
+      const a = caret.getBoundingClientRect();
+      const b = card.getBoundingClientRect();
+      return a.bottom <= b.top + 1 || a.top >= b.bottom - 1;
+    });
+  for (let i = 0; i < 8; i++) {
+    expect(await clear()).toBe(true);
+    await page.waitForTimeout(400);
+  }
+  await expect(page.locator("#subtitle")).toHaveAttribute("data-role", "question", { timeout: 40_000 });
+  await send(page, "skip the runner");
+  await expect(status(page)).toHaveText("1× · Idle", { timeout: 40_000 });
+  await send(page, "think slowly about the edge cases");
+  await expect(page.locator("#thinking-card")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator("#tc-you")).toHaveText("You: “think slowly about the edge cases”");
+  await expect(page.locator("#say-card")).toBeHidden();
+  await expect(page.locator("#transcript")).toContainText("I thought about it", { timeout: 25_000 });
+});
+
 test("narrow window: an open pane overlays the editor instead of narrowing it", async ({ page }) => {
   await page.setViewportSize({ width: 700, height: 700 });
   const ws = await freshWorkspace("narrow");

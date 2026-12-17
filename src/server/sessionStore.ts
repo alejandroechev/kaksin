@@ -27,6 +27,8 @@ export interface StoredSession {
   settings: Settings;
   /** What the backend needs to continue the conversation (a session id, or the history). */
   resume?: { kind: AgentKind; handle: unknown };
+  /** Files opened by the navigator or worked on by the agent, newest first (the quick switcher's Recent). */
+  recentFiles?: string[];
   /** The navigator was driving when Pairspective stopped: what they changed, told to the agent when it resumes. */
   wheelNotice?: string;
 }
