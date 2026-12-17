@@ -49,6 +49,7 @@ import { chipLabel, type SelectionChip } from "../shared/context";
 import { attributeHunks, changeCounts, lineAuthors, nextChange, prevChange, type ChangeHunk } from "../shared/changes";
 import { formatClock, formatSpeed, type TimelineMarker } from "../shared/timeline";
 import { lfOffset, rawSlice, toLf } from "../shared/eol";
+import { WorkspacePicker } from "./workspacePicker";
 import { DEFAULT_CHANGE_PAUSE_MS, DEFAULT_EDIT_PAUSE_MS, type AgentStatus, type ClientMessage, type ModelInfo, type ServerMessage, type Settings, type TranscriptEntry } from "../shared/protocol";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -247,6 +248,9 @@ const startAgent = new AgentSetup($("start-agent"), {
   // Until a choice is saved the model list is the previous backend's (the Agent step has its own model field); the demo has none.
   onState: (s) => ($("start-model-field").hidden = s.firstRun || s.current.agent === "fake"),
 });
+
+// The start screen's workspace chooser (a folder, a new one, or a new git worktree).
+const picker = new WorkspacePicker($("workspace-picker"), () => $<HTMLTextAreaElement>("task").value);
 
 // The sessions home: the first screen when sessions exist.
 const home = new SessionsHome($("home"), {
@@ -1470,6 +1474,7 @@ function renderModels(): void {
 /** The server's settings (on hello, and each change from any tab of this session). */
 function applySettings(settings: Extract<ServerMessage, { type: "settings" }>["settings"]): void {
   state.speed = baseSpeed(settings.speed);
+  picker.setRecent(settings.recentWorkspaces);
   $<HTMLInputElement>("speed").value = String(state.speed);
   setText($("speed-label"), `${state.speed} chars/s`);
   state.muted = settings.muted || !speaker.supported;
@@ -1554,7 +1559,7 @@ function handle(msg: ServerMessage): void {
       state.defaultModel = msg.defaultModel;
       if (!state.models.length) state.models = [{ id: msg.defaultModel, name: msg.defaultModel }];
       renderModels();
-      $("workspace-input").setAttribute("placeholder", `${msg.defaultWorkspace} (new folder)`);
+      picker.placeholder = `${msg.defaultWorkspace} (new folder)`;
       applySettings(msg.settings);
       player.seedBaselines(msg.baselines);
       transcriptEl.replaceChildren();
@@ -1568,7 +1573,7 @@ function handle(msg: ServerMessage): void {
         state.live = !msg.resumed;
         state.workspace = msg.session.workspace;
         if (location.pathname !== `/s/${msg.session.id}`) history.replaceState(null, "", `/s/${encodeURIComponent(msg.session.id)}`);
-        setText($("workspace-path"), msg.session.workspaceLabel);
+        setText($("workspace-path"), msg.session.branch ? `${msg.session.workspaceLabel} (branch ${msg.session.branch})` : msg.session.workspaceLabel);
         $("workspace-path").title = msg.session.workspace;
         $("start-screen").hidden = true;
         home.show(false);
@@ -1647,7 +1652,7 @@ function handle(msg: ServerMessage): void {
       state.collapsed.clear();
       renderChips();
       player.reset();
-      setText($("workspace-path"), msg.session.workspaceLabel);
+      setText($("workspace-path"), msg.session.branch ? `${msg.session.workspaceLabel} (branch ${msg.session.branch})` : msg.session.workspaceLabel);
       $("workspace-path").title = msg.session.workspace;
       $<HTMLSelectElement>("model-select").value = msg.session.model;
       transcriptEl.replaceChildren();
@@ -1999,6 +2004,7 @@ function wireControls(): void {
   // Back / forward between the home and a session: load that page.
   window.addEventListener("popstate", () => location.reload());
 
+  $("task").addEventListener("input", () => picker.taskChanged());
   $("start-btn").onclick = async () => {
     const task = $<HTMLTextAreaElement>("task").value.trim();
     if (!task) {
@@ -2009,7 +2015,8 @@ function wireControls(): void {
     $("start-error").hidden = true;
     $<HTMLButtonElement>("start-btn").disabled = true;
     let model = $<HTMLSelectElement>("start-model").value || undefined;
-    // First run: the pre-selected agent becomes the choice (the server switches before the session starts).
+    // First run: the detected (or pre-selected) agent becomes the choice (the server switches before the session starts).
+    await startAgent.whenLoaded();
     if (startAgent.pendingFirstRun) {
       if (!(await startAgent.save())) {
         $<HTMLButtonElement>("start-btn").disabled = false;
@@ -2020,7 +2027,7 @@ function wireControls(): void {
       // The model list still shows the previous backend's models: use the new one's default.
       model = startAgent.currentModel || undefined;
     }
-    send({ type: "start", task, workspace: $<HTMLInputElement>("workspace-input").value.trim() || undefined, model });
+    send({ type: "start", task, ...picker.value(), model });
   };
 
   // Layout: an open pane overlays the editor in a narrow window; the caret stays above the subtitles.

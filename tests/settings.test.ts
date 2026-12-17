@@ -81,3 +81,13 @@ describe("the shortcuts are a global setting (overrides only)", () => {
     expect(s.shortcuts).toEqual({});
   });
 });
+
+describe("the recent workspaces (global)", () => {
+  it("absolute paths only, no repeats, at most 8", () => {
+    const s = defaultSettings();
+    applySettings(s, { recentWorkspaces: ["/a", "relative", "/b", "/a", 3, "/c", "/d", "/e", "/f", "/g", "/h", "/i"] });
+    expect(s.recentWorkspaces).toEqual(["/a", "/b", "/c", "/d", "/e", "/f", "/g", "/h"]);
+    applySettings(s, { recentWorkspaces: "nope" });
+    expect(s.recentWorkspaces).toHaveLength(8);
+  });
+});

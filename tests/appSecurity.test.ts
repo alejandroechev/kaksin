@@ -94,6 +94,20 @@ describe("only this page (or a script with the local token) drives Pairspective 
     expect((await request(`${a.url}/api/health`)).status).toBe(200);
   });
 
+  it("the folder browser needs the token and this origin; changes must be JSON", async () => {
+    const a = await serve();
+    const tok = { "x-pairspective-token": a.token };
+    const list = `${a.url}/api/fs/list?path=${encodeURIComponent(ROOT)}`;
+    expect((await request(list)).status).toBe(403);
+    expect((await request(list, { headers: { ...tok, origin: "https://evil.example" } })).status).toBe(403);
+    expect((await request(list, { headers: { ...tok, host: `evil.example:${new URL(a.url).port}` } })).status).toBe(403);
+    expect((await request(list, { headers: tok })).status).toBe(200);
+    const mkdir = { method: "POST", body: JSON.stringify({ parent: ROOT, name: "x", git: false }) };
+    expect((await request(`${a.url}/api/fs/mkdir`, { ...mkdir, headers: { "content-type": "application/json" } })).status).toBe(403);
+    expect((await request(`${a.url}/api/fs/mkdir`, { ...mkdir, headers: { ...tok, "content-type": "text/plain" } })).status).toBe(403);
+    await expect(fs.stat(path.join(ROOT, "x"))).rejects.toThrow();
+  });
+
   it("the old header (x-pairpilot-token) is still accepted, for scripts written before the rename", async () => {
     const a = await serve();
     expect((await request(`${a.url}/api/sessions`, { headers: { "x-pairpilot-token": a.token } })).status).toBe(200);

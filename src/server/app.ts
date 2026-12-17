@@ -1,6 +1,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
@@ -8,6 +9,7 @@ import { Hub, type HubOptions } from "./hub";
 import type { AgentService } from "./agent/service";
 import { isAgentKind, isProviderFor, type AgentChoice } from "../shared/agents";
 import { cleanTitle, isSessionId } from "../shared/sessions";
+import { createFolder, listFolder, worktreeDefaults, WorkspaceError } from "./workspaces";
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -99,7 +101,7 @@ export async function startApp(opts: AppOptions): Promise<RunningApp> {
       res.end(JSON.stringify(hub.factory.debugLog()));
       return;
     }
-    const api = url.pathname === "/api/sessions" || url.pathname.startsWith("/api/sessions/") || url.pathname.startsWith("/api/agent") || url.pathname === "/api/settings";
+    const api = url.pathname === "/api/sessions" || url.pathname.startsWith("/api/sessions/") || url.pathname.startsWith("/api/agent") || url.pathname === "/api/settings" || url.pathname.startsWith("/api/fs/");
     // The sessions and the driver's settings: this page's origin (or none: a script) and the local token, always.
     if (api && (!sameOrigin(req) || !tokenOk(req.headers[TOKEN_HEADER] ?? req.headers[LEGACY_TOKEN_HEADER], token))) {
       res.writeHead(403, { "content-type": "application/json", "cache-control": "no-store" });
@@ -126,6 +128,10 @@ export async function startApp(opts: AppOptions): Promise<RunningApp> {
       } catch (e) {
         return json(400, { error: (e as Error).message });
       }
+    }
+    if (url.pathname.startsWith("/api/fs/")) {
+      await fsApi(hub, url, req, res);
+      return;
     }
     if (url.pathname.startsWith("/api/agent") && opts.agents) {
       await agentApi(opts.agents, url.pathname, req, res);
@@ -234,6 +240,34 @@ async function agentApi(agents: AgentService, pathname: string, req: http.Incomi
     return json(404, { error: "Not found." });
   } catch (e) {
     return json(500, { error: (e as Error).message });
+  }
+}
+
+/**
+ * The workspace chooser: GET /api/fs/list?path= → a folder's subfolders (no path: the last
+ * used workspace's folder, else home); POST /api/fs/mkdir {parent, name, git} → {path};
+ * GET /api/fs/worktree?path=&task= → a new worktree's defaults (branch, base, path).
+ */
+async function fsApi(hub: Hub, url: URL, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  const json = (status: number, body: unknown) => {
+    res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+    res.end(JSON.stringify(body));
+  };
+  try {
+    if (url.pathname === "/api/fs/list" && req.method === "GET") {
+      const last = hub.global.settings.recentWorkspaces?.[0];
+      const start = url.searchParams.get("path") || (last && (await fs.stat(path.dirname(last)).then((s) => s.isDirectory(), () => false)) ? path.dirname(last) : os.homedir());
+      return json(200, await listFolder(start));
+    }
+    if (url.pathname === "/api/fs/worktree" && req.method === "GET") return json(200, await worktreeDefaults(url.searchParams.get("path") ?? "", url.searchParams.get("task") ?? ""));
+    if (url.pathname === "/api/fs/mkdir" && req.method === "POST") {
+      if (!sameOriginJson(req)) return json(403, { error: "Forbidden." });
+      const body = ((await readJson(req)) ?? {}) as { parent?: unknown; name?: unknown; git?: unknown };
+      return json(200, { path: await createFolder(String(body.parent ?? ""), String(body.name ?? ""), { git: body.git === true }) });
+    }
+    return json(404, { error: "Not found." });
+  } catch (e) {
+    return json(e instanceof WorkspaceError ? 400 : 500, { error: (e as Error).message });
   }
 }
 

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { test, expect, type Page } from "@playwright/test";
@@ -77,16 +78,27 @@ test.beforeAll(async ({ request }) => {
   received.length = 0;
 });
 
-test("first run: LLM API or Agent SDK first, the ready option pre-selected, badges, fixes and Test connection", async ({ page }) => {
+test("first run: the ready agent is detected (the step stays closed); Change: LLM API or Agent SDK, badges, fixes and Test connection", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1500 });
   await open(page);
   await newSessionScreen(page);
   const s = step(page);
+  // The env key makes the Claude Agent SDK the pick (Copilot, then Claude, then an LLM API): straight to the task.
+  await expect(s.getByTestId("agent-detected")).toHaveText("Detected");
+  await expect(summary(page)).toHaveText("Claude Agent SDK · Anthropic API · default model");
+  await expect(s).toHaveAttribute("data-open", "false");
+  await expect(page.locator("#task")).toBeVisible();
+  await page.locator("#task").fill("Build FizzBuzz in JavaScript and run it");
+  await page.setViewportSize({ width: 1440, height: 860 });
+  await page.screenshot({ path: path.join(SHOTS, "01-start.png") });
+  await page.locator("#task").fill("");
+  await page.setViewportSize({ width: 1440, height: 1500 });
+  await s.locator(".agent-toggle").click();
   await expect(s).toHaveAttribute("data-open", "true");
-  // The env key makes the LLM API mode with Anthropic the pick: a new user just presses Start.
   await expect(s.getByTestId("agent-preselected")).toBeVisible();
-  await expect(summary(page)).toHaveText("LLM API · Anthropic API · default model");
   const mode = (m: string) => s.locator(`.mode-opt[data-mode="${m}"]`);
+  await expect(mode("sdk")).toHaveAttribute("aria-pressed", "true");
+  await mode("api").click();
   await expect(mode("api")).toHaveAttribute("aria-pressed", "true");
   await expect(mode("api")).toContainText("Just an API key or a local model");
   await expect(mode("sdk")).toContainText("GitHub Copilot, Claude Agent SDK, OpenAI Agents SDK");
@@ -141,21 +153,22 @@ test("first run: LLM API or Agent SDK first, the ready option pre-selected, badg
   await expect(fs.access(CONFIG)).rejects.toThrow();
 });
 
-test("a new user just presses Start: the pre-selected LLM API drives a whole session against the fake Anthropic API", async ({ page }) => {
+test("a new user just types the task and presses Start: the detected Claude Agent SDK drives a whole session against the fake Anthropic API", async ({ page }) => {
   await open(page);
   await newSessionScreen(page);
-  await expect(summary(page)).toHaveText("LLM API · Anthropic API · default model");
+  await expect(summary(page)).toHaveText("Claude Agent SDK · Anthropic API · default model");
+  await expect(step(page)).toHaveAttribute("data-open", "false");
   await page.locator("#task").fill("Write add.js exporting a two-number adder and check it");
   await page.locator("#start-btn").click();
   await expect(page.locator("#start-screen")).toBeHidden();
   await adderSession(page);
   await page.locator('.rail-btn[data-pane="chat"]').click();
-  await expect(page.locator("#transcript")).toContainText("with claude-fake-1 (LLM API · Anthropic API)");
+  await expect(page.locator("#transcript")).toContainText("(Claude Agent SDK · Anthropic API)");
   await expect(page.locator("#transcript")).toContainText("Hi! Let's build a tiny adder.");
   await expect(page.locator("#transcript")).toContainText("Done: add.js adds two numbers.");
   // Saved, without the env key.
   const raw = await fs.readFile(CONFIG, "utf8");
-  expect(JSON.parse(raw)).toMatchObject({ agent: "api", provider: "anthropic" });
+  expect(JSON.parse(raw)).toMatchObject({ agent: "claude", provider: "anthropic" });
   for (const k of KEYS) expect(raw).not.toContain(k);
   expect((await fs.stat(CONFIG)).mode & 0o777).toBe(0o600);
   expect((await fs.stat(path.dirname(CONFIG))).mode & 0o777).toBe(0o700);
@@ -265,4 +278,29 @@ test("no entered or env API key ever reaches the browser: WebSocket frames, HTTP
   // Only masked forms travel.
   expect(all).toContain("••••0111");
   expect(all).toContain("••••4242");
+});
+
+test("the workspace chooser (screenshots, in the isolated home): Browse… marks repositories; a repository offers a new worktree", async ({ page }) => {
+  const code = path.join(AGENT_E2E.home, "code");
+  const app = path.join(code, "shop-api");
+  await fs.mkdir(path.join(code, "notes"), { recursive: true });
+  await fs.mkdir(app, { recursive: true });
+  const env = { ...process.env, GIT_CEILING_DIRECTORIES: AGENT_E2E.home, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+  for (const args of [["init", "-q", "-b", "main"], ["commit", "-q", "--allow-empty", "-m", "first"]]) execFileSync("git", args, { cwd: app, env });
+  await open(page);
+  await newSessionScreen(page);
+  await page.locator("#task").fill("Add a health check endpoint");
+  await page.locator("#workspace-input").fill("~/code");
+  await page.locator("#ws-browse").click();
+  await expect(page.locator("#ws-browser-path")).toHaveText("~/code");
+  await expect(page.locator('.ws-entry[data-name="shop-api"]')).toHaveAttribute("data-git", "true");
+  await page.screenshot({ path: path.join(SHOTS, "25-workspace-browse.png") });
+  await page.locator('.ws-entry[data-name="shop-api"]').click();
+  await expect(page.locator("#ws-browser-path")).toHaveText("~/code/shop-api");
+  await page.locator("#ws-use").click();
+  await expect(page.locator("#workspace-input")).toHaveValue("~/code/shop-api");
+  await page.locator("#ws-worktree-on").check();
+  await expect(page.locator("#ws-branch")).toHaveValue("pairspective/add-a-health-check-endpoint");
+  await expect(page.locator("#ws-wt-path")).toHaveValue("~/code/shop-api.worktrees/pairspective-add-a-health-check-endpoint");
+  await page.screenshot({ path: path.join(SHOTS, "26-workspace-worktree.png") });
 });

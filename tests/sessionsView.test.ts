@@ -29,6 +29,7 @@ describe("the sessions home", () => {
     expect(filterSessions(list, "copilot todo").map((x) => x.id)).toEqual(["b"]);
     expect(filterSessions(list, "BLOG").map((x) => x.id)).toEqual(["c"]);
     expect(filterSessions(list, "gpt-5.5").map((x) => x.id)).toEqual(["b"]);
+    expect(filterSessions([...list, s("d", { branch: "pairspective/add-a-test" })], "add-a-test").map((x) => x.id)).toEqual(["d"]);
     expect(SEARCH_THRESHOLD).toBe(8);
   });
 

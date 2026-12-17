@@ -37,7 +37,11 @@ export interface Settings {
   model?: string;
   /** The keyboard shortcuts: overrides of the defaults only ({action: combo | null (unbound)}; see keymap.ts). */
   shortcuts?: Overrides;
+  /** The last workspaces sessions ran in, most recent first (at most {@link MAX_RECENT_WORKSPACES}). */
+  recentWorkspaces?: string[];
 }
+
+export const MAX_RECENT_WORKSPACES = 8;
 
 /** One of the agent's edits, announced before it types (the chapter card and the timeline's chapters). */
 export interface EditCard {
@@ -86,13 +90,16 @@ export interface SessionInfo {
   workspace: string;
   /** The workspace for display: under the home folder as ~/… */
   workspaceLabel: string;
+  /** The git worktree's branch, when the session runs in a new worktree. */
+  branch?: string;
   model: string;
   task: string;
   agentKind: AgentKind;
 }
 
 export type ClientMessage =
-  | { type: "start"; task: string; workspace?: string; model?: string }
+  /** `workspace`: a folder (empty: a new one under the default root); with `worktree`, the repository a new git worktree is made from (the session runs there). */
+  | { type: "start"; task: string; workspace?: string; model?: string; worktree?: { branch: string; base: string; path: string } }
   /**
    * The navigator's words. `message` is what the driver receives (the words plus a
    * `[Navigator context]` block: what they were viewing while rewound, their selections);
@@ -254,6 +261,10 @@ export function applySettings(settings: Settings, msg: Partial<Record<keyof Sett
   if (num(msg.speechRate)) settings.speechRate = Math.round(Math.max(0.7, Math.min(1.6, msg.speechRate)) * 100) / 100;
   if (text(msg.model, 200)) settings.model = msg.model;
   if (msg.shortcuts !== undefined) settings.shortcuts = sanitizeOverrides(msg.shortcuts);
+  if (Array.isArray(msg.recentWorkspaces)) {
+    const abs = (v: unknown): v is string => typeof v === "string" && v.length <= 1000 && (v.startsWith("/") || /^[A-Za-z]:[\\/]/.test(v));
+    settings.recentWorkspaces = [...new Set(msg.recentWorkspaces.filter(abs))].slice(0, MAX_RECENT_WORKSPACES);
+  }
   if (num(msg.speed)) settings.speed = Math.max(0, Math.min(1000, msg.speed));
   if (typeof msg.muted === "boolean") settings.muted = msg.muted;
   if (num(msg.rate)) settings.rate = Math.max(PLAY_SPEEDS[0], Math.min(PLAY_SPEEDS[PLAY_SPEEDS.length - 1]!, msg.rate));

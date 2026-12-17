@@ -1,6 +1,6 @@
 import { apiFetch } from "./api";
 import { icon } from "./icons";
-import { agentSummary, initialChoice, keyPlaceholder, modeChoice, modeReady, modelPlaceholder, nothingReady, type Draft } from "./agentView";
+import { agentSummary, autoDetected, initialChoice, keyPlaceholder, modeChoice, modeReady, modelPlaceholder, nothingReady, type Draft } from "./agentView";
 import { AGENT_LABELS, modeOf, type AgentChoice, type AgentMode, type AgentKind, type AgentSetupState, type AgentTestResult, type ProviderId, type ProviderStatus } from "../shared/agents";
 
 /**
@@ -17,6 +17,7 @@ export class AgentSetup {
   private busy = "";
   private error = "";
   private readonly el: HTMLElement;
+  private loading: Promise<void> | undefined;
 
   constructor(
     private readonly root: HTMLElement,
@@ -38,13 +39,25 @@ export class AgentSetup {
     return this.state?.current.model ?? "";
   }
 
-  async load(redetect = false): Promise<void> {
+  /** Resolves once the options are loaded (Start waits for it, so it never starts on a stale choice). */
+  whenLoaded(): Promise<void> {
+    return this.loading ?? this.load();
+  }
+
+  load(redetect = false): Promise<void> {
+    this.loading = this.fetchState(redetect);
+    return this.loading;
+  }
+
+  private async fetchState(redetect: boolean): Promise<void> {
+    this.render();
     try {
       const res = await apiFetch(redetect ? "/api/agent/detect" : "/api/agent", redetect ? { method: "POST", headers: { "content-type": "application/json" }, body: "{}" } : undefined);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       this.state = (await res.json()) as AgentSetupState;
       if (!this.draft || redetect) this.draft = initialChoice(this.state, this.draft);
-      if (this.state.firstRun && this.opts.openOnFirstRun) this.open = true;
+      // First run: a backend found ready is used as is ("Detected"); the step opens only when nothing is.
+      if (this.state.firstRun && this.opts.openOnFirstRun && !autoDetected(this.state)) this.open = true;
       this.error = "";
       this.opts.onState?.(this.state);
     } catch (e) {
@@ -122,11 +135,24 @@ export class AgentSetup {
     const summary = document.createElement("span");
     summary.className = "agent-summary";
     summary.dataset.testid = "agent-summary";
-    summary.textContent = s ? agentSummary(s) : this.error || "Loading…";
+    summary.textContent = s ? agentSummary(s) : this.error || "Detecting…";
     head.append(label, summary);
+    if (!s && !this.error) {
+      const chip = document.createElement("span");
+      chip.className = "badge detecting";
+      chip.dataset.testid = "agent-detecting";
+      chip.innerHTML = icon("arrow-path", 13);
+      chip.append("Detecting…");
+      head.append(chip);
+    }
     if (s) {
       const cur = s.options.find((o) => o.kind === s.current.agent)?.providers.find((p) => p.id === s.current.provider);
-      if (cur) head.append(badge(cur.ready));
+      if (autoDetected(s) && this.opts.openOnFirstRun) {
+        const chip = badge(true, "Detected");
+        chip.dataset.testid = "agent-detected";
+        chip.title = `${cur?.detail ?? "Ready"} Press Change to pick another.`;
+        head.append(chip);
+      } else if (cur) head.append(badge(cur.ready));
       const toggle = button(this.open ? "Close" : "Change", "link-btn agent-toggle", () => {
         this.open = !this.open;
         if (this.open && s) this.draft = initialChoice(s, this.draft);
@@ -323,12 +349,12 @@ function button(text: string, cls: string, onClick: () => void): HTMLButtonEleme
   return b;
 }
 
-function badge(ready: boolean): HTMLElement {
+function badge(ready: boolean, text = ready ? "Ready" : "Not ready"): HTMLElement {
   const b = document.createElement("span");
   b.className = `badge ${ready ? "ready" : "not-ready"}`;
   b.dataset.ready = String(ready);
   b.innerHTML = icon(ready ? "check-circle" : "exclamation-circle", 13);
-  b.append(ready ? "Ready" : "Not ready");
+  b.append(text);
   return b;
 }
 

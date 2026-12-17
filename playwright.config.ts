@@ -47,6 +47,8 @@ export default defineConfig({
         PAIRSPECTIVE_WHEEL_GRACE_MS: "3000",
         // The specs reset the (global) settings before each test through the local API.
         PAIRSPECTIVE_TOKEN: E2E_TOKEN,
+        // The test folders are inside this project's repository: git mustn't look above them.
+        GIT_CEILING_DIRECTORIES: `${process.cwd()}/.test-workspaces`,
       },
     },
     {

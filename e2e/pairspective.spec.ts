@@ -80,7 +80,7 @@ test.describe.configure({ mode: "serial" });
 
 test("focus layout: file header, editor with subtitles, player, ask box, rail with Changes; the whole scripted session", async ({ page }) => {
   const ws = await freshWorkspace("layout");
-  await startSession(page, ws, { shot: "01-start.png", msPerChar: 30 });
+  await startSession(page, ws, { msPerChar: 30 });
 
   // One file header (no tabs), the editor, the player, the ask box, the rail with Changes open; no terminal or transcript.
   for (const id of ["#file-header", "#editor", "#player", "#ask-form", "#rail"]) await expect(page.locator(id)).toBeVisible();

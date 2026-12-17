@@ -89,7 +89,10 @@ export async function startFakeAnthropic(opts: {
       const main = Array.isArray(body?.tools) && body.tools.some((t: any) => typeof t?.name === "string" && t.name.endsWith("type_code"));
       // Stateless: the step is the number of tool results the conversation already holds.
       const index = (body?.messages ?? []).reduce((n: number, m: any) => n + (Array.isArray(m.content) ? m.content.filter((b: any) => b?.type === "tool_result").length : 0), 0);
-      const step: FakeStep = main ? (opts.script[index] ?? { text: "All done." }) : { text: "ok" };
+      let step: FakeStep = main ? (opts.script[index] ?? { text: "All done." }) : { text: "ok" };
+      // The same script serves the LLM API mode ("say") and the Claude Agent SDK ("mcp__pairpilot__say").
+      const offered = new Set<string>((body?.tools ?? []).map((t: any) => t?.name));
+      if (step.tool && !offered.has(step.tool.name) && offered.has(`mcp__pairpilot__${step.tool.name}`)) step = { ...step, tool: { ...step.tool, name: `mcp__pairpilot__${step.tool.name}` } };
       if (main) opts.onStep?.(index, step);
       reply(res, body, step, `msg_${++seq}`, `toolu_${seq}`);
     });

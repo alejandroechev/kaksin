@@ -9,12 +9,12 @@ export function firstScreen(sessions: readonly SessionSummary[], pathSession: st
   return sessions.length ? "home" : "start";
 }
 
-/** Sessions matching every word of `query` (title, workspace, backend or model). */
+/** Sessions matching every word of `query` (title, workspace, worktree branch, backend or model). */
 export function filterSessions(sessions: readonly SessionSummary[], query: string): SessionSummary[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [...sessions];
   return sessions.filter((s) => {
-    const hay = `${s.title} ${s.workspaceLabel} ${s.agentLabel} ${s.model}`.toLowerCase();
+    const hay = `${s.title} ${s.workspaceLabel} ${s.branch ?? ""} ${s.agentLabel} ${s.model}`.toLowerCase();
     return words.every((w) => hay.includes(w));
   });
 }

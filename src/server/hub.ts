@@ -12,6 +12,7 @@ import { titleFromTask, type SessionSummary } from "../shared/sessions";
 import { pickDefaultModel } from "./agent/models";
 import { type ClientMessage, type ModelInfo, type ServerMessage, type Settings } from "../shared/protocol";
 import { GlobalSettings } from "./globalSettings";
+import { createWorktree, removeWorktree, resolveWorkspacePath } from "./workspaces";
 
 export interface HubOptions {
   /** A fixed backend (tests), or… */
@@ -81,7 +82,7 @@ export class Hub {
           id: rec.id,
           title: rec.title,
           createdAt: rec.createdAt,
-          info: { workspace: rec.workspace, workspaceLabel: tildify(rec.workspace), model: rec.agent.model, task: rec.task, agentKind: rec.agent.kind },
+          info: { workspace: rec.workspace, workspaceLabel: tildify(rec.workspace), ...(rec.branch ? { branch: rec.branch } : {}), model: rec.agent.model, task: rec.task, agentKind: rec.agent.kind },
           agent: { kind: rec.agent.kind, provider: rec.agent.provider, label: rec.agent.label },
           settings: this.defaults,
           stored: rec,
@@ -199,7 +200,7 @@ export class Hub {
 
   async handle(msg: ClientMessage, from: WebSocket): Promise<void> {
     if (msg.type === "start") {
-      await this.startSession(msg.task, msg.workspace, msg.model, from);
+      await this.startSession(msg.task, msg.workspace, msg.model, from, msg.worktree);
       return;
     }
     if (msg.type === "settings") {
@@ -213,24 +214,38 @@ export class Hub {
   }
 
   /** A new session on the current backend; `from` (its browser) moves into it. */
-  async startSession(task: string, workspace: string | undefined, model: string | undefined, from?: WebSocket): Promise<Room> {
+  async startSession(task: string, workspace: string | undefined, model: string | undefined, from?: WebSocket, worktree?: { branch: string; base: string; path: string }): Promise<Room> {
     if (!task?.trim()) throw new Error("Tell me what to build first.");
     const factory = this.factory;
-    const ws = workspace?.trim() ? path.resolve(expandHome(workspace.trim())) : path.join(this.workspaceRoot, timestampName());
-    await fs.mkdir(ws, { recursive: true });
-    const chosenModel = model?.trim() || (await this.listedDefault(factory));
-    const { agentKind, agentLabel, provider } = this.agentInfo();
-    const room = this.makeRoom({
-      id: newSessionId(),
-      title: titleFromTask(task),
-      createdAt: Date.now(),
-      info: { workspace: ws, workspaceLabel: tildify(ws), model: chosenModel, task: task.trim(), agentKind },
-      agent: { kind: agentKind, provider, label: agentLabel },
-      settings: this.defaults,
-      factory: () => factory,
-    });
-    // Within the limit first: a session that can't start isn't listed.
-    await this.makeRoomForLive(room);
+    let ws = workspace?.trim() ? resolveWorkspacePath(workspace) : path.join(this.workspaceRoot, timestampName());
+    // A new git worktree of the chosen repository: made first; undone if the session can't start.
+    let made: { repo: string; path: string; branch: string } | undefined;
+    if (worktree) {
+      const wt = await createWorktree({ repo: ws, branch: worktree.branch, base: worktree.base, path: worktree.path });
+      made = { repo: ws, ...wt };
+      ws = wt.path;
+    } else await fs.mkdir(ws, { recursive: true });
+    let room: Room;
+    try {
+      const chosenModel = model?.trim() || (await this.listedDefault(factory));
+      const { agentKind, agentLabel, provider } = this.agentInfo();
+      room = this.makeRoom({
+        id: newSessionId(),
+        title: titleFromTask(task),
+        createdAt: Date.now(),
+        info: { workspace: ws, workspaceLabel: tildify(ws), ...(made ? { branch: made.branch } : {}), model: chosenModel, task: task.trim(), agentKind },
+        agent: { kind: agentKind, provider, label: agentLabel },
+        settings: this.defaults,
+        factory: () => factory,
+      });
+      // Within the limit first: a session that can't start isn't listed.
+      await this.makeRoomForLive(room);
+    } catch (e) {
+      if (made) await removeWorktree(made.repo, made.path, made.branch);
+      throw e;
+    }
+    const recent = this.global.settings.recentWorkspaces ?? [];
+    this.changeSettings({ recentWorkspaces: [made ? made.repo : ws, ...recent] });
     this.rooms.set(room.id, room);
     this.lastStarted = room;
     if (from) {
@@ -396,8 +411,4 @@ export class Hub {
 export function tildify(p: string): string {
   const home = os.homedir();
   return p === home ? "~" : p.startsWith(home + path.sep) ? `~${p.slice(home.length)}` : p;
-}
-
-function expandHome(p: string): string {
-  return p === "~" || p.startsWith("~/") ? path.join(os.homedir(), p.slice(1)) : p;
 }

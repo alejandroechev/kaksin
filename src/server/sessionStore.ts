@@ -16,6 +16,8 @@ export interface StoredSession {
   createdAt: number;
   updatedAt: number;
   workspace: string;
+  /** The git worktree's branch, when the session runs in one it made. */
+  branch?: string;
   agent: { kind: AgentKind; provider: ProviderId; model: string; label: string };
   task: string;
   transcript: TranscriptEntry[];

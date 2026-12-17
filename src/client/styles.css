@@ -2051,3 +2051,153 @@ input[type="range"] {
   white-space: pre-wrap;
   text-align: left;
 }
+
+/* ---------- the start screen's workspace chooser ---------- */
+.ws-row {
+  display: flex;
+  gap: 8px;
+}
+.ws-row input {
+  flex: 1;
+  min-width: 0;
+}
+.btn.small {
+  padding: 4px 10px;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.ws-recent {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.ws-recent-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.ws-recent-item {
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 10px;
+  font: 12px var(--mono);
+  color: var(--text);
+}
+.ws-recent-item:hover {
+  border-color: var(--accent);
+}
+.ws-browser {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ws-browser-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+}
+.ws-browser-path {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.ws-entries {
+  max-height: 200px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+.ws-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  padding: 4px 8px;
+  color: var(--text);
+  font-size: 13px;
+}
+.ws-entry:hover {
+  background: var(--panel-2);
+}
+.ws-entry[data-git="true"] svg,
+.ws-git svg,
+.session-branch svg {
+  color: var(--accent-2);
+}
+.ws-empty {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 4px 8px;
+}
+.ws-actions,
+.ws-newform {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.ws-newform input#ws-new-name {
+  flex: 1;
+  min-width: 140px;
+}
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-size: 13px;
+}
+.ws-git,
+.session-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: 12px var(--mono);
+  color: var(--muted);
+}
+.ws-worktree {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.ws-wt-fields {
+  flex-basis: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.ws-wt-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+.ws-wt-field:last-child {
+  grid-column: 1 / -1;
+}
+.ws-wt-field input {
+  font: 12px var(--mono);
+}
+.badge.detecting svg {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

@@ -1,7 +1,8 @@
+import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import { Hub } from "../src/server/hub";
 import { pickDefaultModel } from "../src/server/agent/models";
@@ -325,5 +326,69 @@ describe("tildify", () => {
     expect(tildify(`${os.homedir()}/PairspectiveWorkspace/x`)).toBe("~/PairspectiveWorkspace/x");
     expect(tildify(os.homedir())).toBe("~");
     expect(tildify("/opt/work")).toBe("/opt/work");
+  });
+});
+
+describe("Hub: choosing the workspace", () => {
+  const gitEnv = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+  const run = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", env: gitEnv }).trim();
+  async function repo(name: string): Promise<string> {
+    const r = path.join(WS_ROOT, "repos", name);
+    await fs.mkdir(r, { recursive: true });
+    run(r, "init", "-q", "-b", "main");
+    await fs.writeFile(path.join(r, "a.txt"), "a\n");
+    run(r, "add", ".");
+    run(r, "commit", "-q", "-m", "first");
+    return r;
+  }
+  const before = process.env.GIT_CEILING_DIRECTORIES;
+  beforeAll(() => void (process.env.GIT_CEILING_DIRECTORIES = path.join(WS_ROOT, "repos")));
+  afterAll(() => void (before === undefined ? delete process.env.GIT_CEILING_DIRECTORIES : (process.env.GIT_CEILING_DIRECTORIES = before)));
+
+  it("a new worktree on a new branch: the session runs there, records the branch, and lists it", async () => {
+    const r = await repo("app");
+    const wt = path.join(WS_ROOT, "repos", "app.worktrees", "pairspective-add-a-test");
+    const hub = new Hub({ factory: factory([], { busy: true }), workspaceRoot: WS_ROOT });
+    const ws = connect(hub);
+    ws.msg({ type: "start", task: "Add a test", workspace: r, worktree: { branch: "pairspective/add-a-test", base: "main", path: wt } });
+    await waitFor(() => ws.of("session_started").length > 0, 10_000);
+    const info = ws.of("session_started")[0]!.session;
+    expect(info).toMatchObject({ workspace: wt, branch: "pairspective/add-a-test" });
+    expect(run(wt, "rev-parse", "--abbrev-ref", "HEAD")).toBe("pairspective/add-a-test");
+    expect(hub.sessions()[0]).toMatchObject({ workspace: wt, branch: "pairspective/add-a-test" });
+    expect(hub.room(info.id)!.toRecord()).toMatchObject({ workspace: wt, branch: "pairspective/add-a-test" });
+  });
+
+  it("a worktree that can't be made is an error on the start screen, and nothing is started", async () => {
+    const r = await repo("taken");
+    run(r, "branch", "busy");
+    const hub = new Hub({ factory: factory([], { busy: true }), workspaceRoot: WS_ROOT });
+    const ws = connect(hub);
+    ws.msg({ type: "start", task: "x", workspace: r, worktree: { branch: "busy", base: "main", path: path.join(WS_ROOT, "repos", "taken.worktrees", "busy") } });
+    await waitFor(() => ws.of("error").length > 0, 10_000);
+    expect(ws.of("error")[0]!.message).toMatch(/already exists/);
+    expect(hub.sessions()).toEqual([]);
+  });
+
+  it("each session's workspace goes to the front of the recent list (global, at most 8, no repeats)", async () => {
+    const hub = new Hub({ factory: factory([], { busy: true }), workspaceRoot: WS_ROOT });
+    const a = await started(hub, "one");
+    await started(hub, "two");
+    const again = connect(hub);
+    again.msg({ type: "start", task: "three", workspace: a.room.info.workspace });
+    await waitFor(() => again.of("session_started").length > 0);
+    const recent = hub.global.settings.recentWorkspaces!;
+    expect(recent[0]).toBe(a.room.info.workspace);
+    expect(new Set(recent).size).toBe(recent.length);
+    expect(recent.length).toBe(2);
+  });
+
+  it("a relative path or one inside .git is refused", async () => {
+    const hub = new Hub({ factory: factory([], { busy: true }), workspaceRoot: WS_ROOT });
+    const ws = connect(hub);
+    ws.msg({ type: "start", task: "x", workspace: "relative/dir" });
+    ws.msg({ type: "start", task: "x", workspace: path.join(WS_ROOT, "r", ".git", "x") });
+    await waitFor(() => ws.of("error").length === 2);
+    expect(ws.of("error").map((e) => e.message)).toEqual([expect.stringMatching(/absolute/), expect.stringMatching(/\.git/)]);
   });
 });

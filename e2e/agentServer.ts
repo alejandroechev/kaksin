@@ -1,7 +1,7 @@
 /**
  * The second E2E server: Pairspective on first run (no saved choice, no PAIRSPECTIVE_AGENT),
  * with ANTHROPIC_API_KEY / ANTHROPIC_BASE_URL pointing at a fake Anthropic API (:4392, so
- * the LLM API mode is pre-selected and drives a session), a fake OpenAI-compatible server
+ * the Claude Agent SDK is detected and drives a session), a fake OpenAI-compatible server
  * (:4391) and a fake Gemini API (:4394) for "Test connection" and sessions.
  */
 import fs from "node:fs/promises";
@@ -51,6 +51,8 @@ async function main() {
     PAIRSPECTIVE_SKIP_COPILOT_DETECT: "1",
     PAIRSPECTIVE_DETECT_LOCAL: "0",
     PAIRSPECTIVE_WORKSPACE_ROOT: path.join(AGENT_E2E.home, "PairspectiveWorkspace"),
+    // The isolated home is inside this project's repository: git mustn't look above it.
+    GIT_CEILING_DIRECTORIES: AGENT_E2E.home,
     ANTHROPIC_API_KEY: AGENT_E2E.envAnthropicKey,
     ANTHROPIC_BASE_URL: `http://127.0.0.1:${AGENT_E2E.anthropicPort}`,
   });

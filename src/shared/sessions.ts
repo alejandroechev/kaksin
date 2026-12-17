@@ -11,6 +11,8 @@ export interface SessionSummary {
   workspace: string;
   /** The workspace for display (~/…). */
   workspaceLabel: string;
+  /** The git worktree's branch, when the session runs in one. */
+  branch?: string;
   /** e.g. "LLM API · Ollama". */
   agentLabel: string;
   model: string;

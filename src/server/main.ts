@@ -49,6 +49,9 @@ const agents = new AgentService(settings, {
     }),
 });
 
+// Detect what's ready now, so the start screen has it by the time it opens (Copilot's check can take seconds).
+void agents.state().catch(() => undefined);
+
 // Stored sessions: ~/.pairspective/sessions/<id>.json (dir 0700, files 0600).
 const store = new SessionStore(path.join(defaultConfigDir(), "sessions"));
 const maxRunning = Number(process.env.PAIRSPECTIVE_MAX_RUNNING);

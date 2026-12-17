@@ -116,6 +116,14 @@ export class SessionsHome {
     ws.title = s.workspace;
     ws.innerHTML = icon("folder", 12);
     ws.append(s.workspaceLabel);
+    if (s.branch) {
+      const br = document.createElement("span");
+      br.className = "session-branch";
+      br.title = "The git worktree's branch";
+      br.innerHTML = icon("branch", 12);
+      br.append(s.branch);
+      ws.append(" ", br);
+    }
     const backend = document.createElement("span");
     backend.className = "session-backend";
     backend.innerHTML = icon("cpu-chip", 12);

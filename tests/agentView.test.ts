@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentSummary, initialChoice, keyPlaceholder, modeChoice, modeReady, modelPlaceholder, nothingReady } from "../src/client/agentView";
+import { agentSummary, autoDetected, initialChoice, keyPlaceholder, modeChoice, modeReady, modelPlaceholder, nothingReady } from "../src/client/agentView";
 import type { AgentSetupState, ProviderStatus } from "../src/shared/agents";
 
 const prov = (id: ProviderStatus["id"], ready: boolean, extra: Partial<ProviderStatus> = {}): ProviderStatus => ({
@@ -94,5 +94,14 @@ describe("Agent step text", () => {
     expect(keyPlaceholder({ maskedKey: "••••abcd", keySource: "env" }, "OPENAI_API_KEY")).toBe("••••abcd (from OPENAI_API_KEY) — type to replace");
     expect(keyPlaceholder({ maskedKey: "••••abcd", keySource: "session" })).toBe("••••abcd (this session) — type to replace");
     expect(keyPlaceholder({ keySource: null }, "ANTHROPIC_API_KEY")).toBe("paste a key, or set ANTHROPIC_API_KEY");
+  });
+});
+
+describe("first run: a detected agent skips the Agent step", () => {
+  it("auto-detected when it's the first run and a real backend is pre-selected and ready; not for the demo, nor once chosen", () => {
+    expect(autoDetected(state({ agent: "openai", provider: "openai", model: "" }, true))).toBe(true);
+    expect(autoDetected(state({ agent: "openai", provider: "openai", model: "" }, false))).toBe(false);
+    expect(autoDetected(state({ agent: "fake", provider: "fake", model: "" }, true))).toBe(false);
+    expect(autoDetected(state({ agent: "copilot", provider: "github", model: "" }, true))).toBe(false);
   });
 });

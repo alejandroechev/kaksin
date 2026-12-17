@@ -49,6 +49,12 @@ export function keyPlaceholder(p: Pick<ProviderStatus, "maskedKey" | "keySource"
   return env ? `paste a key, or set ${env}` : "paste a key";
 }
 
+/** First run, and a real backend was found ready: it's used without opening the Agent step ("Detected"). */
+export function autoDetected(state: AgentSetupState): boolean {
+  if (!state.firstRun || state.current.agent === "fake") return false;
+  return !!state.options.find((o) => o.kind === state.current.agent)?.providers.find((p) => p.id === state.current.provider)?.ready;
+}
+
 /** No SDK is ready yet: only the scripted demo works until one is set up. */
 export function nothingReady(state: AgentSetupState): boolean {
   return !state.options.some((o) => o.kind !== "fake" && o.ready);

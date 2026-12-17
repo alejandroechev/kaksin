@@ -171,15 +171,18 @@ describe("the LLM API mode: env, presets and pre-selection", () => {
     expect(state.options[2]!.providers[0]!.docs).toMatch(/#claude-agent-sdk$/);
   });
 
-  it("first run pre-selects the best ready option: a working Copilot login, then an env key (LLM API), then a local server, else the demo", async () => {
+  it("first run pre-selects the best ready option: a working Copilot login, then Claude, then an env key (LLM API), then a local server, else the demo", async () => {
     const first = async (env: Record<string, string>, d = det()) => (await AgentSettings.open(new ConfigStore(dir), env)).publicState(d).current;
     expect(await first({ OPENAI_API_KEY: "k" }, det({ copilot: { ok: true, models: 3 } }))).toEqual({ agent: "copilot", provider: "github", model: "" });
     expect(await first({ OPENAI_API_KEY: "k" })).toEqual({ agent: "api", provider: "openai", model: "" });
-    expect(await first({ ANTHROPIC_API_KEY: "k", GEMINI_API_KEY: "g" })).toEqual({ agent: "api", provider: "anthropic", model: "" });
+    expect(await first({ ANTHROPIC_API_KEY: "k", GEMINI_API_KEY: "g" })).toEqual({ agent: "claude", provider: "anthropic", model: "" });
+    expect(await first({ ANTHROPIC_API_KEY: "k" }, det({ copilot: { ok: true, models: 3 } }))).toEqual({ agent: "copilot", provider: "github", model: "" });
+    expect(await first({ GEMINI_API_KEY: "g" })).toEqual({ agent: "api", provider: "gemini", model: "" });
     expect(await first({ GROQ_API_KEY: "k" }, det({ local: [{ name: "Ollama", baseUrl: "http://localhost:11434/v1" }] }))).toEqual({ agent: "api", provider: "groq", model: "" });
     expect(await first({}, det({ local: [{ name: "Ollama", baseUrl: "http://localhost:11434/v1" }] }))).toEqual({ agent: "api", provider: "ollama", model: "" });
     expect(await first({}, det({ local: [{ name: "LM Studio", baseUrl: "http://localhost:1234/v1" }] }))).toEqual({ agent: "api", provider: "lmstudio", model: "" });
     expect(await first({ AWS_REGION: "us-east-1" }, det({ awsCredentials: true }))).toEqual({ agent: "claude", provider: "bedrock", model: "" });
+    expect(await first({ AWS_REGION: "us-east-1", OPENAI_API_KEY: "k" }, det({ awsCredentials: true }))).toEqual({ agent: "claude", provider: "bedrock", model: "" });
     expect(await first({})).toEqual({ agent: "fake", provider: "fake", model: "" });
   });
 });

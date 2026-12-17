@@ -301,15 +301,17 @@ export class AgentSettings {
 }
 
 /**
- * The first-run pick: a Copilot login that already works, then an API key in the
- * environment (LLM API mode), then a running Ollama / LM Studio (or a configured
- * compatible server), then any other ready option (e.g. Claude on Bedrock), else the demo.
+ * The first-run pick: a Copilot login that already works, then the Claude Agent SDK (an
+ * Anthropic key, Bedrock or Vertex credentials), then an API key in the environment (LLM
+ * API mode), then a running Ollama / LM Studio (or a configured compatible server), then any
+ * other ready option, else the demo.
  */
 export function preselect(options: AgentSetupState["options"]): AgentSelection {
   const ready = (agent: AgentKind, provider: ProviderId) => options.find((o) => o.kind === agent)?.providers.find((p) => p.id === provider)?.ready;
   const env = (agent: AgentKind, provider: ProviderId) => options.find((o) => o.kind === agent)?.providers.find((p) => p.id === provider)?.keySource === "env";
   const pick = (agent: AgentKind, provider: ProviderId): AgentSelection => ({ agent, provider, model: "" });
   if (ready("copilot", "github")) return pick("copilot", "github");
+  for (const p of ["anthropic", "bedrock", "vertex"] as ProviderId[]) if (ready("claude", p)) return pick("claude", p);
   for (const p of API_KEY_PROVIDERS) if (ready("api", p) && env("api", p)) return pick("api", p);
   for (const p of ["ollama", "lmstudio", "compatible"] as ProviderId[]) if (ready("api", p)) return pick("api", p);
   for (const o of options) {
