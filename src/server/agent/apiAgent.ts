@@ -13,7 +13,7 @@ import { createLlmClient, protocolFor, toolSchema, type ApiMessage, type ApiTool
 import { readActivity } from "../../shared/activity";
 
 /**
- * The LLM API mode: PairPilot's own agent loop over a provider's HTTP API, no SDK.
+ * The LLM API mode: Pairspective's own agent loop over a provider's HTTP API, no SDK.
  * Send the conversation and the tool schemas → run the model's tool calls one at a
  * time through the ToolHost (blocking: pacing, interruptions and the rewind hold live
  * there) → append the results → repeat until the model stops calling tools.
@@ -148,7 +148,7 @@ class ApiAgent implements DriverAgent {
 
   private async run(c: ApiToolCall): Promise<string> {
     const schema = this.validators.get(c.name);
-    if (!schema) return `ERROR: ${c.name} is not available in a PairPilot session. Use only: ${API_TOOL_NAMES.join(", ")}.`;
+    if (!schema) return `ERROR: ${c.name} is not available in a Pairspective session. Use only: ${API_TOOL_NAMES.join(", ")}.`;
     if (c.argsError) return `ERROR: invalid arguments for ${c.name}: ${c.argsError}`;
     const parsed = schema.safeParse(stripNulls(c.args));
     if (!parsed.success) return `ERROR: invalid arguments for ${c.name}: ${parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ")}`;

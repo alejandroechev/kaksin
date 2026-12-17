@@ -1,6 +1,6 @@
 /** Which SDK drives the session, and through which provider (shared by the server and the start screen). */
 
-/** `api`: PairPilot's own agent loop over a provider's HTTP API (no SDK). The others are agent SDKs (and the scripted demo). */
+/** `api`: Pairspective's own agent loop over a provider's HTTP API (no SDK). The others are agent SDKs (and the scripted demo). */
 export type AgentKind = "api" | "copilot" | "claude" | "openai" | "fake";
 
 /** The first choice on the Agent step. */
@@ -77,8 +77,8 @@ export const PROVIDER_FIELDS: Record<ProviderId, ProviderField[]> = {
     { key: "apiVersion", label: "API version", placeholder: "2024-10-21", optional: true, env: "OPENAI_API_VERSION" },
   ],
   compatible: [
-    { key: "baseUrl", label: "Base URL", placeholder: "http://localhost:11434/v1", env: "PAIRPILOT_BASE_URL" },
-    { key: "apiKey", label: "API key", placeholder: "optional for local servers", optional: true, env: "PAIRPILOT_API_KEY" },
+    { key: "baseUrl", label: "Base URL", placeholder: "http://localhost:11434/v1", env: "PAIRSPECTIVE_BASE_URL" },
+    { key: "apiKey", label: "API key", placeholder: "optional for local servers", optional: true, env: "PAIRSPECTIVE_API_KEY" },
   ],
   gemini: [
     { key: "apiKey", label: "API key", placeholder: "AIza…", env: "GEMINI_API_KEY" },
@@ -116,7 +116,7 @@ export const RECOMMENDED_MODELS: Partial<Record<ProviderId, string[]>> = {
 };
 
 /** README sections with the setup for each provider. */
-export const DOCS_BASE = "https://github.com/alejandroechev/pairpilot#";
+export const DOCS_BASE = "https://github.com/alejandroechev/pairspective#";
 export const API_DOCS = `${DOCS_BASE}llm-api`;
 export const PROVIDER_DOCS: Record<ProviderId, string> = {
   github: `${DOCS_BASE}github-copilot`,
@@ -171,10 +171,10 @@ export interface AgentSelection {
 
 export interface AgentSetupState {
   current: AgentSelection;
-  /** True when nothing was chosen yet (no saved config, no PAIRPILOT_AGENT): the start screen opens the Agent step. */
+  /** True when nothing was chosen yet (no saved config, no PAIRSPECTIVE_AGENT): the start screen opens the Agent step. */
   firstRun: boolean;
   options: AgentOption[];
-  /** Where the choice is saved, for display (~/.pairpilot/config.json). */
+  /** Where the choice is saved, for display (~/.pairspective/config.json). */
   configPath: string;
 }
 

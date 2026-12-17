@@ -17,7 +17,7 @@ afterEach(async () => {
 });
 
 async function serve() {
-  const store = new SessionStore(path.join(ROOT, "home", ".pairpilot", "sessions"), { debounceMs: 5 });
+  const store = new SessionStore(path.join(ROOT, "home", ".pairspective", "sessions"), { debounceMs: 5 });
   app = await startApp({ port: 0, factory: fakeAgentFactory, store, workspaceRoot: path.join(ROOT, "ws"), staticDir: path.join(ROOT, "none") });
   return { url: app.url, store };
 }
@@ -37,7 +37,7 @@ const until = async (cond: () => boolean, ms = 5000) => {
   }
 };
 
-const post = (url: string, body: unknown, headers: Record<string, string> = {}) => fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-pairpilot-token": app!.token, ...headers }, body: JSON.stringify(body) });
+const post = (url: string, body: unknown, headers: Record<string, string> = {}) => fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-pairspective-token": app!.token, ...headers }, body: JSON.stringify(body) });
 
 describe("the sessions API and /ws?session=", () => {
   it("a session started on /ws gets an id; /ws?session=<id> reattaches; list, rename and delete over HTTP", async () => {
@@ -52,21 +52,21 @@ describe("the sessions API and /ws?session=", () => {
     await until(() => b.got.some((m) => m.type === "hello"));
     expect((b.got.find((m) => m.type === "hello") as any).session.id).toBe(id);
 
-    const list = (await (await fetch(`${url}/api/sessions`, { headers: { "x-pairpilot-token": app!.token } })).json()) as SessionSummary[];
+    const list = (await (await fetch(`${url}/api/sessions`, { headers: { "x-pairspective-token": app!.token } })).json()) as SessionSummary[];
     expect(list.map((s) => [s.id, s.title])).toEqual([[id, "Build FizzBuzz"]]);
 
     expect((await post(`${url}/api/sessions/${id}/rename`, { title: "  FizzBuzz   kata " })).status).toBe(200);
-    expect(((await (await fetch(`${url}/api/sessions`, { headers: { "x-pairpilot-token": app!.token } })).json()) as SessionSummary[])[0]!.title).toBe("FizzBuzz kata");
+    expect(((await (await fetch(`${url}/api/sessions`, { headers: { "x-pairspective-token": app!.token } })).json()) as SessionSummary[])[0]!.title).toBe("FizzBuzz kata");
     expect((await post(`${url}/api/sessions/${id}/rename`, { title: "  " })).status).toBe(400);
     expect((await post(`${url}/api/sessions/${id}/end`, {})).status).toBe(200);
     await until(() => b.got.some((m) => m.type === "sessions" && m.sessions[0]?.status === "ended"));
     // Only this page may change sessions.
     expect((await post(`${url}/api/sessions/${id}/delete`, {}, { origin: "https://evil.example" })).status).toBe(403);
-    expect((await fetch(`${url}/api/sessions/${id}/delete`, { method: "POST", headers: { "content-type": "text/plain", "x-pairpilot-token": app!.token }, body: "{}" })).status).toBe(403);
+    expect((await fetch(`${url}/api/sessions/${id}/delete`, { method: "POST", headers: { "content-type": "text/plain", "x-pairspective-token": app!.token }, body: "{}" })).status).toBe(403);
 
     expect((await post(`${url}/api/sessions/${id}/delete`, {})).status).toBe(200);
     await until(() => b.got.some((m) => m.type === "session_gone"));
-    expect(await (await fetch(`${url}/api/sessions`, { headers: { "x-pairpilot-token": app!.token } })).json()).toEqual([]);
+    expect(await (await fetch(`${url}/api/sessions`, { headers: { "x-pairspective-token": app!.token } })).json()).toEqual([]);
     await store.flush();
     expect(await store.list()).toEqual([]);
     // The workspace stays.

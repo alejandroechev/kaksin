@@ -229,22 +229,22 @@ export class FakeAgent implements DriverAgent {
     }
     const m = /"([\s\S]*)"/.exec(prompt);
     const words = stripContext(m?.[1] ?? prompt);
-    // "think …" thinks for a while (with a reasoning summary), so tests can see the thinking card.
+    // "think …" thinks for a while (with a reasoning summary), so tests can see the thinking card ("think slowly …": four times as long, for a screenshot).
     if (/^think\b/i.test(words.trim())) {
       this.opts.hooks.onReasoning?.("**Weighing options**\n\nDeciding how to cover the edge cases…");
-      await sleep(Number(process.env.PAIRPILOT_FAKE_LONG_THINK_MS ?? 2500));
+      await sleep(Number(process.env.PAIRSPECTIVE_FAKE_LONG_THINK_MS ?? 2500) * (/^think slowly\b/i.test(words.trim()) ? 4 : 1));
       if (this.aborted) return;
       await this.step("say", () => this.tools.say({ text: "I thought about it: the edge cases are covered." }));
       return;
     }
-    // The backend's own tools, as an SDK would route them through PairPilot:
+    // The backend's own tools, as an SDK would route them through Pairspective:
     // "search the web for …" (a web tool step), "use the built-in edit" (a built-in edit typed
     // in the shared editor instead), "bash <command>" (its own shell, mirrored).
     const web = /^search the web for (.+)$/i.exec(words.trim());
     if (web) {
       const id = `web-${Date.now().toString(36)}`;
       if ((await this.tools.toolStart(id, { tool: "web_search", args: { query: web[1] } })) !== "approved") return;
-      await sleep(Number(process.env.PAIRPILOT_FAKE_TOOL_MS ?? 1500));
+      await sleep(Number(process.env.PAIRSPECTIVE_FAKE_TOOL_MS ?? 1500));
       const result = `3 results for "${web[1]}": FizzBuzz is a counting game where multiples of 3 say Fizz and multiples of 5 say Buzz.`;
       await this.tools.toolEnd(id, result);
       this.received.push(result);
@@ -351,7 +351,7 @@ export const fakeAgentFactory: AgentFactory = {
     ];
   },
   async create(opts) {
-    const thinkMs = Number(process.env.PAIRPILOT_FAKE_THINK_MS ?? 250);
+    const thinkMs = Number(process.env.PAIRSPECTIVE_FAKE_THINK_MS ?? 250);
     return new FakeAgent(opts, thinkMs);
   },
   async shutdown() {},

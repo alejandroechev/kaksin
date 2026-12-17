@@ -253,7 +253,7 @@ export class WheelController {
   /** A hand back the agent couldn't receive (its backend wasn't live): told when it resumes. */
   pendingNotice: string | undefined;
 
-  /** PairPilot stops while the navigator drives: treated as handed back (with what was saved); the agent hears it when it resumes. */
+  /** Pairspective stops while the navigator drives: treated as handed back (with what was saved); the agent hears it when it resumes. */
   async stopDriving(): Promise<string | undefined> {
     if (this.wheel.state === "agent") return this.pendingNotice;
     this.clearGrace();

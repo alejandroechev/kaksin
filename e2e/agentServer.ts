@@ -1,5 +1,5 @@
 /**
- * The second E2E server: PairPilot on first run (no saved choice, no PAIRPILOT_AGENT),
+ * The second E2E server: Pairspective on first run (no saved choice, no PAIRSPECTIVE_AGENT),
  * with ANTHROPIC_API_KEY / ANTHROPIC_BASE_URL pointing at a fake Anthropic API (:4392, so
  * the LLM API mode is pre-selected and drives a session), a fake OpenAI-compatible server
  * (:4391) and a fake Gemini API (:4394) for "Test connection" and sessions.
@@ -18,7 +18,7 @@ export const AGENT_E2E = {
   /** POST /reset: back to first run (so the spec can repeat against one server). */
   controlPort: 4393,
   geminiPort: 4394,
-  /** An isolated HOME: the config lands in <home>/.pairpilot, never the user's real one. */
+  /** An isolated HOME: the config lands in <home>/.pairspective, never the user's real one. */
   home: path.resolve(".test-workspaces/e2e-agent-home"),
   /** The OpenAI-compatible fake only accepts this key. */
   /** Obviously fake keys (only the local fake servers know them). */
@@ -38,19 +38,19 @@ export const ADDER_SCRIPT: FakeStep[] = [
 
 async function main() {
   await fs.rm(AGENT_E2E.home, { recursive: true, force: true });
-  await fs.mkdir(path.join(AGENT_E2E.home, "PairPilotWorkspace"), { recursive: true });
+  await fs.mkdir(path.join(AGENT_E2E.home, "PairspectiveWorkspace"), { recursive: true });
   // The repo's package.json is ESM; sessions' workspaces live below this one.
-  await fs.writeFile(path.join(AGENT_E2E.home, "PairPilotWorkspace", "package.json"), '{ "type": "commonjs" }\n');
+  await fs.writeFile(path.join(AGENT_E2E.home, "PairspectiveWorkspace", "package.json"), '{ "type": "commonjs" }\n');
   for (const k of Object.keys(process.env)) {
-    if (/^(ANTHROPIC_|OPENAI_|AZURE_OPENAI_|AWS_|CLAUDE_CODE_|CLOUD_ML_|GOOGLE_|GCLOUD_|GEMINI_|OPENROUTER_|GROQ_|PAIRPILOT_)/.test(k)) delete process.env[k];
+    if (/^(ANTHROPIC_|OPENAI_|AZURE_OPENAI_|AWS_|CLAUDE_CODE_|CLOUD_ML_|GOOGLE_|GCLOUD_|GEMINI_|OPENROUTER_|GROQ_|PAIRSPECTIVE_)/.test(k)) delete process.env[k];
   }
   Object.assign(process.env, {
-    PAIRPILOT_PORT: String(AGENT_E2E.port),
-    PAIRPILOT_NO_OPEN: "1",
+    PAIRSPECTIVE_PORT: String(AGENT_E2E.port),
+    PAIRSPECTIVE_NO_OPEN: "1",
     HOME: AGENT_E2E.home,
-    PAIRPILOT_SKIP_COPILOT_DETECT: "1",
-    PAIRPILOT_DETECT_LOCAL: "0",
-    PAIRPILOT_WORKSPACE_ROOT: path.join(AGENT_E2E.home, "PairPilotWorkspace"),
+    PAIRSPECTIVE_SKIP_COPILOT_DETECT: "1",
+    PAIRSPECTIVE_DETECT_LOCAL: "0",
+    PAIRSPECTIVE_WORKSPACE_ROOT: path.join(AGENT_E2E.home, "PairspectiveWorkspace"),
     ANTHROPIC_API_KEY: AGENT_E2E.envAnthropicKey,
     ANTHROPIC_BASE_URL: `http://127.0.0.1:${AGENT_E2E.anthropicPort}`,
   });

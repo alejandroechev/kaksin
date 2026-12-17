@@ -10,9 +10,9 @@ const WS_ROOT = path.resolve(".test-workspaces/e2e");
 const SHOTS = path.resolve("docs/screenshots");
 
 type View = { behind: boolean; position: number; live: number; chapters: Array<{ author: string; card: { title: string } }> };
-type Hooks = { __pairpilot: { editorText(): string; view(): View } };
-const editorText = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__pairpilot.editorText());
-const playerView = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__pairpilot.view());
+type Hooks = { __pairspective: { editorText(): string; view(): View } };
+const editorText = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__pairspective.editorText());
+const playerView = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__pairspective.view());
 const readDisk = (file: string) => fs.readFile(file, "utf8").catch(() => null);
 const fakeLog = async (page: Page) => (await (await page.request.get("/api/fake/log")).json()) as { received: string[]; log: string[] };
 const status = (page: Page) => page.locator("#player-status");

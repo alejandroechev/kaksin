@@ -64,7 +64,7 @@ describe("workspace-confined read tools", () => {
   });
 });
 
-describe("gated reads (backends that run reads in PairPilot)", () => {
+describe("gated reads (backends that run reads in Pairspective)", () => {
   function host(answer: "approved" | "denied") {
     const log: string[] = [];
     return {
@@ -103,7 +103,7 @@ describe("gated reads (backends that run reads in PairPilot)", () => {
 describe("hook decisions with the Claude Agent SDK's tool names", () => {
   const gate = async () => "approved" as const;
 
-  it("Read, Glob and Grep wait for the gate; PairPilot's MCP tools pass; anything else is denied", async () => {
+  it("Read, Glob and Grep wait for the gate; Pairspective's MCP tools pass; anything else is denied", async () => {
     expect(await preToolUseDecision("Read", gate, CLAUDE_TOOL_NAMES)).toEqual({ permissionDecision: "allow" });
     expect(await preToolUseDecision("mcp__pairpilot__type_code", gate, CLAUDE_TOOL_NAMES)).toEqual({});
     for (const t of ["Bash", "Write", "Edit", "WebFetch", "Task", "mcp__other__x"]) {
@@ -120,7 +120,7 @@ describe("hook decisions with the Claude Agent SDK's tool names", () => {
 });
 
 describe("the shared custom tool specs", () => {
-  it("define exactly PairPilot's six tools, each delegating to the ToolHost", async () => {
+  it("define exactly Pairspective's six tools, each delegating to the ToolHost", async () => {
     expect(CUSTOM_TOOL_SPECS.map((s) => s.name)).toEqual([...CUSTOM_TOOLS]);
     const calls: string[] = [];
     const host = {

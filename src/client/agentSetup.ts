@@ -140,7 +140,7 @@ export class AgentSetup {
       return;
     }
     if (s.firstRun && nothingReady(s)) {
-      const h = hint("Nothing is set up yet, so the scripted demo is selected: press Start below to try PairPilot without a model. For a real model, the simplest is LLM API: paste an API key, or start Ollama or LM Studio and press Detect again.");
+      const h = hint("Nothing is set up yet, so the scripted demo is selected: press Start below to try Pairspective without a model. For a real model, the simplest is LLM API: paste an API key, or start Ollama or LM Studio and press Detect again.");
       h.dataset.testid = "agent-nothing-ready";
       el.append(h);
     } else if (s.firstRun) {
@@ -151,7 +151,7 @@ export class AgentSetup {
 
     // 1. The plain-language first choice: an LLM API, an agent SDK, or the demo.
     const mode = modeOf(d.agent);
-    const modes = group("How should PairPilot reach a model?", "mode");
+    const modes = group("How should Pairspective reach a model?", "mode");
     const MODES: { id: AgentMode; title: string; sub: string }[] = [
       { id: "api", title: "LLM API", sub: "Just an API key or a local model" },
       { id: "sdk", title: "Agent SDK", sub: "GitHub Copilot, Claude Agent SDK, OpenAI Agents SDK" },
@@ -259,7 +259,7 @@ export class AgentSetup {
         cb.dataset.remember = "";
         cb.checked = d.rememberKey;
         cb.addEventListener("change", () => this.draft && (this.draft.rememberKey = cb.checked));
-        rem.append(cb, ` Remember key (saved in ${s.configPath}, readable only by you); otherwise it's kept in memory until PairPilot stops.`);
+        rem.append(cb, ` Remember key (saved in ${s.configPath}, readable only by you); otherwise it's kept in memory until Pairspective stops.`);
         creds.body.append(rem);
       }
       el.append(creds.el);

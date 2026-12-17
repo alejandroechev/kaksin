@@ -25,7 +25,7 @@ export interface AppOptions extends HubOptions {
   port: number;
   host?: string;
   staticDir?: string;
-  /** The local credential (default: random per start; PAIRPILOT_TOKEN in main.ts). */
+  /** The local credential (default: random per start; PAIRSPECTIVE_TOKEN in main.ts). */
   token?: string;
   /** Host names the browser may use besides localhost, 127.0.0.1 and [::1]. */
   allowedHosts?: string[];
@@ -34,12 +34,14 @@ export interface AppOptions extends HubOptions {
 export interface RunningApp {
   url: string;
   hub: Hub;
-  /** The local credential: in the served page, and what scripts send (`x-pairpilot-token`, `/ws?token=`). */
+  /** The local credential: in the served page, and what scripts send (`x-pairspective-token`, `/ws?token=`). */
   token: string;
   close(): Promise<void>;
 }
 
-export const TOKEN_HEADER = "x-pairpilot-token";
+export const TOKEN_HEADER = "x-pairspective-token";
+/** The header from before the rename (PairPilot), still accepted for now. */
+export const LEGACY_TOKEN_HEADER = "x-pairpilot-token";
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 
 /** The request is for this machine by a name we expect (a DNS-rebinding page uses its own host name). */
@@ -99,7 +101,7 @@ export async function startApp(opts: AppOptions): Promise<RunningApp> {
     }
     const api = url.pathname === "/api/sessions" || url.pathname.startsWith("/api/sessions/") || url.pathname.startsWith("/api/agent") || url.pathname === "/api/settings";
     // The sessions and the driver's settings: this page's origin (or none: a script) and the local token, always.
-    if (api && (!sameOrigin(req) || !tokenOk(req.headers[TOKEN_HEADER], token))) {
+    if (api && (!sameOrigin(req) || !tokenOk(req.headers[TOKEN_HEADER] ?? req.headers[LEGACY_TOKEN_HEADER], token))) {
       res.writeHead(403, { "content-type": "application/json", "cache-control": "no-store" });
       res.end(JSON.stringify({ error: "Forbidden." }));
       return;
@@ -135,7 +137,7 @@ export async function startApp(opts: AppOptions): Promise<RunningApp> {
     // The page carries the local token (only a same-origin page can read it).
     const page = (html: Buffer) => {
       res.writeHead(200, { "content-type": MIME[".html"], "cache-control": "no-store" });
-      res.end(html.toString("utf8").replace("</head>", `<meta name="pairpilot-token" content="${token}"></head>`));
+      res.end(html.toString("utf8").replace("</head>", `<meta name="pairspective-token" content="${token}"></head>`));
     };
     try {
       const target = inside ? file : path.join(staticDir, "index.html");

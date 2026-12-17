@@ -1,4 +1,4 @@
-/** Wire protocol between the PairPilot server and the browser UI (JSON over WebSocket). */
+/** Wire protocol between the Pairspective server and the browser UI (JSON over WebSocket). */
 
 import type { AgentKind } from "./agents";
 import type { SessionSummary } from "./sessions";

@@ -5,8 +5,8 @@ import type { SessionSummary } from "../src/shared/sessions";
 const s = (id: string, over: Partial<SessionSummary> = {}): SessionSummary => ({
   id,
   title: `Session ${id}`,
-  workspace: `/home/me/PairPilotWorkspace/${id}`,
-  workspaceLabel: `~/PairPilotWorkspace/${id}`,
+  workspace: `/home/me/PairspectiveWorkspace/${id}`,
+  workspaceLabel: `~/PairspectiveWorkspace/${id}`,
   agentLabel: "LLM API · Ollama",
   model: "qwen2.5-coder",
   status: "idle",
@@ -45,9 +45,9 @@ describe("the sessions home", () => {
 
 describe("in a session", () => {
   it("the browser tab shows the session's title and status, so several tabs are told apart", () => {
-    expect(tabTitle("FizzBuzz", "running")).toBe("FizzBuzz · Running — PairPilot");
-    expect(tabTitle("FizzBuzz", "waiting")).toBe("● FizzBuzz · Waiting for you — PairPilot");
-    expect(tabTitle(undefined, "idle")).toBe("PairPilot");
+    expect(tabTitle("FizzBuzz", "running")).toBe("FizzBuzz · Running — Pairspective");
+    expect(tabTitle("FizzBuzz", "waiting")).toBe("● FizzBuzz · Waiting for you — Pairspective");
+    expect(tabTitle(undefined, "idle")).toBe("Pairspective");
   });
 
   it("only a visible, focused tab speaks", () => {

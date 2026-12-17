@@ -96,7 +96,7 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
 const msg = (text: string) => ({ type: "run_item_stream_event", name: "message_output_created", item: { rawItem: { type: "message", role: "assistant", content: [{ type: "output_text", text }] } } });
 
 describe("OpenAI Agents SDK backend: the agent", () => {
-  it("PairPilot's six tools plus gated view/glob/grep; no parallel tool calls; the shared prompt; tracing off", async () => {
+  it("Pairspective's six tools plus gated view/glob/grep; no parallel tool calls; the shared prompt; tracing off", async () => {
     const f = fakeSdk(async function* (input) {
       return { history: input };
     });
@@ -105,7 +105,7 @@ describe("OpenAI Agents SDK backend: the agent", () => {
     const cfg = (await captureAgent(factory, h)).config;
     expect(cfg.tools.map((t: any) => t.name)).toEqual(["say", "type_code", "replace_code", "delete_file", "run_command", "ask_navigator", "view", "glob", "grep"]);
     expect(cfg.modelSettings.parallelToolCalls).toBe(false);
-    expect(cfg.instructions).toContain("You are PairPilot, the DRIVER");
+    expect(cfg.instructions).toContain("You are Pairspective, the DRIVER");
     expect(cfg.instructions).toContain("view, glob and grep");
     expect(cfg.model.kind).toBe("responses");
     expect(f.tracingDisabled()).toBe(true);

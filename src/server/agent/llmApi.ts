@@ -18,7 +18,7 @@ export interface ApiToolCall {
   args: unknown;
   /** The arguments couldn't be parsed (the model gets this back as an error). */
   argsError?: string;
-  /** PairPilot made the id up (Gemini without call ids): it isn't sent back. */
+  /** Pairspective made the id up (Gemini without call ids): it isn't sent back. */
   synthetic?: boolean;
 }
 
@@ -382,7 +382,7 @@ export function createLlmClient(ep: ApiEndpoint, deps: { fetch?: typeof fetch; s
   const headers = (): Record<string, string> => {
     if (azure) return { "api-key": s.apiKey ?? "" };
     const h: Record<string, string> = s.apiKey ? { authorization: `Bearer ${s.apiKey}` } : {};
-    if (ep.provider === "openrouter") Object.assign(h, { "x-title": "PairPilot", "http-referer": "https://alejandroechev.github.io/pairpilot/" });
+    if (ep.provider === "openrouter") Object.assign(h, { "x-title": "Pairspective", "http-referer": "https://alejandroechev.github.io/pairspective/" });
     return h;
   };
   return {

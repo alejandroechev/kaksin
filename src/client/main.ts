@@ -37,6 +37,7 @@ import {
   resumedTabs,
   thinkingCard,
   speedUi,
+  readStored,
   togglePane,
   typingLine,
   type PaneId,
@@ -52,12 +53,12 @@ import { DEFAULT_CHANGE_PAUSE_MS, DEFAULT_EDIT_PAUSE_MS, type AgentStatus, type 
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
-const PANE_KEY = "pairpilot.pane";
-const FOLLOW_FILE_KEY = "pairpilot.followFile";
-const FOLLOW_SCROLL_KEY = "pairpilot.followScroll";
-const VIEW_KEY = "pairpilot.changeView";
-const BASELINE_KEY = "pairpilot.baseline";
-const VOICE_KEY = "pairpilot.voice";
+const PANE_KEY = "pairspective.pane";
+const FOLLOW_FILE_KEY = "pairspective.followFile";
+const FOLLOW_SCROLL_KEY = "pairspective.followScroll";
+const VIEW_KEY = "pairspective.changeView";
+const BASELINE_KEY = "pairspective.baseline";
+const VOICE_KEY = "pairspective.voice";
 const PANE_TITLES: Record<PaneId, string> = { changes: "Changes", chat: "Chat", tools: "Tools", settings: "Settings", shortcuts: "Shortcuts" };
 const PANE_ICONS = { changes: "list-bullet", chat: "chat-bubble-left-right", tools: "command-line", settings: "cog-6-tooth", shortcuts: "keyboard" } as const;
 /** Option is the modifier on a Mac (its labels: ⌥F); Alt elsewhere. */
@@ -79,9 +80,9 @@ const state = {
   files: [] as string[],
   work: { editing: null as string | null, unfinished: [] as string[] },
   /** Follow file: show the driver's file. */
-  follow: readToggle(localStorage.getItem(FOLLOW_FILE_KEY)),
+  follow: readToggle(readStored(localStorage, FOLLOW_FILE_KEY)),
   /** Follow scroll: keep the driver's caret (or the next edit's target) in view. */
-  followScroll: readToggle(localStorage.getItem(FOLLOW_SCROLL_KEY)),
+  followScroll: readToggle(readStored(localStorage, FOLLOW_SCROLL_KEY)),
   /** Tabs I opened. */
   opened: [] as string[],
   /** A file I'm looking at instead of the driver's; null: the driver's. */
@@ -95,7 +96,7 @@ const state = {
   chips: [] as SelectionChip[],
   pendingSel: null as SelectionChip | null,
   pendingSelTimer: 0,
-  pane: readPane(localStorage.getItem(PANE_KEY)),
+  pane: readPane(readStored(localStorage, PANE_KEY)),
   /** This page's session (/s/<id>); undefined on the sessions home / start screen. */
   sessionId: sessionIdFromPath(location.pathname),
   title: undefined as string | undefined,
@@ -106,8 +107,8 @@ const state = {
   wantStart: false,
   audible: true,
   /** How the agent's changes show: marks, an inline diff, or nothing; and since when. */
-  changeView: readView(localStorage.getItem(VIEW_KEY)),
-  baseline: readBaseline(localStorage.getItem(BASELINE_KEY)),
+  changeView: readView(readStored(localStorage, VIEW_KEY)),
+  baseline: readBaseline(readStored(localStorage, BASELINE_KEY)),
   /** The thinking card: since when the driver thinks, what it did last, its reasoning summary. */
   thinkingSince: 0,
   lastAction: "",
@@ -155,14 +156,14 @@ function send(msg: ClientMessage): void {
 }
 
 /** The drive's lease (server-issued, per drive), kept for this tab: a reload presents it and keeps driving. */
-const leaseKey = (session: string) => `pairpilot.lease.${session}`;
+const leaseKey = (session: string) => `pairspective.lease.${session}`;
 
 function connect(): void {
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const params = new URLSearchParams({ token: localToken() });
   if (state.sessionId) {
     params.set("session", state.sessionId);
-    const lease = sessionStorage.getItem(leaseKey(state.sessionId));
+    const lease = readStored(sessionStorage, leaseKey(state.sessionId));
     if (lease) params.set("lease", lease);
   }
   const ws = new WebSocket(`${proto}://${location.host}/ws?${params}`);
@@ -179,7 +180,7 @@ function connect(): void {
     // The server released this client's hold with the socket: back to live.
     outbox.length = 0;
     player.goLive();
-    setBanner("Disconnected from the PairPilot server — retrying…", true);
+    setBanner("Disconnected from the Pairspective server — retrying…", true);
     setTimeout(connect, 1000);
   };
 }
@@ -282,7 +283,7 @@ function showLobby(): void {
 function updateTitle(): void {
   const own = state.sessions.find((x) => x.id === state.sessionId);
   if (own) state.title = own.title;
-  document.title = state.sessionActive ? tabTitle(state.title, listStatus(state.status, state.live)) : "PairPilot";
+  document.title = state.sessionActive ? tabTitle(state.title, listStatus(state.status, state.live)) : "Pairspective";
 }
 
 /** Only the tab you're looking at speaks; the others show subtitles. */
@@ -1505,7 +1506,7 @@ function applyPrefs(p: Settings): void {
         if ([...sel.options].some((o) => o.value === p.voice)) sel.value = p.voice;
         if (($("voice-lab") as HTMLDetailsElement).open) renderVoiceLab();
       }
-    } else if (localStorage.getItem(VOICE_KEY)) missing.voice = localStorage.getItem(VOICE_KEY)!;
+    } else if (readStored(localStorage, VOICE_KEY)) missing.voice = readStored(localStorage, VOICE_KEY)!;
     if (typeof p.speechRate === "number") {
       speaker.rate = clampRate(p.speechRate);
       $<HTMLInputElement>("rate").value = String(speaker.rate);
@@ -2073,7 +2074,7 @@ function chooseVoice(v: SpeechSynthesisVoice | undefined): void {
 function wireVoices(): void {
   const sel = $<HTMLSelectElement>("voice-select");
   // The chosen voice speaks from the first sentence, even before the browser lists its voices.
-  speaker.setVoiceKey(localStorage.getItem(VOICE_KEY));
+  speaker.setVoiceKey(readStored(localStorage, VOICE_KEY));
   const fill = () => {
     const list = voiceList();
     if (!list.length) return;
@@ -2085,7 +2086,7 @@ function wireVoices(): void {
         return o;
       }),
     );
-    const chosen = findVoice(list, speaker.voice ? speaker.voice.voiceURI || speaker.voice.name : localStorage.getItem(VOICE_KEY)) ?? pickDefaultVoice(list);
+    const chosen = findVoice(list, speaker.voice ? speaker.voice.voiceURI || speaker.voice.name : readStored(localStorage, VOICE_KEY)) ?? pickDefaultVoice(list);
     if (chosen) {
       sel.value = chosen.voiceURI || chosen.name;
       speaker.setVoiceKey(chosen.voiceURI || chosen.name);
@@ -2170,7 +2171,7 @@ function checkSupport(): void {
 state.audible = audibleNow({ visibility: document.visibilityState, focused: document.hasFocus() });
 
 // Test/automation hooks.
-(window as unknown as { __pairpilot: unknown }).__pairpilot = {
+(window as unknown as { __pairspective: unknown }).__pairspective = {
   editorText: () => editor.text,
   editorPath: () => editor.path,
   status: () => state.status,

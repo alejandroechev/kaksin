@@ -8,11 +8,11 @@ import { AGENT_E2E } from "./agentServer";
  * The first-run Agent step, against e2e/agentServer.ts: no saved choice, ANTHROPIC_API_KEY
  * and ANTHROPIC_BASE_URL set (pointing at a fake Anthropic API), Copilot and local servers
  * not probed, plus fake OpenAI-compatible and Gemini servers. Config goes to an isolated
- * HOME, never the user's ~/.pairpilot.
+ * HOME, never the user's ~/.pairspective.
  */
 
 const SHOTS = path.resolve("docs/screenshots");
-const CONFIG = path.join(AGENT_E2E.home, ".pairpilot", "config.json");
+const CONFIG = path.join(AGENT_E2E.home, ".pairspective", "config.json");
 const OPENAI_URL = `http://127.0.0.1:${AGENT_E2E.openaiPort}/v1`;
 const ANTHROPIC_URL = `http://127.0.0.1:${AGENT_E2E.anthropicPort}`;
 const GEMINI_URL = `http://127.0.0.1:${AGENT_E2E.geminiPort}`;
@@ -59,9 +59,9 @@ async function newSessionScreen(page: Page) {
 
 /** Waits for the session to type add.js and run it; returns the workspace. */
 async function adderSession(page: Page): Promise<string> {
-  await expect(page.locator("#workspace-path")).toHaveAttribute("title", /PairPilotWorkspace/);
+  await expect(page.locator("#workspace-path")).toHaveAttribute("title", /PairspectiveWorkspace/);
   const ws = (await page.locator("#workspace-path").getAttribute("title"))!;
-  expect(ws).toContain(path.join(AGENT_E2E.home, "PairPilotWorkspace"));
+  expect(ws).toContain(path.join(AGENT_E2E.home, "PairspectiveWorkspace"));
   await expect.poll(() => fs.readFile(path.join(ws, "add.js"), "utf8").catch(() => null), { timeout: 45_000 }).toBe(AGENT_E2E.adder);
   await expect(page.locator("#cmd-chip")).toContainText("exit 0", { timeout: 30_000 });
   await expect(page.locator("#player-status")).toHaveText("1× · Idle", { timeout: 30_000 });

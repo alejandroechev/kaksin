@@ -1,5 +1,5 @@
 /**
- * The backend's own tools, routed through PairPilot (the fake driver plays an SDK's part):
+ * The backend's own tools, routed through Pairspective (the fake driver plays an SDK's part):
  * a web tool as a timeline step, a built-in edit typed in the shared editor, the backend's
  * shell mirrored in the terminal with the files it changed as steps.
  */
@@ -11,9 +11,9 @@ import { resetSettings } from "./settings";
 
 const WS_ROOT = path.resolve(".test-workspaces/e2e");
 type View = { behind: boolean; live: number; chapters: Array<{ t: number; card: { title: string; path: string } }> };
-type Hooks = { __pairpilot: { editorText(): string; view(): View } };
-const editorText = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__pairpilot.editorText());
-const playerView = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__pairpilot.view());
+type Hooks = { __pairspective: { editorText(): string; view(): View } };
+const editorText = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__pairspective.editorText());
+const playerView = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__pairspective.view());
 const fakeLog = async (page: Page) => (await (await page.request.get("/api/fake/log")).json()) as { received: string[] };
 const readDisk = (file: string) => fs.readFile(file, "utf8").catch(() => null);
 const status = (page: Page) => page.locator("#player-status");

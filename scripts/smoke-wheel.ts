@@ -37,9 +37,9 @@ const note = (kind: string, text: string) => {
 };
 
 function serve(): ChildProcess {
-  const env: NodeJS.ProcessEnv = { ...process.env, PAIRPILOT_TOKEN: TOKEN, PAIRPILOT_PORT: String(PORT), PAIRPILOT_NO_OPEN: "1", PAIRPILOT_AGENT: "copilot", PAIRPILOT_CONFIG_DIR: CONFIG, PAIRPILOT_WORKSPACE_ROOT: path.join(BASE, "ws") };
+  const env: NodeJS.ProcessEnv = { ...process.env, PAIRSPECTIVE_TOKEN: TOKEN, PAIRSPECTIVE_PORT: String(PORT), PAIRSPECTIVE_NO_OPEN: "1", PAIRSPECTIVE_AGENT: "copilot", PAIRSPECTIVE_CONFIG_DIR: CONFIG, PAIRSPECTIVE_WORKSPACE_ROOT: path.join(BASE, "ws") };
   delete env.COPILOT_CLI_PATH;
-  if (process.env.SMOKE_MODEL) env.PAIRPILOT_MODEL = process.env.SMOKE_MODEL;
+  if (process.env.SMOKE_MODEL) env.PAIRSPECTIVE_MODEL = process.env.SMOKE_MODEL;
   const child = spawn(process.execPath, ["--import", "tsx", "src/server/main.ts"], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
   child.stderr?.on("data", (d) => process.stderr.write(`[server] ${d}`));
   return child;

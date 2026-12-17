@@ -91,7 +91,7 @@ describe("LLM API mode: the agent loop", () => {
     await agent.send("build it");
     await waitFor(() => log.includes("turnEnd"));
     expect(log).toEqual(["text:Starting.", "say:hi", "type:b.js", "readStart:3", "note:🔍 view a.js", "readEnd:3", "text:Done.", "endReads", "turnEnd"]);
-    expect(requests[0]!.system).toContain("You are PairPilot, the DRIVER");
+    expect(requests[0]!.system).toContain("You are Pairspective, the DRIVER");
     expect(requests[0]!.tools.map((t) => t.name)).toEqual([...API_TOOL_NAMES]);
     expect(requests[0]!.messages).toEqual([{ role: "user", text: "build it" }]);
     // Each request carries the conversation so far, with the results in call order.

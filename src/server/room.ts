@@ -124,7 +124,7 @@ export class Room implements UiPort {
         this.touch();
       },
       ownerConnected: (owner) => owner === API_OWNER || (this.driver !== null && this.wheel.owner === owner),
-      graceMs: deps.wheelGraceMs ?? (Number(process.env.PAIRPILOT_WHEEL_GRACE_MS) || DEFAULT_WHEEL_GRACE_MS),
+      graceMs: deps.wheelGraceMs ?? (Number(process.env.PAIRSPECTIVE_WHEEL_GRACE_MS) || DEFAULT_WHEEL_GRACE_MS),
     });
     this.wheel.pendingNotice = pendingNotice;
   }
@@ -411,7 +411,7 @@ export class Room implements UiPort {
       try {
         await this.deps.beforeLive(this);
         const outcome = await this.session.resume(this.storedResume?.handle, transcriptSummary(this.deps.info.task, this.transcriptLog, this.files));
-        // The navigator drove when PairPilot stopped (or while it wasn't live): the agent hears what changed.
+        // The navigator drove when Pairspective stopped (or while it wasn't live): the agent hears what changed.
         const notice = this.wheel.pendingNotice;
         this.wheel.pendingNotice = undefined;
         if (notice) this.session.addNotice(notice);
@@ -550,7 +550,7 @@ export class Room implements UiPort {
 
   /** Server shutdown: saved (with the resume handle), then the backend is closed. */
   async shutdown(): Promise<void> {
-    // Driving when PairPilot stops: treated as handed back with what was saved; the agent hears it when it resumes.
+    // Driving when Pairspective stops: treated as handed back with what was saved; the agent hears it when it resumes.
     await this.wheel.stopDriving().catch(() => undefined);
     this.wheel.dispose();
     if (this.live) {

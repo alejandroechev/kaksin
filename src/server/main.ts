@@ -2,8 +2,11 @@
 // SDK version doesn't speak; always use the SDK's bundled runtime instead.
 delete process.env.COPILOT_CLI_PATH;
 
+import "./legacyEnv";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
+import { migrateLegacyConfig } from "./legacy";
 import { SessionStore } from "./sessionStore";
 import { GlobalSettings } from "./globalSettings";
 import { startApp } from "./app";
@@ -12,24 +15,26 @@ import { AgentSettings, ConfigStore, defaultConfigDir } from "./agent/agentSetti
 import { AgentService } from "./agent/service";
 import { detectEnvironment, httpProbe } from "./agent/detect";
 
-const port = Number(process.env.PAIRPILOT_PORT ?? 4317);
+const port = Number(process.env.PAIRSPECTIVE_PORT ?? 4317);
 
-// The driver: PAIRPILOT_AGENT / _PROVIDER / _MODEL / _BASE_URL, else the choice saved in
-// ~/.pairpilot/config.json (made on the start screen), else GitHub Copilot.
+// The driver: PAIRSPECTIVE_AGENT / _PROVIDER / _MODEL / _BASE_URL, else the choice saved in
+// ~/.pairspective/config.json (made on the start screen), else GitHub Copilot.
+// Renamed from PairPilot: the first start copies ~/.pairpilot's settings, config and sessions.
+if (!process.env.PAIRSPECTIVE_CONFIG_DIR) await migrateLegacyConfig(defaultConfigDir(), path.join(os.homedir(), ".pairpilot")).catch((e) => console.warn(`Couldn't copy ~/.pairpilot: ${(e as Error).message}`));
 const settings = await AgentSettings.open(new ConfigStore(defaultConfigDir()), process.env);
 const agents = new AgentService(settings, {
   detect: () =>
     detectEnvironment({
       env: process.env,
-      // PAIRPILOT_DETECT_LOCAL=0: don't probe for a local Ollama / LM Studio.
-      probe: (url) => (process.env.PAIRPILOT_DETECT_LOCAL === "0" ? Promise.resolve(false) : httpProbe(url)),
+      // PAIRSPECTIVE_DETECT_LOCAL=0: don't probe for a local Ollama / LM Studio.
+      probe: (url) => (process.env.PAIRSPECTIVE_DETECT_LOCAL === "0" ? Promise.resolve(false) : httpProbe(url)),
       exists: (f) =>
         fs
           .access(f)
           .then(() => true)
           .catch(() => false),
       copilot: async () => {
-        if (process.env.PAIRPILOT_SKIP_COPILOT_DETECT === "1") return { ok: false, error: "not checked (PAIRPILOT_SKIP_COPILOT_DETECT=1)" };
+        if (process.env.PAIRSPECTIVE_SKIP_COPILOT_DETECT === "1") return { ok: false, error: "not checked (PAIRSPECTIVE_SKIP_COPILOT_DETECT=1)" };
         let timer: NodeJS.Timeout | undefined;
         try {
           const models = await Promise.race([
@@ -44,11 +49,11 @@ const agents = new AgentService(settings, {
     }),
 });
 
-// Stored sessions: ~/.pairpilot/sessions/<id>.json (dir 0700, files 0600).
+// Stored sessions: ~/.pairspective/sessions/<id>.json (dir 0700, files 0600).
 const store = new SessionStore(path.join(defaultConfigDir(), "sessions"));
-const maxRunning = Number(process.env.PAIRPILOT_MAX_RUNNING);
+const maxRunning = Number(process.env.PAIRSPECTIVE_MAX_RUNNING);
 
-// The settings, global for now (every session and tab): ~/.pairpilot/settings.json (0600);
+// The settings, global for now (every session and tab): ~/.pairspective/settings.json (0600);
 // the first time, from the most recently used stored session's.
 const settingsStore = await GlobalSettings.open(path.join(defaultConfigDir(), "settings.json"), {
   seed: async () => (await store.list()).sort((a, b) => b.updatedAt - a.updatedAt)[0]?.settings,
@@ -60,16 +65,16 @@ const app = await startApp({
   store,
   settings: settingsStore,
   ...(Number.isFinite(maxRunning) && maxRunning > 0 ? { maxRunning } : {}),
-  workspaceRoot: process.env.PAIRPILOT_WORKSPACE_ROOT || undefined,
-  // The local credential scripts send (x-pairpilot-token, /ws?token=); random per start unless given.
-  token: process.env.PAIRPILOT_TOKEN || undefined,
-  allowedHosts: (process.env.PAIRPILOT_ALLOWED_HOSTS ?? "").split(",").map((h) => h.trim()).filter(Boolean),
+  workspaceRoot: process.env.PAIRSPECTIVE_WORKSPACE_ROOT || undefined,
+  // The local credential scripts send (x-pairspective-token, /ws?token=); random per start unless given.
+  token: process.env.PAIRSPECTIVE_TOKEN || undefined,
+  allowedHosts: (process.env.PAIRSPECTIVE_ALLOWED_HOSTS ?? "").split(",").map((h) => h.trim()).filter(Boolean),
 });
 const sel = settings.selection();
-console.log(`PairPilot (${sel.agent} driver${sel.agent === "copilot" || sel.agent === "fake" ? "" : `, ${sel.provider}`}) listening on ${app.url}`);
-if (!process.env.PAIRPILOT_TOKEN) console.log(`Local API token (scripts send it as x-pairpilot-token, or /ws?token=): ${app.token}`);
+console.log(`Pairspective (${sel.agent} driver${sel.agent === "copilot" || sel.agent === "fake" ? "" : `, ${sel.provider}`}) listening on ${app.url}`);
+if (!process.env.PAIRSPECTIVE_TOKEN) console.log(`Local API token (scripts send it as x-pairspective-token, or /ws?token=): ${app.token}`);
 
-if (!process.env.PAIRPILOT_NO_OPEN) {
+if (!process.env.PAIRSPECTIVE_NO_OPEN) {
   const { default: open } = await import("open");
   open(app.url).catch(() => console.log(`Open ${app.url} in Chrome.`));
 }

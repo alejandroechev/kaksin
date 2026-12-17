@@ -7,28 +7,28 @@ import { installSpeechMocks } from "./speechMocks";
 /**
  * Stored and concurrent sessions, against a server this spec starts itself (so it can
  * restart it): the scripted driver, an isolated HOME (sessions go to
- * <home>/.pairpilot/sessions, never the user's), port 4320.
+ * <home>/.pairspective/sessions, never the user's), port 4320.
  */
 
 const PORT = 4320;
 const BASE = `http://localhost:${PORT}`;
 const HOME = path.resolve(".test-workspaces/e2e-sessions-home");
-const WS_ROOT = path.join(HOME, "PairPilotWorkspace");
+const WS_ROOT = path.join(HOME, "PairspectiveWorkspace");
 const SHOTS = path.resolve("docs/screenshots");
 
 let server: ChildProcess | undefined;
 
 async function startServer(): Promise<void> {
   const env: NodeJS.ProcessEnv = { ...process.env };
-  for (const k of Object.keys(env)) if (/^(ANTHROPIC_|OPENAI_|AZURE_OPENAI_|GEMINI_|GOOGLE_API|OPENROUTER_|GROQ_|PAIRPILOT_)/.test(k)) delete env[k];
+  for (const k of Object.keys(env)) if (/^(ANTHROPIC_|OPENAI_|AZURE_OPENAI_|GEMINI_|GOOGLE_API|OPENROUTER_|GROQ_|PAIRSPECTIVE_)/.test(k)) delete env[k];
   Object.assign(env, {
     HOME,
-    PAIRPILOT_AGENT: "fake",
-    PAIRPILOT_PORT: String(PORT),
-    PAIRPILOT_NO_OPEN: "1",
-    PAIRPILOT_WORKSPACE_ROOT: WS_ROOT,
-    PAIRPILOT_SKIP_COPILOT_DETECT: "1",
-    PAIRPILOT_DETECT_LOCAL: "0",
+    PAIRSPECTIVE_AGENT: "fake",
+    PAIRSPECTIVE_PORT: String(PORT),
+    PAIRSPECTIVE_NO_OPEN: "1",
+    PAIRSPECTIVE_WORKSPACE_ROOT: WS_ROOT,
+    PAIRSPECTIVE_SKIP_COPILOT_DETECT: "1",
+    PAIRSPECTIVE_DETECT_LOCAL: "0",
   });
   const child = spawn(process.execPath, ["--import", "tsx", "src/server/main.ts"], { env, stdio: ["ignore", "pipe", "pipe"] });
   server = child;
@@ -72,8 +72,8 @@ test.afterAll(async () => {
   await stopServer();
 });
 
-type Hooks = { __pairpilot: { editorText(): string } };
-const editorText = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__pairpilot.editorText());
+type Hooks = { __pairspective: { editorText(): string } };
+const editorText = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__pairspective.editorText());
 const spoken = (page: Page) => page.evaluate(() => (window as unknown as { __speech: { spoken: string[] } }).__speech.spoken.length);
 const idOf = (page: Page) => /\/s\/([\w-]+)$/.exec(page.url())?.[1] ?? "";
 const row = (page: Page, title: string) => page.locator(".session-row", { has: page.locator(".session-title", { hasText: title }) });
@@ -115,8 +115,8 @@ test("two sessions run at once in two tabs, isolated: typing or rewinding in one
   await expect(row(b, "Session one: FizzBuzz").locator(".status-badge")).toHaveText("Running");
   const idB = await startFrom(b, "Session two: FizzBuzz again");
   expect(idB).not.toBe(idA);
-  await expect(b).toHaveTitle(/^Session two: FizzBuzz again · Running — PairPilot$/);
-  await expect(a).toHaveTitle(/^Session one: FizzBuzz · Running — PairPilot$/);
+  await expect(b).toHaveTitle(/^Session two: FizzBuzz again · Running — Pairspective$/);
+  await expect(a).toHaveTitle(/^Session one: FizzBuzz · Running — Pairspective$/);
   await expect(b.locator("#fh-marker")).toHaveAttribute("data-marker", "typing", { timeout: 20_000 });
   await expect(a.locator("#fh-marker")).toHaveAttribute("data-marker", "typing", { timeout: 20_000 });
 
@@ -133,7 +133,7 @@ test("two sessions run at once in two tabs, isolated: typing or rewinding in one
   await b.keyboard.press("Alt+Space");
   await b.keyboard.press("Alt+ArrowLeft");
   await expect(b.locator("#behind-chip")).toBeVisible();
-  const behind = (await b.evaluate(() => (window as unknown as { __pairpilot: { view(): { live: number } } }).__pairpilot.view().live)) as number;
+  const behind = (await b.evaluate(() => (window as unknown as { __pairspective: { view(): { live: number } } }).__pairspective.view().live)) as number;
   expect(await grows(a)).toBe(true);
   await b.keyboard.press("Alt+KeyL");
   await expect(b.locator("#behind-chip")).toBeHidden();
@@ -155,7 +155,7 @@ test("two sessions run at once in two tabs, isolated: typing or rewinding in one
   await a.locator("#ask-input").fill("yes please");
   await a.locator("#ask-input").press("Enter");
   await expect(a.locator("#player-status")).toHaveText("1× · Idle", { timeout: 45_000 });
-  await expect(b).toHaveTitle(/^● Session two: FizzBuzz again · Waiting for you — PairPilot$/);
+  await expect(b).toHaveTitle(/^● Session two: FizzBuzz again · Waiting for you — Pairspective$/);
   expect(await fs.readFile(path.join(WS_ROOT, (await a.locator("#workspace-path").getAttribute("title"))!.split("/").pop()!, "fizzbuzz.js"), "utf8")).toContain("require.main === module");
 
   // The sessions home lists both, newest activity first, with their status.
@@ -182,10 +182,10 @@ test("two sessions run at once in two tabs, isolated: typing or rewinding in one
 
 test("a server restart: both sessions still listed (Ended) and resumable — transcript, files and the conversation continue", async ({ context }) => {
   await stopServer();
-  const files = await fs.readdir(path.join(HOME, ".pairpilot", "sessions"));
+  const files = await fs.readdir(path.join(HOME, ".pairspective", "sessions"));
   expect(files.filter((f) => f.endsWith(".json")).length).toBe(2);
-  expect((await fs.stat(path.join(HOME, ".pairpilot", "sessions"))).mode & 0o777).toBe(0o700);
-  for (const f of files) expect((await fs.stat(path.join(HOME, ".pairpilot", "sessions", f))).mode & 0o777).toBe(0o600);
+  expect((await fs.stat(path.join(HOME, ".pairspective", "sessions"))).mode & 0o777).toBe(0o700);
+  for (const f of files) expect((await fs.stat(path.join(HOME, ".pairspective", "sessions", f))).mode & 0o777).toBe(0o600);
   await startServer();
 
   const page = await newPage(context);
@@ -196,7 +196,7 @@ test("a server restart: both sessions still listed (Ended) and resumable — tra
 
   await row(page, "FizzBuzz kata").locator(".s-resume").click();
   await expect(page).toHaveURL(/\/s\/[\w-]+$/);
-  await expect(page).toHaveTitle(/^FizzBuzz kata · Ended — PairPilot$/);
+  await expect(page).toHaveTitle(/^FizzBuzz kata · Ended — Pairspective$/);
   await expect(page.locator("#resumed-note")).toHaveText("Resumed — earlier history is in Chat");
   // Its file comes back in the editor (the others in the quick switcher); the timeline starts empty.
   await expect(page.locator("#fh-path")).toHaveText("fizzbuzz.js");
@@ -213,13 +213,13 @@ test("a server restart: both sessions still listed (Ended) and resumable — tra
   await page.locator("#ask-input").press("Enter");
   await expect(page.locator(".msg.agent", { hasText: "You said: what was the task?" })).toBeVisible({ timeout: 20_000 });
   await expect(page.locator("#transcript")).toContainText("Resumed with fake-driver");
-  await expect(page).toHaveTitle(/^FizzBuzz kata · (Idle|Running) — PairPilot$/);
+  await expect(page).toHaveTitle(/^FizzBuzz kata · (Idle|Running) — Pairspective$/);
 
   // The Sessions menu in the header lists the other session.
   await page.locator("#sessions-btn").click();
   await expect(page.locator(".switch-session.current")).toContainText("FizzBuzz kata (this one)");
   await page.locator(".switch-session:not(.current)", { hasText: "Session two" }).click();
-  await expect(page).toHaveTitle(/^Session two: FizzBuzz again · Ended — PairPilot$/);
+  await expect(page).toHaveTitle(/^Session two: FizzBuzz again · Ended — Pairspective$/);
   await expect(page.locator("#transcript")).toContainText("Should I add a little runner");
 
   // Delete (with a confirmation); the workspace stays on disk.
@@ -233,7 +233,7 @@ test("a server restart: both sessions still listed (Ended) and resumable — tra
   await expect(row(page, "Session two")).toHaveCount(0);
   await expect(row(page, "FizzBuzz kata")).toHaveCount(1);
   expect((await fs.stat(ws2)).isDirectory()).toBe(true);
-  expect((await fs.readdir(path.join(HOME, ".pairpilot", "sessions"))).filter((f) => f.endsWith(".json")).length).toBe(1);
+  expect((await fs.readdir(path.join(HOME, ".pairspective", "sessions"))).filter((f) => f.endsWith(".json")).length).toBe(1);
 
   // A deleted session's page lands on the home.
   await page.goto(`${BASE}/s/20260101-000000-deadbeef`);

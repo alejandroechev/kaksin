@@ -6,8 +6,8 @@ import type { Settings, TranscriptEntry, WorkFiles } from "../shared/protocol";
 import { isSessionId, type ListStatus } from "../shared/sessions";
 
 /**
- * One stored pairing session, ~/.pairpilot/sessions/<id>.json. Never holds an API key:
- * keys stay in the agent settings (~/.pairpilot/config.json, and only when remembered).
+ * One stored pairing session, ~/.pairspective/sessions/<id>.json. Never holds an API key:
+ * keys stay in the agent settings (~/.pairspective/config.json, and only when remembered).
  */
 export interface StoredSession {
   version: 1;
@@ -25,7 +25,7 @@ export interface StoredSession {
   settings: Settings;
   /** What the backend needs to continue the conversation (a session id, or the history). */
   resume?: { kind: AgentKind; handle: unknown };
-  /** The navigator was driving when PairPilot stopped: what they changed, told to the agent when it resumes. */
+  /** The navigator was driving when Pairspective stopped: what they changed, told to the agent when it resumes. */
   wheelNotice?: string;
 }
 
@@ -98,7 +98,7 @@ export class SessionStore {
     try {
       const v = JSON.parse(text) as unknown;
       if (looksStored(v)) return v;
-      this.warn(`skipped ${path.basename(file)}: not a PairPilot session`);
+      this.warn(`skipped ${path.basename(file)}: not a Pairspective session`);
     } catch (e) {
       this.warn(`skipped ${path.basename(file)}: ${(e as Error).message}`);
     }

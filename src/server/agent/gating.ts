@@ -1,7 +1,7 @@
 /**
  * What a driver session may run, and when — shared by every backend. The driver gets
- * only read-only file tools plus PairPilot's own tools (which pace and gate themselves).
- * A read runs inside the SDK (or in PairPilot, see {@link gatedRead}), so it is gated
+ * only read-only file tools plus Pairspective's own tools (which pace and gate themselves).
+ * A read runs inside the SDK (or in Pairspective, see {@link gatedRead}), so it is gated
  * here: it starts only at live (see ToolHost.readStart), is denied if the navigator
  * interrupted meanwhile, and its result is handed back only at live.
  * Kept free of SDK imports so it can be unit tested.
@@ -10,7 +10,7 @@
 export const READ_ONLY_BUILTINS = ["view", "glob", "grep"] as const;
 export const CUSTOM_TOOLS = ["say", "type_code", "replace_code", "delete_file", "run_command", "ask_navigator"] as const;
 
-/** The names a backend uses for the read-only tools and for PairPilot's tools. */
+/** The names a backend uses for the read-only tools and for Pairspective's tools. */
 export interface ToolNames {
   reads: readonly string[];
   custom: readonly string[];
@@ -19,7 +19,10 @@ export interface ToolNames {
 /** The Copilot SDK: built-in view / glob / grep, custom tools by their own names. */
 export const COPILOT_TOOL_NAMES: ToolNames = { reads: READ_ONLY_BUILTINS, custom: CUSTOM_TOOLS };
 
-/** The Claude Agent SDK: built-in Read / Glob / Grep; custom tools served by the in-process MCP server "pairpilot". */
+/**
+ * The Claude Agent SDK: built-in Read / Glob / Grep; custom tools served by the in-process MCP server "pairpilot"
+ * (its name from before the rename to Pairspective, kept so resumed Claude sessions keep their tool names).
+ */
 export const CLAUDE_MCP_SERVER = "pairpilot";
 export const CLAUDE_READ_TOOLS = ["Read", "Glob", "Grep"] as const;
 export const CLAUDE_TOOL_NAMES: ToolNames = { reads: CLAUDE_READ_TOOLS, custom: CUSTOM_TOOLS.map((t) => `mcp__${CLAUDE_MCP_SERVER}__${t}`) };
@@ -48,7 +51,7 @@ export async function preToolUseDecision(
   if (names.reads.includes(toolName)) {
     return (await gate()) === "approved" ? { permissionDecision: "allow" } : { permissionDecision: "deny", permissionDecisionReason: NOT_READ };
   }
-  return { permissionDecision: "deny", permissionDecisionReason: `${toolName} is not available in a PairPilot session.` };
+  return { permissionDecision: "deny", permissionDecisionReason: `${toolName} is not available in a Pairspective session.` };
 }
 
 /** The post-tool-use hooks: a built-in read's result is handed back to the model only at live. */
@@ -58,7 +61,7 @@ export async function postToolUseGate(toolName: string, end: () => Promise<void>
 }
 
 /**
- * A read PairPilot runs itself (the OpenAI Agents SDK backend): it starts only once the
+ * A read Pairspective runs itself (the OpenAI Agents SDK backend): it starts only once the
  * gate approves it at live, holds a "read" token while it runs (a rewind waits), and its
  * result is handed back only at live. A denied read never runs.
  */
@@ -101,7 +104,7 @@ export function readIdCorrelator(): (toolCallId: string | undefined, starting: b
 
 /**
  * The backend's own tools beyond reads (Copilot, Claude): its shell, its file editors, and
- * the rest (web fetch / search, MCP tools, sub-agents). Each goes through PairPilot: the
+ * the rest (web fetch / search, MCP tools, sub-agents). Each goes through Pairspective: the
  * shell runs at live and is mirrored, edits are typed in the shared editor instead, the rest
  * run at live as timeline steps.
  */

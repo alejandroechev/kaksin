@@ -21,9 +21,9 @@ const CONFIG = path.join(BASE, "config");
 const TIMEOUT_MS = 5 * 60_000;
 
 function serve(): ChildProcess {
-  const env: NodeJS.ProcessEnv = { ...process.env, PAIRPILOT_TOKEN: TOKEN, PAIRPILOT_PORT: String(PORT), PAIRPILOT_NO_OPEN: "1", PAIRPILOT_AGENT: "copilot", PAIRPILOT_CONFIG_DIR: CONFIG, PAIRPILOT_WORKSPACE_ROOT: path.join(BASE, "ws") };
+  const env: NodeJS.ProcessEnv = { ...process.env, PAIRSPECTIVE_TOKEN: TOKEN, PAIRSPECTIVE_PORT: String(PORT), PAIRSPECTIVE_NO_OPEN: "1", PAIRSPECTIVE_AGENT: "copilot", PAIRSPECTIVE_CONFIG_DIR: CONFIG, PAIRSPECTIVE_WORKSPACE_ROOT: path.join(BASE, "ws") };
   delete env.COPILOT_CLI_PATH;
-  if (process.env.SMOKE_MODEL) env.PAIRPILOT_MODEL = process.env.SMOKE_MODEL;
+  if (process.env.SMOKE_MODEL) env.PAIRSPECTIVE_MODEL = process.env.SMOKE_MODEL;
   const child = spawn(process.execPath, ["--import", "tsx", "src/server/main.ts"], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
   child.stderr?.on("data", (d) => process.stderr.write(`[server] ${d}`));
   return child;
@@ -84,7 +84,7 @@ async function main(): Promise<number> {
   const a = client();
   await a.open;
   a.send({ type: "settings", speed: 0, muted: true });
-  a.send({ type: "start", task: "Create greet.js that prints the words hello pairpilot. One small step only, then tell me it's done.", workspace: path.join(BASE, "ws", "greet") });
+  a.send({ type: "start", task: "Create greet.js that prints the words hello pairspective. One small step only, then tell me it's done.", workspace: path.join(BASE, "ws", "greet") });
   await until(() => a.got.some((m) => m.type === "session_started"), "session start", 60_000);
   const id = (a.got.find((m) => m.type === "session_started") as Extract<ServerMessage, { type: "session_started" }>).session.id;
   const startedAt = a.got.length;

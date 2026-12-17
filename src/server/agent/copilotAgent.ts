@@ -10,9 +10,9 @@ import { readActivity } from "../../shared/activity";
 
 export { CUSTOM_TOOLS, READ_ONLY_BUILTINS };
 
-/** PAIRPILOT_DEBUG_GATE=1 logs each gated decision (the real smoke run checks reads are gated). */
+/** PAIRSPECTIVE_DEBUG_GATE=1 logs each gated decision (the real smoke run checks reads are gated). */
 function traced<T>(what: string, decision: T): T {
-  if (process.env.PAIRPILOT_DEBUG_GATE) console.log(`[gate] ${what} → ${JSON.stringify(decision)}`);
+  if (process.env.PAIRSPECTIVE_DEBUG_GATE) console.log(`[gate] ${what} → ${JSON.stringify(decision)}`);
   return decision;
 }
 

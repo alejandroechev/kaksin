@@ -33,20 +33,20 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 60_000,
       env: {
-        PAIRPILOT_AGENT: "fake",
-        PAIRPILOT_NO_OPEN: "1",
-        PAIRPILOT_PORT: String(PORT),
-        PAIRPILOT_WORKSPACE_ROOT: ".test-workspaces/e2e-root",
-        // Never the user's ~/.pairpilot.
-        PAIRPILOT_CONFIG_DIR: ".test-workspaces/e2e-config",
-        PAIRPILOT_SKIP_COPILOT_DETECT: "1",
-        PAIRPILOT_DETECT_LOCAL: "0",
+        PAIRSPECTIVE_AGENT: "fake",
+        PAIRSPECTIVE_NO_OPEN: "1",
+        PAIRSPECTIVE_PORT: String(PORT),
+        PAIRSPECTIVE_WORKSPACE_ROOT: ".test-workspaces/e2e-root",
+        // Never the user's ~/.pairspective.
+        PAIRSPECTIVE_CONFIG_DIR: ".test-workspaces/e2e-config",
+        PAIRSPECTIVE_SKIP_COPILOT_DETECT: "1",
+        PAIRSPECTIVE_DETECT_LOCAL: "0",
         // Each test leaves a session behind (some waiting for an answer): don't hit the limit.
-        PAIRPILOT_MAX_RUNNING: "50",
+        PAIRSPECTIVE_MAX_RUNNING: "50",
         // A driving tab that closes gets the wheel handed back for it after this long.
-        PAIRPILOT_WHEEL_GRACE_MS: "3000",
+        PAIRSPECTIVE_WHEEL_GRACE_MS: "3000",
         // The specs reset the (global) settings before each test through the local API.
-        PAIRPILOT_TOKEN: E2E_TOKEN,
+        PAIRSPECTIVE_TOKEN: E2E_TOKEN,
       },
     },
     {

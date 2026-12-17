@@ -32,8 +32,8 @@ export function timeAgo(ts: number, now = Date.now()): string {
 
 /** The browser tab's title: the session and its status (a dot when it waits for you). */
 export function tabTitle(title: string | undefined, status: ListStatus): string {
-  if (!title) return "PairPilot";
-  return `${status === "waiting" ? "● " : ""}${title} · ${LIST_STATUS_LABELS[status]} — PairPilot`;
+  if (!title) return "Pairspective";
+  return `${status === "waiting" ? "● " : ""}${title} · ${LIST_STATUS_LABELS[status]} — Pairspective`;
 }
 
 /** Only a visible, focused tab speaks; the others show subtitles. */

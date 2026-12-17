@@ -1,4 +1,4 @@
-/** The Copilot and Claude backends route their own tools through PairPilot (web, MCP, sub-agents, edits, the shell). */
+/** The Copilot and Claude backends route their own tools through Pairspective (web, MCP, sub-agents, edits, the shell). */
 import fs from "node:fs/promises";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -50,7 +50,7 @@ describe("Copilot: the backend's own tools", () => {
     expect(cfg.systemMessage.content).toMatch(/applied in the navigator's shared editor/i);
   });
 
-  it("web, MCP and sub-agent tools start only when PairPilot approves them (at live), and end with their result", async () => {
+  it("web, MCP and sub-agent tools start only when Pairspective approves them (at live), and end with their result", async () => {
     const { cfg, log } = await config();
     expect(await cfg.hooks.onPreToolUse({ toolName: "web_fetch", toolCallId: "w1", toolArgs: { url: "https://x" } })).toEqual({ permissionDecision: "allow" });
     await cfg.hooks.onPostToolUse({ toolName: "web_fetch", toolCallId: "w1", toolArgs: {}, toolResult: { textResultForLlm: "page text", resultType: "success" } });
@@ -60,7 +60,7 @@ describe("Copilot: the backend's own tools", () => {
     expect(log).toEqual(["toolStart:w1:web_fetch", "toolEnd:w1:page text", "toolStart:m1:github-mcp-server-get_me"]);
   });
 
-  it("the shell: approved at live through PairPilot, its output streamed, its end reported", async () => {
+  it("the shell: approved at live through Pairspective, its output streamed, its end reported", async () => {
     const { cfg, log, emit } = await config();
     expect(await cfg.hooks.onPreToolUse({ toolName: "bash", toolCallId: "b1", toolArgs: { command: "ls" } })).toEqual({});
     expect(await cfg.onPermissionRequest({ kind: "shell", fullCommandText: "ls", possiblePaths: [], toolCallId: "b1" })).toMatchObject({ kind: "approve-once" });

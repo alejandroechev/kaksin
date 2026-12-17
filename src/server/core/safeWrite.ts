@@ -116,7 +116,7 @@ export async function conditionalWrite(root: string, rel: string, content: strin
     const current = await readNoFollow(abs);
     if (!same(current, expected)) return conflict(current);
     const mode = current === null ? undefined : (await fs.lstat(abs)).mode & 0o7777;
-    tmp = path.join(dir, `.${path.basename(abs)}.pairpilot-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.tmp`);
+    tmp = path.join(dir, `.${path.basename(abs)}.pairspective-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.tmp`);
     await fs.writeFile(tmp, content, { encoding: "utf8", flag: "wx", mode: mode ?? 0o666 });
     if (mode !== undefined) await fs.chmod(tmp, mode);
     await hooks.beforeCommit?.();

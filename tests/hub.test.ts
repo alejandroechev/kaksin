@@ -260,7 +260,7 @@ describe("Hub: the session list", () => {
     const ws = connect(hub2);
     ws.msg({ type: "start", task: "too many", workspace: path.join(WS_ROOT, "x") });
     await waitFor(() => ws.of("error").length > 0);
-    expect(ws.of("error")[0]!.message).toMatch(/1 sessions are already running.*PAIRPILOT_MAX_RUNNING.*End one on the sessions home/);
+    expect(ws.of("error")[0]!.message).toMatch(/1 sessions are already running.*PAIRSPECTIVE_MAX_RUNNING.*End one on the sessions home/);
     // Ending the busy one (from the home) frees its slot.
     expect(await hub2.end(hub2.sessions()[0]!.id)).toBe(true);
     ws.msg({ type: "start", task: "now it fits", workspace: path.join(WS_ROOT, "y") });
@@ -322,7 +322,7 @@ describe("tildify", () => {
   it("shows paths under the home folder with ~", async () => {
     const { tildify } = await import("../src/server/hub");
     const os = await import("node:os");
-    expect(tildify(`${os.homedir()}/PairPilotWorkspace/x`)).toBe("~/PairPilotWorkspace/x");
+    expect(tildify(`${os.homedir()}/PairspectiveWorkspace/x`)).toBe("~/PairspectiveWorkspace/x");
     expect(tildify(os.homedir())).toBe("~");
     expect(tildify("/opt/work")).toBe("/opt/work");
   });

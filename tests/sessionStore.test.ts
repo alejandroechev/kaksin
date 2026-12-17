@@ -8,7 +8,7 @@ const ROOT = path.resolve(".test-workspaces");
 let dir: string;
 let n = 0;
 beforeEach(() => {
-  dir = path.join(ROOT, `store-${process.pid}-${++n}`, ".pairpilot", "sessions");
+  dir = path.join(ROOT, `store-${process.pid}-${++n}`, ".pairspective", "sessions");
 });
 afterEach(async () => {
   await fs.rm(path.dirname(path.dirname(dir)), { recursive: true, force: true });

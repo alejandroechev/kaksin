@@ -24,6 +24,7 @@ import {
   resumedTabs,
   thinkingCard,
   speedUi,
+  readStored,
   readActivity,
   togglePane,
   typingLine,
@@ -312,5 +313,15 @@ describe("the speed control", () => {
     expect(speedUi(1)).toEqual({ showNormal: false, voiceOff: false, title: "Playback speed — the voice only plays at 1×; at other speeds, subtitles only" });
     expect(speedUi(1.25)).toMatchObject({ showNormal: true, voiceOff: true });
     expect(speedUi(0.5)).toMatchObject({ showNormal: true, voiceOff: true });
+  });
+});
+
+describe("readStored: a key saved before the rename", () => {
+  it("reads pairspective.x, else the old pairpilot.x", () => {
+    const store = new Map<string, string>([["pairpilot.pane", "chat"], ["pairpilot.voice", "old"], ["pairspective.voice", "new"]]);
+    const s = { getItem: (k: string) => store.get(k) ?? null };
+    expect(readStored(s, "pairspective.pane")).toBe("chat");
+    expect(readStored(s, "pairspective.voice")).toBe("new");
+    expect(readStored(s, "pairspective.none")).toBeNull();
   });
 });

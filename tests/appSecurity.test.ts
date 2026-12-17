@@ -17,7 +17,7 @@ afterEach(async () => {
 async function serve() {
   const staticDir = path.join(ROOT, "static");
   await fs.mkdir(staticDir, { recursive: true });
-  await fs.writeFile(path.join(staticDir, "index.html"), "<!doctype html><html><head><title>PairPilot</title></head><body></body></html>");
+  await fs.writeFile(path.join(staticDir, "index.html"), "<!doctype html><html><head><title>Pairspective</title></head><body></body></html>");
   app = await startApp({ port: 0, factory: fakeAgentFactory, workspaceRoot: path.join(ROOT, "ws"), staticDir });
   return app;
 }
@@ -49,12 +49,12 @@ function upgrade(url: string, headers: Record<string, string> = {}): Promise<"op
   });
 }
 
-describe("only this page (or a script with the local token) drives PairPilot (review #2)", () => {
+describe("only this page (or a script with the local token) drives Pairspective (review #2)", () => {
   it("the served page carries the token; the token isn't guessable", async () => {
     const a = await serve();
     expect(a.token).toMatch(/^[0-9a-f]{48}$/);
     const page = await request(`${a.url}/`);
-    expect(page.body).toContain(`<meta name="pairpilot-token" content="${a.token}">`);
+    expect(page.body).toContain(`<meta name="pairspective-token" content="${a.token}">`);
   });
 
   it("a WebSocket from another origin is refused, even with the token; this page's origin with the token is let in", async () => {
@@ -73,7 +73,7 @@ describe("only this page (or a script with the local token) drives PairPilot (re
     const a = await serve();
     const evil = { host: `evil.example:${new URL(a.url).port}` };
     expect((await request(`${a.url}/`, { headers: evil })).status).toBe(403);
-    expect((await request(`${a.url}/api/sessions`, { headers: { ...evil, "x-pairpilot-token": a.token } })).status).toBe(403);
+    expect((await request(`${a.url}/api/sessions`, { headers: { ...evil, "x-pairspective-token": a.token } })).status).toBe(403);
     expect(await upgrade(`${a.url.replace("http", "ws")}/ws?token=${a.token}`, evil)).toBe(403);
     for (const host of ["localhost", "127.0.0.1", "[::1]"]) expect((await request(`${a.url}/`, { headers: { host: `${host}:${new URL(a.url).port}` } })).status).toBe(200);
   });
@@ -86,11 +86,17 @@ describe("only this page (or a script with the local token) drives PairPilot (re
     expect((await request(`${a.url}/api/settings`)).status).toBe(403);
     expect((await request(`${a.url}/api/sessions/00000000-0000-4000-8000-000000000000/end`, { method: "POST", headers: json, body: "{}" })).status).toBe(403);
     expect((await request(`${a.url}/api/sessions/00000000-0000-4000-8000-000000000000/wheel`, { method: "POST", headers: json, body: '{"action":"take"}' })).status).toBe(403);
-    const ok = { ...json, "x-pairpilot-token": a.token };
-    expect((await request(`${a.url}/api/sessions`, { headers: { "x-pairpilot-token": a.token } })).status).toBe(200);
+    const ok = { ...json, "x-pairspective-token": a.token };
+    expect((await request(`${a.url}/api/sessions`, { headers: { "x-pairspective-token": a.token } })).status).toBe(200);
     expect((await request(`${a.url}/api/sessions/00000000-0000-4000-8000-000000000000/end`, { method: "POST", headers: ok, body: "{}" })).status).toBe(404);
     // The token doesn't make another origin trusted.
     expect((await request(`${a.url}/api/sessions/00000000-0000-4000-8000-000000000000/end`, { method: "POST", headers: { ...ok, origin: "https://evil.example" }, body: "{}" })).status).toBe(403);
     expect((await request(`${a.url}/api/health`)).status).toBe(200);
+  });
+
+  it("the old header (x-pairpilot-token) is still accepted, for scripts written before the rename", async () => {
+    const a = await serve();
+    expect((await request(`${a.url}/api/sessions`, { headers: { "x-pairpilot-token": a.token } })).status).toBe(200);
+    expect((await request(`${a.url}/api/sessions`, { headers: { "x-pairpilot-token": "nope" } })).status).toBe(403);
   });
 });

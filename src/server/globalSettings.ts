@@ -2,7 +2,7 @@
  * The settings, global for now: one record for every session and every tab — typing and
  * player speed, mute, pause between edits, narrate-first, and the page's preferences
  * (voice, speech rate, follow toggles, change marks, open pane, model). Kept in
- * `~/.pairpilot/settings.json` (0600, written atomically). With no file yet, it starts
+ * `~/.pairspective/settings.json` (0600, written atomically). With no file yet, it starts
  * from the most recently used stored session's settings.
  */
 import fs from "node:fs/promises";
