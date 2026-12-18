@@ -628,11 +628,6 @@ export class ToolHost {
           this.waitingStart++;
           const started = await this.atLive("step", undefined, () => {
             this.waitingStart--;
-            // show_file's outline lasts until the agent's next tool.
-            if (this.showing) {
-              this.showing = false;
-              this.deps.ui.broadcast({ type: "editor_unshow" });
-            }
             const skip = stale();
             const notice = this.notice;
             // Planned before the navigator's changes: answered with what they changed (the first) or skipped, never run.
@@ -727,9 +722,6 @@ export class ToolHost {
     }
   }
 
-  /** show_file's outline is up: the agent's next tool takes it down. */
-  private showing = false;
-
   /**
    * show_file: the file opened in the editor at lines A–B (outlined, the camera on them)
    * while the explanation is spoken; a step, never a chapter or a change.
@@ -771,7 +763,6 @@ export class ToolHost {
         ui.broadcast({ type: "editor_open", path: rel, content });
         ui.broadcast({ type: "editor_show", path: rel, fromLine: from, toLine: to });
         this.known.set(rel, content);
-        this.showing = true;
       });
       if (!shown) return "aborted";
       if (explanation) {

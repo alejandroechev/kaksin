@@ -19,9 +19,8 @@ export type TimelineInput =
   /** An edit starts: `content` is what it types over; `original` the file before it (null: it did not exist), when that differs. */
   | { kind: "open"; path: string; content: string; original?: string | null }
   | { kind: "saved" | "rollback"; path: string; content: string }
-  /** show_file: lines outlined in `path` (not an editor change), until `unshow` or the next editor frame, card, command or tool. */
+  /** show_file: lines outlined in `path` (not an editor change), until the next editor step, edit, command, tool step or question. */
   | { kind: "show"; path: string; fromLine: number; toLine: number }
-  | { kind: "unshow" }
   /** The agent deleted the file (delete_file). */
   | { kind: "removed"; path: string }
   | { kind: "insert"; path: string; at: number; text: string }
@@ -113,8 +112,13 @@ export type Overlay =
   | { kind: "card"; chapter: Chapter; countdown: { elapsed: number; ms: number } | null }
   | null;
 
-/** What ends show_file's outline (besides `unshow`): the next editor change, card, interstitial, command or tool step. */
-const SHOW_ENDS = new Set(["open", "saved", "rollback", "insert", "delete", "highlight", "nav", "removed", "card", "switch", "command", "tool"]);
+/**
+ * What ends show_file's outline (as the Workstreams tile's FOCUS_ENDS): the agent's next editor
+ * step, an edit (its interstitial, card, countdown, go), a command starting, one of the
+ * backend's tool steps starting, or a question. Speech, my messages, a command's output and
+ * exit and a tool's end don't.
+ */
+const SHOW_ENDS = new Set(["open", "saved", "rollback", "insert", "delete", "highlight", "nav", "removed", "card", "switch", "countdown", "go", "command", "tool", "question"]);
 
 const EDITOR_KINDS = new Set(["open", "saved", "rollback", "insert", "delete", "highlight", "nav", "removed"]);
 const SNAPSHOT_KINDS = new Set(["open", "saved", "rollback", "nav", "removed"]);
@@ -316,7 +320,7 @@ export class Timeline {
     for (let i = upTo(this.all, t) - 1; i >= 0; i--) {
       const e = this.all[i]!;
       if (e.kind === "show") return { path: e.path, fromLine: e.fromLine, toLine: e.toLine };
-      if (e.kind === "unshow" || SHOW_ENDS.has(e.kind)) return null;
+      if (SHOW_ENDS.has(e.kind)) return null;
     }
     return null;
   }

@@ -122,9 +122,10 @@ test("show_file: the agent points at lines (outlined), a step, no chapter; a rew
   await page.locator('.rail-btn[data-pane="tools"]').click();
   await expect(page.locator('.tool-call[data-tool="show_file"]').last()).toContainText("showing fizzbuzz.js lines 4–6");
   expect((await playerView(page)).chapters.length).toBe(chapters);
-  // The next tool (its "That's what I meant.") takes the outline down.
+  // The say that follows ("That's what I meant.") keeps the outline up.
+  await expect(page.locator("#transcript")).toContainText("That's what I meant.", { timeout: 15_000 });
   await expect(status(page)).toHaveText("1× · Idle", { timeout: 15_000 });
-  await expect(page.locator(".pp-target")).toHaveCount(0);
+  await expect(page.locator(".pp-target")).toHaveCount(3);
   // A little more session after it, so the timeline has room to seek back into it.
   await send(page, "thanks, that helps a lot with understanding the loop");
   await expect(page.locator("#transcript")).toContainText("Got it, thanks.", { timeout: 15_000 });

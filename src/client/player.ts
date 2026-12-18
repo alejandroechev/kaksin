@@ -209,9 +209,6 @@ export class Player {
       case "editor_show":
         tl.record({ kind: "show", path: msg.path, fromLine: msg.fromLine, toLine: msg.toLine });
         break;
-      case "editor_unshow":
-        tl.record({ kind: "unshow" });
-        break;
       case "waiting_for_navigator":
         tl.record({ kind: "question", text: msg.question });
         break;

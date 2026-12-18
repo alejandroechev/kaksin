@@ -1258,13 +1258,12 @@ describe("ToolHost: show_file points the navigator at code", () => {
     expect(t.ui.transcriptLog.some((e) => e.role === "agent" && e.text === "Look here.")).toBe(true);
   });
 
-  it("the outline ends with the agent's next tool", async () => {
+  it("a following say doesn't take the outline down (only the next editor step, edit, command, tool step or question does)", async () => {
     await fs.writeFile(path.join(ws, "a.js"), ten);
     const t = setup({ speed: 0 });
     await t.run(t.host.showFile({ path: "a.js", start_line: 2 }));
-    expect(t.ui.of("editor_unshow")).toEqual([]);
-    await t.run(t.host.say({ text: "Next." }));
-    expect(t.ui.of("editor_unshow")).toHaveLength(1);
+    await t.run(t.host.say({ text: "That's where they are." }));
+    expect(t.ui.messages.filter((m) => (m.type as string) === "editor_unshow")).toEqual([]);
   });
 
   it("errors: no such file, a folder, outside the workspace — nothing shown", async () => {
