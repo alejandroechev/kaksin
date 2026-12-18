@@ -1,3 +1,4 @@
+import { SKIP_DIRS } from "../workspaceFiles";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { backspaceOut, typeOut, type Rng } from "../core/pacing";
@@ -1344,7 +1345,7 @@ function normalizeRel(p: string): string {
 }
 
 /** Deleted with their folder but never listed as steps. */
-const UNLISTED_DIRS = new Set(["node_modules", ".git", "dist", "build", "target"]);
+const UNLISTED_DIRS = SKIP_DIRS;
 const MAX_LISTED = 200;
 
 /**

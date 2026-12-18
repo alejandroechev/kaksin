@@ -95,6 +95,10 @@ describe("the wheel over HTTP (parity with the tile's pair.wheel)", () => {
     const workspace = path.join(ROOT, "ws", "wheel");
     a.ws.send(JSON.stringify({ type: "start", task: "Build FizzBuzz", workspace }));
     await until(() => a.got.some((m) => m.type === "session_started"));
+    // This script plays no audio (it never reports speech ending): the driver paces by reading time.
+    a.ws.send(JSON.stringify({ type: "audible", audible: false }));
+    // Taken while the driver works (its first step under way), as a navigator would.
+    await until(() => a.got.some((m) => m.type === "status" && m.status === "speaking"), 10_000);
     const id = (a.got.find((m) => m.type === "session_started") as Extract<ServerMessage, { type: "session_started" }>).session.id;
     const wheel = (body: unknown) => post(`${url}/api/sessions/${id}/wheel`, body);
     const lastWheel = () => a.got.filter((m) => m.type === "wheel").at(-1) as Extract<ServerMessage, { type: "wheel" }> | undefined;

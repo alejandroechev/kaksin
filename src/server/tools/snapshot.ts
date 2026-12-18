@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto";
-import type { Dirent } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { workspaceFiles } from "../workspaceFiles";
 
-const IGNORED = new Set(["node_modules", ".git", ".DS_Store", ".venv", "__pycache__"]);
 /** Bigger files are compared by size and mtime instead of content. */
 const HASH_LIMIT = 2 * 1024 * 1024;
 
@@ -12,32 +11,16 @@ const HASH_LIMIT = 2 * 1024 * 1024;
  */
 export async function snapshotWorkspace(root: string, limit = 5000, maxDepth = 8): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
-  let count = 0;
-  async function walk(dir: string, depth: number): Promise<void> {
-    if (count >= limit || depth > maxDepth) return;
-    let entries: Dirent[];
+  for (const rel of await workspaceFiles(root, { limit, maxDepth })) {
+    const abs = path.join(root, rel);
     try {
-      entries = await fs.readdir(dir, { withFileTypes: true });
+      const st = await fs.stat(abs);
+      if (!st.isFile()) continue;
+      out[rel] = st.size > HASH_LIMIT ? `size:${st.size}:${st.mtimeMs}` : createHash("sha1").update(await fs.readFile(abs)).digest("hex");
     } catch {
-      return;
-    }
-    for (const e of entries) {
-      if (IGNORED.has(e.name) || count >= limit) continue;
-      const abs = path.join(dir, e.name);
-      if (e.isDirectory()) await walk(abs, depth + 1);
-      else if (e.isFile()) {
-        count++;
-        const rel = path.relative(root, abs).split(path.sep).join("/");
-        try {
-          const st = await fs.stat(abs);
-          out[rel] = st.size > HASH_LIMIT ? `size:${st.size}:${st.mtimeMs}` : createHash("sha1").update(await fs.readFile(abs)).digest("hex");
-        } catch {
-          /* vanished meanwhile */
-        }
-      }
+      /* vanished meanwhile (or a tracked file deleted) */
     }
   }
-  await walk(path.resolve(root), 0);
   return out;
 }
 
@@ -83,7 +66,7 @@ export interface SnapFile {
 export const SNAPSHOT_LIMITS = { files: 3000, fileBytes: 256 * 1024, totalBytes: 8 * 1024 * 1024, depth: 8 } as const;
 
 /**
- * The workspace's files (the ignored folders skipped), with the text of the small ones —
+ * The workspace's files (build output and what .gitignore ignores skipped, see workspaceFiles), with the text of the small ones —
  * before and after a backend's own shell command, to show what it changed. Capped: past
  * the budgets, files are compared by size and mtime only.
  */
@@ -91,39 +74,24 @@ export async function snapshotContents(root: string, limits: Partial<typeof SNAP
   const lim = { ...SNAPSHOT_LIMITS, ...limits };
   const out = new Map<string, SnapFile>();
   let budget = lim.totalBytes;
-  async function walk(dir: string, depth: number): Promise<void> {
-    if (out.size >= lim.files || depth > lim.depth) return;
-    let entries: Dirent[];
+  for (const rel of await workspaceFiles(root, { limit: lim.files, maxDepth: lim.depth })) {
+    const abs = path.join(root, rel);
     try {
-      entries = await fs.readdir(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    for (const e of entries) {
-      if (IGNORED.has(e.name) || out.size >= lim.files) continue;
-      const abs = path.join(dir, e.name);
-      if (e.isDirectory()) await walk(abs, depth + 1);
-      else if (e.isFile()) {
-        const rel = path.relative(root, abs).split(path.sep).join("/");
-        try {
-          const st = await fs.stat(abs);
-          const f: SnapFile = { size: st.size, mtimeMs: st.mtimeMs };
-          if (st.size <= lim.fileBytes && st.size <= budget) {
-            const buf = await fs.readFile(abs);
-            if (!buf.includes(0)) {
-              f.content = buf.toString("utf8");
-              budget -= st.size;
-            }
-          }
-          out.set(rel, f);
-        } catch {
-          /* vanished meanwhile */
+      const st = await fs.stat(abs);
+      if (!st.isFile()) continue;
+      const f: SnapFile = { size: st.size, mtimeMs: st.mtimeMs };
+      if (st.size <= lim.fileBytes && st.size <= budget) {
+        const buf = await fs.readFile(abs);
+        if (!buf.includes(0)) {
+          f.content = buf.toString("utf8");
+          budget -= st.size;
         }
       }
+      out.set(rel, f);
+    } catch {
+      /* vanished meanwhile (or a tracked file deleted) */
     }
   }
-  await walk(path.resolve(root), 0);
   return out;
 }
 

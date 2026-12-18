@@ -1,3 +1,4 @@
+import { SKIP_DIRS, SKIP_FILES } from "../workspaceFiles";
 import type { Dirent } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -19,7 +20,8 @@ export const READ_LIMITS = {
   grepFileBytes: 1_000_000,
 } as const;
 
-const IGNORED = new Set(["node_modules", ".git", "dist", ".DS_Store", ".venv", "__pycache__"]);
+/** Never listed or searched (as the file list and command snapshots): build output and vendored folders. */
+const IGNORED = new Set([...SKIP_DIRS, ...SKIP_FILES]);
 
 function resolveTarget(root: string, rel: string | undefined): string {
   const r = (rel ?? "").trim();
