@@ -256,7 +256,7 @@ Paths are absolute and normalized, never inside a `.git` folder; new folder name
 
 ## How to use it
 
-The screen shows the present, and how it got there. At the top is the **file header**, in two rows: the file, its edit and title (and the change counts), then the toggles and actions — Follow file, Follow scroll, the change marks' view and baseline, next / previous change, Open file… and Sessions; in the middle the **editor** with **subtitles**, then the **player bar** with its chapter timeline, and the **ask box**. On the right is an **icon rail** for the Changes, Chat, Tools, Settings and Shortcuts panes; **Changes** is open until you close it.
+The screen shows the present, and how it got there. At the top is the **file header**, in two rows: the file, its edit and title (and the change counts), then the toggles and actions — Follow file, Follow scroll, the change marks' view and baseline, next / previous change, Open file… and Sessions; in the middle the **editor** with **subtitles**, then the **player bar** with its chapter timeline, and the **ask box**. On the right is an **icon rail** for the Changes, Files, Chat, Tools, Settings and Shortcuts panes; **Changes** is open until you close it.
 
 ### Each edit is a chapter
 
@@ -307,7 +307,7 @@ The change bar sums it up (`+3 −1 ~2 since session start`) and picks the **bas
   - row 2: the toggles and actions below.
   - **Follow file** keeps the editor on the driver's file; opening another file turns it off.
   - **Follow scroll** (on by default) keeps the driver's caret — or the next edit's outlined target — in view. You can scroll the editor by hand at any time; that doesn't turn it off — the driver's next move (an edit, the caret) scrolls back to it. Only the button turns it off: then nothing scrolls the editor for you until you turn it back on, which jumps to where the driver is. **While paused, nothing ever scrolls the editor**: not a seek (the timeline, a chapter, the Changes pane, ↺, <kbd>Option</kbd>+<kbd>←</kbd>/<kbd>→</kbd>), not a replayed frame. A file that comes into view then keeps where you left it (or starts at the top). Both toggles are this tab's own (remembered in this browser, not [global settings](#settings-are-global)).
-  - **Open file…** (<kbd>⌘</kbd>+<kbd>P</kbd>, <kbd>Ctrl</kbd>+<kbd>P</kbd> elsewhere) is a quick switcher over the workspace's files and the driver's (even before they exist on disk): type to filter, <kbd>↑</kbd>/<kbd>↓</kbd>, <kbd>Enter</kbd>. With nothing typed, a **Recent** group comes first — the files you opened and the ones the agent worked on (edited, created, typed), newest first, at most 8, deleted ones dropped — then **All files**; while filtering, recent matches rank first. The list is the session's own, stored with it (it survives a reload or a restart).
+  - **Open file…** (<kbd>⌘</kbd>+<kbd>P</kbd>, <kbd>Ctrl</kbd>+<kbd>P</kbd> elsewhere) opens the [file explorer](#the-file-explorer) with its search focused.
   - **Find in file** (<kbd>⌘</kbd>+<kbd>F</kbd>, <kbd>Ctrl</kbd>+<kbd>F</kbd> elsewhere) opens CodeMirror's find bar at the top of the editor — read-only or at the wheel: <kbd>Enter</kbd> / <kbd>Shift</kbd>+<kbd>Enter</kbd> for the next / previous match, <kbd>Esc</kbd> closes it and gives the focus back to the ask box (at the wheel, to the editor); <kbd>Esc</kbd> in the read-only editor does too.
   - **Sessions** lists your other sessions (with their status), **All sessions** and **New session**.
 
@@ -335,7 +335,7 @@ Sometimes it's quicker to type the change yourself. **Take the wheel** (in the h
 - **It's an agreement, never a cut.** The agent finishes the step it's on (an edit, a sentence, a command) — the banner says "Handing over after this step…" — then the wheel is yours. **Take it now** ends that step early instead, the way an interruption does: the agent gets `INTERRUPTED: the navigator took the wheel` with what was applied so far. An idle agent, or one waiting on its question, hands over at once; one still asking it hands over as soon as the question waits for its answer (Take it now cuts the question short — it isn't an answer). You take the wheel at live (a rewound tab jumps there first). The editor becomes yours only once everything the agent had under way has settled — a save, a command, a built-in read — even if its session has ended meanwhile.
 - **While you drive, the agent is held** by the same gate as a rewind: its next tool call doesn't start, nothing is returned to it, nothing runs, nothing is spoken, and its built-in reads wait. It's a silent observer.
 - **The editor is yours:** editable, with a coloured border and the banner "You're driving — the agent is waiting. Hand back when done." The player's controls (play, speed, ↺, next, the timeline) are off and the subtitles hidden.
-  - **Open file…** edits any workspace file, and offers **Create &lt;path&gt;** for a new one (inside the workspace only). Deleting and renaming files aren't part of it.
+  - **The file explorer** (Open file…) edits any workspace file, and its search offers **Create &lt;path&gt;** for a new one (inside the workspace only). Deleting and renaming files aren't part of it.
   - **Saving** is automatic: 500 ms after you stop typing, when you switch files and when you hand back; "Saved" shows in the banner. Saves are:
     - **confined to the workspace**, symbolic links included: a path through a linked folder, or a linked file, is refused;
     - **conditional**: a save applies only if the file is still what your last save left there. If someone changed it meanwhile, **your draft stays** and a bar asks: **Keep mine** (saved over theirs) or **Take disk** (your draft is dropped). Any other failure offers **Retry** or **Discard my change**;
@@ -407,7 +407,7 @@ Reverse playback and the fast-rewind / fast-forward buttons are gone: you re-wat
 | <kbd>Option</kbd>+<kbd>↓</kbd> / <kbd>Option</kbd>+<kbd>↑</kbd> | Next / previous change in the file |
 | <kbd>Option</kbd>+<kbd>H</kbd> | Take the wheel (take it now while handing over; hand it back) |
 | <kbd>⌘</kbd>+<kbd>Enter</kbd> (<kbd>Ctrl</kbd>+<kbd>Enter</kbd>) | At the wheel: hand back, with the ask box's text as the note |
-| <kbd>⌘</kbd>+<kbd>P</kbd> (<kbd>Ctrl</kbd>+<kbd>P</kbd>) | Open file… (recent files first) |
+| <kbd>⌘</kbd>+<kbd>P</kbd> (<kbd>Ctrl</kbd>+<kbd>P</kbd>) | Open the file explorer (its search focused) |
 | <kbd>⌘</kbd>+<kbd>F</kbd> (<kbd>Ctrl</kbd>+<kbd>F</kbd>) | Find in file |
 | <kbd>Shift</kbd>+<kbd>Option</kbd>+<kbd>F</kbd> / <kbd>Shift</kbd>+<kbd>Option</kbd>+<kbd>S</kbd> | Follow file / Follow scroll |
 | <kbd>Shift</kbd>+<kbd>Option</kbd>+<kbd>M</kbd> | Change marks: marks → inline diff → off |
@@ -452,7 +452,19 @@ SELECTION>>>
 
 ### Panes
 
+#### The file explorer
+
+![The file explorer](docs/screenshots/28-explorer.png)
+
+The **Files** pane (the folder icon on the rail, closed until you open it; <kbd>⌘</kbd>+<kbd>P</kbd> / <kbd>Ctrl</kbd>+<kbd>P</kbd> or the header's **Open file…** open it with the search focused):
+
+- **A tree of the workspace:** folders first, then files, alphabetically; folders closed, except the ones on the way to the file the editor shows, which is highlighted. Click a folder to open or close it. It follows the same rules as the command snapshots: no build output or vendored folders, nothing `.gitignore` ignores. It refreshes as files change (the driver's edits, commands, deletes), and it also lists the driver's files before they exist on disk.
+- **Recent** files on top (with nothing searched): the files you opened and the ones the agent worked on (edited, created, typed), newest first, at most 8, deleted ones dropped — the session's own, stored with it.
+- **Search:** type to filter by name or path; only the matches show, their folders open. <kbd>↑</kbd>/<kbd>↓</kbd> move through them, <kbd>Enter</kbd> opens the selected one (the first, to begin with), <kbd>Esc</kbd> clears the search, and once it's empty gives the focus back to the ask box.
+- **Opening a file** shows it read-only (Follow file turns off; it's back on with its button) — at the wheel, it opens it for editing, and the search offers **Create &lt;path&gt;**.
+
 - **Changes pane:** the edits in time order, or grouped by file (see above).
+- **Files pane:** the [file explorer](#the-file-explorer).
 - **Chat pane:** the full transcript, including warnings.
 - **Tools pane:** the terminal output, and every tool call with its result.
 - **Settings pane** ([global](#settings-are-global)): voice (Premium and Enhanced voices first; novelty voices filtered out) and the **voice lab**, speech rate (0.7–1.6), mute, base typing speed, **pause between edits**, **pause between changes**, **narrate before typing**, the **command time limit**, the **driver** (the same Agent step as the start screen), model (both apply to the next session) and the workspace path.
@@ -506,7 +518,7 @@ flowchart LR
     ASK["Ask box<br/>(first key pauses, Enter sends)"]
     PL["Player<br/>timeline · chapters · speed · holds"]
     ED["CodeMirror 6<br/>read-only, caret, selections<br/>change marks · inline diff · target"]
-    NAV["File header · Open file…<br/>Changes pane · chapter cards"]
+    NAV["File header · file explorer<br/>Changes pane · chapter cards"]
     SUB["Centred card (what's said, thinking,<br/>the question) + tool chips"]
     TTS["speechSynthesis<br/>live voice (parks) + replay"]
   end
@@ -636,7 +648,7 @@ Source map:
   - the driver waiting while behind: no tool result, no file written, no input to the driver, then continuing; a rewind pending until a command finishes; a closed page releasing the driver
   - a rewound question carrying the viewing block, selection chips (including a past version)
   - `run_command` refusal, and the files a command changed shown as steps
-  - the ask box pausing, interrupting and resuming; the quick switcher (⌘P / Ctrl+P) and Follow file; Follow scroll (scrolling with the driver, still on after a hand scroll, off only by its button and remembered, back on jumping to the driver); nothing scrolling the editor while paused — seeks, ↺, the timeline, the Changes pane, going live; the two-row header wrapping on a phone
+  - the ask box pausing, interrupting and resuming; the file explorer (⌘P / Ctrl+P: the tree, folders, search, open by click and by Enter, recent files kept after a reload) and Follow file; Follow scroll (scrolling with the driver, still on after a hand scroll, off only by its button and remembered, back on jumping to the driver); nothing scrolling the editor while paused — seeks, ↺, the timeline, the Changes pane, going live; the two-row header wrapping on a phone
   - no speech input (no mic, hands-free or dictate controls; text typed into the box as a dictation tool would pauses and sends), a browser without speech synthesis
   - sessions (`e2e/sessions.spec.ts`, its own server and an isolated `HOME`): two sessions running at once in two tabs, typing or rewinding in one never holding the other, only the focused tab speaking; the home listing both with their status; rename; a **server restart** → both listed as Ended, resume restoring Chat and its files and continuing the conversation; the Sessions menu; delete keeping the workspace
   - the workspace (`e2e/workspace.spec.ts`): Browse… into a folder (repositories marked), Up, Use this folder, Recent; New folder… with git init; a repository's new git worktree (the branch and worktree made, the session running there, the branch listed)

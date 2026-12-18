@@ -32,7 +32,8 @@ import {
   lastActionLabel,
   openableFiles,
   playerStatus,
-  quickOpenEntries,
+  explorerRows,
+  type ExplorerRow,
   RateSync,
   readPane,
   resumedTabs,
@@ -63,8 +64,8 @@ const VIEW_KEY = "pairspective.changeView";
 const BASELINE_KEY = "pairspective.baseline";
 const GROUP_KEY = "pairspective.changesByFile";
 const VOICE_KEY = "pairspective.voice";
-const PANE_TITLES: Record<PaneId, string> = { changes: "Changes", chat: "Chat", tools: "Tools", settings: "Settings", shortcuts: "Shortcuts" };
-const PANE_ICONS = { changes: "list-bullet", chat: "chat-bubble-left-right", tools: "command-line", settings: "cog-6-tooth", shortcuts: "keyboard" } as const;
+const PANE_TITLES: Record<PaneId, string> = { changes: "Changes", files: "Files", chat: "Chat", tools: "Tools", settings: "Settings", shortcuts: "Shortcuts" };
+const PANE_ICONS = { changes: "list-bullet", files: "folder", chat: "chat-bubble-left-right", tools: "command-line", settings: "cog-6-tooth", shortcuts: "keyboard" } as const;
 /** Option is the modifier on a Mac (its labels: ⌥F); Alt elsewhere. */
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 type Baseline = "session" | "message" | "edit";
@@ -125,6 +126,9 @@ const state = {
   activity: null as { text: string; since: number } | null,
   /** Files collapsed in the Changes pane. */
   collapsed: new Set<string>(),
+  /** The explorer's folders opened, and (on the way to the shown file) closed, by hand. */
+  expanded: new Set<string>(),
+  collapsedDirs: new Set<string>(),
   /** The Changes pane grouped by file (this tab's own; default: time order). */
   groupByFile: readStored(localStorage, GROUP_KEY) === "true",
   hunks: [] as ChangeHunk[],
@@ -740,6 +744,7 @@ function render(): void {
   }
   setText($("live-time-text"), `live ${formatClock(v.live)}`);
   renderChanges(v);
+  renderExplorer();
 }
 
 /** The chapter timeline: a segment per edit (YouTube-style), filled up to the playhead. */
@@ -954,7 +959,6 @@ function startDriving(): void {
   window.clearTimeout(state.pendingSelTimer);
   state.pendingSel = null;
   const s = shown();
-  closeQuickOpen();
   askInput.placeholder = "Note for the agent (sent when you hand back)… · ⌘/Ctrl+Enter hands back";
   $("send-btn").textContent = "Hand back";
   if (s.path && !s.absent) driveTo(s.path);
@@ -1316,7 +1320,7 @@ const KEY_TITLES: Array<[string, ActionId]> = [
   ["chg-baseline", "baseline"],
   ["mute-btn", "mute"],
 ];
-const PANE_KEYS: Record<PaneId, ActionId> = { changes: "paneChanges", chat: "paneChat", tools: "paneTools", settings: "paneSettings", shortcuts: "paneShortcuts" };
+const PANE_KEYS: Record<PaneId, ActionId> = { changes: "paneChanges", files: "openFile", chat: "paneChat", tools: "paneTools", settings: "paneSettings", shortcuts: "paneShortcuts" };
 
 /** "Next edit (⌥→)": the element's own title (its key part dropped) with the current key. */
 function keyTitle(el: HTMLElement, id: ActionId): void {
@@ -1338,92 +1342,99 @@ function closeMenu(): void {
   $("sessions-btn").setAttribute("aria-expanded", "false");
 }
 
-// ---------- the quick file switcher (⌘P / Ctrl+P) ----------
-let qoSelected = 0;
-/** The switcher's rows: recent files first (see quickOpenEntries). */
-function qoEntries(): Array<{ path: string; recent: boolean }> {
-  const files = openableFiles(state.files, [...player.paths(), ...state.opened, ...(drive.on ? drive.drafts.paths() : [])], state.work.editing, state.work.unfinished).map((f) => f.path);
-  return quickOpenEntries(files, state.recent, $<HTMLInputElement>("qo-input").value);
+// ---------- the file explorer (a pane; ⌘P / Ctrl+P opens it with its search focused) ----------
+let fxSelected = 0;
+let fxKey = "";
+/** Every file the explorer offers: the workspace's (from the server's list) and the driver's (even before they exist on disk). */
+function fxFiles(): string[] {
+  return openableFiles(state.files, [...player.paths(), ...state.opened, ...(drive.on ? drive.drafts.paths() : [])], state.work.editing, state.work.unfinished).map((f) => f.path);
 }
-function qoMatches(): string[] {
-  return qoEntries().map((e) => e.path);
+function fxRows(): ExplorerRow[] {
+  const query = $<HTMLInputElement>("fx-search").value;
+  const files = fxFiles();
+  return explorerRows({ files, recent: state.recent, query, expanded: state.expanded, collapsed: state.collapsedDirs, current: shown().path, create: drive.on ? createCandidate(query, files) : null });
 }
+/** The rows ↑/↓ and Enter move through: the files (and Create). */
+const fxPickable = (r: ExplorerRow) => r.kind === "file" || r.kind === "create";
 
+/** Opens the explorer with its search focused (⌘P, the header's Open file…). */
 function openQuickOpen(): void {
   closeMenu();
-  $("quick-open").hidden = false;
-  $<HTMLInputElement>("qo-input").value = "";
-  qoSelected = 0;
-  renderQuickOpen();
-  $<HTMLInputElement>("qo-input").focus();
+  if (state.pane !== "files") openPane("files");
+  const search = $<HTMLInputElement>("fx-search");
+  search.value = "";
+  fxSelected = 0;
+  fxKey = "";
+  renderExplorer();
+  search.focus();
 }
 
-function closeQuickOpen(): void {
-  if ($("quick-open").hidden) return;
-  $("quick-open").hidden = true;
-  askInput.focus({ preventScroll: true });
+function fxOpen(row: ExplorerRow): void {
+  if (row.kind === "create") createDriven(row.path);
+  else if (row.kind === "file") openFile(row.path);
 }
 
-/** At the wheel, the switcher can create a file: "Create <path>". */
-function qoCreate(): string | null {
-  if (!drive.on) return null;
-  const files = openableFiles(state.files, [...player.paths(), ...state.opened, ...drive.drafts.paths()], state.work.editing, state.work.unfinished).map((f) => f.path);
-  return createCandidate($<HTMLInputElement>("qo-input").value, files);
-}
-
-function renderQuickOpen(): void {
-  const entries = qoEntries();
-  const matches = entries.map((e) => e.path);
-  const create = qoCreate();
-  qoSelected = Math.max(0, Math.min(qoSelected, matches.length - (create ? 0 : 1)));
-  const list = $("qo-list");
-  const createRow = () => {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = `qo-item qo-create${qoSelected === matches.length ? " selected" : ""}`;
-    b.dataset.create = create!;
-    b.innerHTML = icon("plus", 13);
-    b.append(`Create ${create}`);
-    b.onclick = () => {
-      closeQuickOpen();
-      createDriven(create!);
-    };
-    return b;
-  };
-  if (!matches.length) {
-    if (create) list.replaceChildren(createRow());
-    else list.innerHTML = '<div class="qo-empty">No matching files</div>';
+function renderExplorer(): void {
+  if (state.pane !== "files") return;
+  const rows = fxRows();
+  const picks = rows.filter(fxPickable);
+  fxSelected = Math.max(0, Math.min(fxSelected, picks.length - 1));
+  const searching = $<HTMLInputElement>("fx-search").value.trim() !== "";
+  const key = JSON.stringify([rows, fxSelected, searching]);
+  if (key === fxKey) return;
+  fxKey = key;
+  const tree = $("fx-tree");
+  if (!rows.length) {
+    tree.innerHTML = `<div class="fx-empty">${searching ? "No matching files" : "No files yet"}</div>`;
     return;
   }
-  const header = (text: string) => {
-    const h = document.createElement("div");
-    h.className = "qo-group";
-    h.dataset.testid = "pp-switcher-group";
-    h.textContent = text;
-    return h;
-  };
-  const recentCount = entries.filter((e) => e.recent).length;
-  const rows = matches.slice(0, 200).map((path, i) => {
+  let pick = -1;
+  tree.replaceChildren(
+    ...rows.map((r) => {
+      if (r.kind === "group") {
+        const h = document.createElement("div");
+        h.className = "fx-group";
+        h.dataset.testid = "pp-explorer-group";
+        h.textContent = r.name;
+        return h;
+      }
       const b = document.createElement("button");
       b.type = "button";
-      b.className = `qo-item${i === qoSelected ? " selected" : ""}`;
-      b.dataset.path = path;
-      b.setAttribute("role", "option");
-      b.setAttribute("aria-selected", String(i === qoSelected));
-      const marker = fileMarker(path, state.work.editing, state.work.unfinished);
-      b.innerHTML = icon(marker === "typing" ? "pencil" : marker === "unfinished" ? "exclamation-triangle" : "document", 13);
-      b.append(path);
-      if (entries[i]!.recent) b.dataset.recent = "true";
-      b.onclick = () => {
-        closeQuickOpen();
-        openFile(path);
-      };
+      b.className = `fx-row fx-${r.kind}${r.current ? " current" : ""}`;
+      b.style.paddingLeft = `${8 + r.depth * 14}px`;
+      b.dataset.path = r.path;
+      b.dataset.kind = r.kind;
+      if (r.recent) b.dataset.recent = "true";
+      if (fxPickable(r)) {
+        pick++;
+        if (searching && pick === fxSelected) b.classList.add("selected");
+      }
+      if (r.kind === "dir") {
+        b.setAttribute("aria-expanded", String(!!r.open));
+        b.innerHTML = icon(r.open ? "chevron-down" : "chevron-right", 12) + icon("folder", 13);
+        b.onclick = () => {
+          if (searching) return;
+          if (r.open) {
+            state.expanded.delete(r.path);
+            state.collapsedDirs.add(r.path);
+          } else {
+            state.expanded.add(r.path);
+            state.collapsedDirs.delete(r.path);
+          }
+          fxKey = "";
+          renderExplorer();
+        };
+      } else {
+        const marker = fileMarker(r.path, state.work.editing, state.work.unfinished);
+        b.innerHTML = icon(r.kind === "create" ? "plus" : marker === "typing" ? "pencil" : marker === "unfinished" ? "exclamation-triangle" : "document", 13);
+        b.onclick = () => fxOpen(r);
+      }
+      b.append(r.name);
+      b.title = r.path;
       return b;
-    });
-  // The recent files first, under their own heading, then the rest ("All files" when not filtering).
-  const grouped: HTMLElement[] = recentCount ? [header("Recent"), ...rows.slice(0, recentCount), ...(rows.length > recentCount ? [header("All files")] : []), ...rows.slice(recentCount)] : rows;
-  list.replaceChildren(...grouped, ...(create ? [createRow()] : []));
-  list.querySelectorAll<HTMLElement>(".qo-item")[qoSelected]?.scrollIntoView({ block: "nearest" });
+    }),
+  );
+  (tree.querySelector(searching ? ".fx-row.selected" : ".fx-row.current") as HTMLElement | null)?.scrollIntoView({ block: "nearest" });
 }
 
 function renderMenu(): void {
@@ -1476,8 +1487,10 @@ function openPane(pane: PaneId | null): void {
   const el = $("pane");
   el.hidden = pane === null;
   el.dataset.pane = pane ?? "";
-  for (const id of ["changes", "chat", "tools", "settings", "shortcuts"] as const) $(`pane-${id}`).hidden = pane !== id;
+  for (const id of ["changes", "files", "chat", "tools", "settings", "shortcuts"] as const) $(`pane-${id}`).hidden = pane !== id;
   if (pane === "shortcuts") renderShortcuts();
+  fxKey = "";
+  if (pane === "files") renderExplorer();
   lastChangesKey = "";
   if (pane === "settings" && ($("voice-lab") as HTMLDetailsElement).open) renderVoiceLab();
   setText($("pane-title"), pane ? PANE_TITLES[pane] : "");
@@ -1743,7 +1756,7 @@ function handle(msg: ServerMessage): void {
       break;
     case "files":
       state.files = msg.files;
-      if (!$("quick-open").hidden) renderQuickOpen();
+      renderExplorer();
       // The workspace changed (a save, a command): read opened tabs again.
       for (const p of state.opened) if (p !== player.view().doc?.path) send({ type: "open_file", path: p });
       break;
@@ -1752,7 +1765,7 @@ function handle(msg: ServerMessage): void {
       break;
     case "recent_files":
       state.recent = msg.files;
-      if (!$("quick-open").hidden) renderQuickOpen();
+      renderExplorer();
       break;
     case "file_content":
       if (drive.loading.has(msg.path)) {
@@ -1884,29 +1897,32 @@ function wireControls(): void {
   document.addEventListener("mousedown", (e) => {
     const t = e.target as HTMLElement;
     if (!$("menu").hidden && !t.closest("#menu, #sessions-btn")) closeMenu();
-    if (!$("quick-open").hidden && !t.closest(".qo-card")) closeQuickOpen();
   });
-  $("qo-input").addEventListener("input", () => {
-    qoSelected = 0;
-    renderQuickOpen();
+  $("fx-search").addEventListener("input", () => {
+    fxSelected = 0;
+    fxKey = "";
+    renderExplorer();
   });
-  $("qo-input").addEventListener("keydown", (e) => {
-    const n = $("qo-list").querySelectorAll(".qo-item").length;
+  $("fx-search").addEventListener("keydown", (e) => {
+    const picks = fxRows().filter(fxPickable);
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      qoSelected = n ? (qoSelected + (e.key === "ArrowDown" ? 1 : -1) + n) % n : 0;
-      renderQuickOpen();
+      if (!$<HTMLInputElement>("fx-search").value.trim()) return;
+      fxSelected = picks.length ? (fxSelected + (e.key === "ArrowDown" ? 1 : -1) + picks.length) % picks.length : 0;
+      renderExplorer();
     } else if (e.key === "Enter") {
       e.preventDefault();
-      const matches = qoMatches();
-      const create = qoCreate();
-      const path = matches[qoSelected];
-      closeQuickOpen();
-      if (path) openFile(path);
-      else if (create) createDriven(create);
+      const row = picks[fxSelected];
+      if (row) fxOpen(row);
     } else if (e.key === "Escape") {
       e.preventDefault();
-      closeQuickOpen();
+      const search = e.target as HTMLInputElement;
+      // Esc clears the search; with nothing to clear, back to the ask box.
+      if (search.value) {
+        search.value = "";
+        fxKey = "";
+        renderExplorer();
+      } else askInput.focus({ preventScroll: true });
     }
   });
 

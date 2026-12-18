@@ -421,26 +421,54 @@ test("the ask box is the control: typing pauses, Enter interrupts, keeps the par
   await expect(page.locator("#fh-marker")).toHaveAttribute("data-marker", "", { timeout: 10_000 });
 });
 
-test("the quick switcher (⌘P / Ctrl+P) opens workspace files; Follow returns to the driver's file", async ({ page }) => {
-  const ws = await freshWorkspace("quickopen");
+test("the file explorer (⌘P / Ctrl+P): a tree of the workspace, folders to expand, search, open by click and by Enter; Follow returns to the driver's file", async ({ page }) => {
+  const ws = await freshWorkspace("explorer");
+  await fs.mkdir(path.join(ws, "lib", "deep"), { recursive: true });
+  await fs.writeFile(path.join(ws, "lib", "util.js"), "module.exports = {};\n");
+  await fs.writeFile(path.join(ws, "lib", "deep", "core.js"), "// core\n");
   await startSession(page, ws, { cps: 25 });
   await expect(page.locator("#fh-marker")).toHaveAttribute("data-marker", "typing", { timeout: 20_000 });
+  // Closed by default; ⌘P opens it with its search focused.
+  await expect(page.locator("#pane")).not.toHaveAttribute("data-pane", "files");
   await page.keyboard.press("ControlOrMeta+KeyP");
-  await expect(page.locator("#quick-open")).toBeVisible();
-  await expect(page.locator("#qo-input")).toBeFocused();
-  await expect(page.locator('.qo-item[data-path="fizzbuzz.js"]')).toBeVisible();
-  await page.locator("#qo-input").fill("pkg");
-  await expect(page.locator(".qo-item")).toHaveText(["package.json"]);
+  await expect(page.locator("#pane")).toHaveAttribute("data-pane", "files");
+  await expect(page.locator("#fx-search")).toBeFocused();
+  // Folders first, then files; the driver's file marked; folders collapsed.
+  const rows = page.locator("#fx-tree .fx-row:not([data-recent])");
+  await expect(rows.first()).toHaveAttribute("data-path", "lib");
+  await expect(page.locator('.fx-row[data-path="lib"]')).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator('.fx-row.current[data-path="fizzbuzz.js"]').first()).toBeVisible();
+  await page.screenshot({ path: path.join(SHOTS, "28-explorer.png") });
+  // Expand a folder, then its subfolder, and open a file by click.
+  await page.locator('.fx-row[data-path="lib"]').click();
+  await expect(page.locator('.fx-row[data-path="lib"]')).toHaveAttribute("aria-expanded", "true");
+  await page.locator('.fx-row[data-path="lib/deep"]').click();
+  await page.locator('.fx-row[data-path="lib/deep/core.js"]').click();
+  await expect(page.locator("#fh-path")).toHaveText("lib/deep/core.js");
+  await expect.poll(() => editorText(page)).toBe("// core\n");
+  await expect(page.locator("#follow-btn")).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator('.fx-row.current[data-path="lib/deep/core.js"]').first()).toBeVisible();
+  // Search: only the matches, their folders open; ↓ and Enter open one; Esc clears, then gives the ask box back.
+  await page.locator("#fx-search").fill("util");
+  await expect(page.locator('#fx-tree .fx-row[data-kind="file"]')).toHaveCount(1);
+  await expect(page.locator('.fx-row[data-path="lib"]')).toHaveAttribute("aria-expanded", "true");
+  await page.locator("#fx-search").fill("js");
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator(".fx-row.selected")).toHaveCount(1);
+  await page.locator("#fx-search").fill("pkg");
+  await expect(page.locator('#fx-tree .fx-row[data-kind="file"]')).toHaveText(["package.json"]);
   await page.keyboard.press("Enter");
-  await expect(page.locator("#quick-open")).toBeHidden();
   await expect(page.locator("#fh-path")).toHaveText("package.json");
   await expect.poll(() => editorText(page)).toContain('"commonjs"');
-  await expect(page.locator("#follow-btn")).toHaveAttribute("aria-pressed", "false");
-  // The header's button opens it too; Escape closes it.
-  await page.locator("#open-file-btn").click();
-  await expect(page.locator("#quick-open")).toBeVisible();
+  await page.locator("#fx-search").focus();
   await page.keyboard.press("Escape");
-  await expect(page.locator("#quick-open")).toBeHidden();
+  await expect(page.locator("#fx-search")).toHaveValue("");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#ask-input")).toBeFocused();
+  // The header's Open file… opens it too.
+  await page.locator('.rail-btn[data-pane="files"]').click();
+  await page.locator("#open-file-btn").click();
+  await expect(page.locator("#pane")).toHaveAttribute("data-pane", "files");
   await page.locator("#follow-btn").click();
   await expect(page.locator("#fh-path")).toHaveText("fizzbuzz.js");
   const before = (await editorText(page)).length;
@@ -448,30 +476,27 @@ test("the quick switcher (⌘P / Ctrl+P) opens workspace files; Follow returns t
   await expect.poll(async () => (await editorText(page)).length, { timeout: 10_000 }).toBeGreaterThan(before);
 });
 
-test("the quick switcher puts recent files first (the agent's and mine), kept after a reload; ⌘F finds in the file", async ({ page }) => {
+test("the file explorer shows recent files first (the agent's and mine), kept after a reload; ⌘F finds in the file", async ({ page }) => {
   const ws = await freshWorkspace("recent");
   await startSession(page, ws, { cps: 80 });
   await expect(page.locator("#subtitle")).toHaveAttribute("data-role", "question", { timeout: 30_000 });
   // The agent worked on fizzbuzz.js: it's the Recent group's first file.
   await page.keyboard.press("ControlOrMeta+KeyP");
-  await expect(page.getByTestId("pp-switcher-group").first()).toHaveText("Recent");
-  await expect(page.locator(".qo-item").first()).toHaveAttribute("data-path", "fizzbuzz.js");
-  await expect(page.locator(".qo-item").first()).toHaveAttribute("data-recent", "true");
-  await expect(page.locator(".qo-group").nth(1)).toHaveText("All files");
+  const recent = page.locator('.fx-row[data-recent="true"]');
+  await expect(page.getByTestId("pp-explorer-group").first()).toHaveText("Recent");
+  await expect(recent.first()).toHaveAttribute("data-path", "fizzbuzz.js");
+  await expect(page.getByTestId("pp-explorer-group").nth(1)).toHaveText("All files");
   // I open package.json: now it's first.
-  await page.locator("#qo-input").fill("pkg");
+  await page.locator("#fx-search").fill("pkg");
   await page.keyboard.press("Enter");
   await expect(page.locator("#fh-path")).toHaveText("package.json");
   await page.reload();
   await expect(page.locator("#ask-input")).toBeVisible();
   await page.keyboard.press("ControlOrMeta+KeyP");
-  await expect(page.locator(".qo-item[data-recent]")).toHaveCount(2);
-  await expect(page.locator(".qo-item").first()).toHaveAttribute("data-path", "package.json");
-  await expect(page.locator(".qo-item").nth(1)).toHaveAttribute("data-path", "fizzbuzz.js");
-  // Filtering: a recent match ranks first.
-  await page.locator("#qo-input").fill("js");
-  await expect(page.locator(".qo-item").first()).toHaveAttribute("data-path", "package.json");
-  await page.locator("#qo-input").fill("fizz");
+  await expect(recent).toHaveCount(2);
+  await expect(recent.first()).toHaveAttribute("data-path", "package.json");
+  await expect(recent.nth(1)).toHaveAttribute("data-path", "fizzbuzz.js");
+  await page.locator("#fx-search").fill("fizz");
   await page.keyboard.press("Enter");
   await expect(page.locator("#fh-path")).toHaveText("fizzbuzz.js");
 

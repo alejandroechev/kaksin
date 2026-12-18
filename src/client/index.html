@@ -131,6 +131,10 @@
             <div class="changes-bar"><div id="changes-head" class="changes-head"></div><button id="changes-group" class="chip-btn" type="button" aria-pressed="false" title="Group the edits by file (this tab)">Group by file</button></div>
             <div id="changes-list" class="changes-list"><span class="empty">The driver's edits show here, in order.</span></div>
           </div>
+          <div id="pane-files" class="pane-body explorer" data-keep-focus hidden>
+            <input id="fx-search" class="fx-search" placeholder="Search files… (Enter opens, ↑/↓, Esc)" autocomplete="off" spellcheck="false" />
+            <div id="fx-tree" class="fx-tree" role="tree" aria-label="Workspace files"></div>
+          </div>
           <div id="pane-chat" class="pane-body" hidden>
             <div id="transcript" aria-live="polite"></div>
           </div>
@@ -168,6 +172,7 @@
         </aside>
         <nav id="rail" class="rail" aria-label="Panes">
           <button class="rail-btn" data-pane="changes" aria-label="Changes" title="Changes" aria-pressed="false"></button>
+          <button class="rail-btn" data-pane="files" aria-label="Files" title="Files" aria-pressed="false"></button>
           <button class="rail-btn" data-pane="chat" aria-label="Chat" title="Chat" aria-pressed="false"></button>
           <button class="rail-btn" data-pane="tools" aria-label="Tools" title="Tools" aria-pressed="false"></button>
           <button class="rail-btn" data-pane="settings" aria-label="Settings" title="Settings" aria-pressed="false"></button>
@@ -175,12 +180,6 @@
         </nav>
       </div>
 
-      <div id="quick-open" class="quick-open" data-keep-focus hidden>
-        <div class="qo-card" role="dialog" aria-label="Open file">
-          <input id="qo-input" placeholder="Open a file… (type to filter)" autocomplete="off" spellcheck="false" />
-          <div id="qo-list" class="qo-list" role="listbox"></div>
-        </div>
-      </div>
 
       <div id="home" class="overlay" hidden>
         <div class="card home-card">

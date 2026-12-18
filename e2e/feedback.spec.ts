@@ -199,7 +199,7 @@ test("change marks: added, modified and removed lines against a chosen baseline;
   // A reload keeps the baseline (the server remembers each file before its first edit).
   await page.reload();
   await page.keyboard.press("ControlOrMeta+KeyP");
-  await page.locator("#qo-input").fill("fizzbuzz.js");
+  await page.locator("#fx-search").fill("fizzbuzz.js");
   await page.keyboard.press("Enter");
   await expect(page.locator("#fh-path")).toHaveText("fizzbuzz.js");
   await expect(page.locator("#chg-counts")).toHaveText(/^\+\d+ −0 ~0 since session start$/);

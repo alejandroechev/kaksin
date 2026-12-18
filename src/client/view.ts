@@ -177,8 +177,8 @@ export function isNarrow(width: number): boolean {
 }
 
 /** The right rail's panes; at most one is open. */
-export type PaneId = "changes" | "chat" | "tools" | "settings" | "shortcuts";
-const PANES: readonly PaneId[] = ["changes", "chat", "tools", "settings", "shortcuts"];
+export type PaneId = "changes" | "files" | "chat" | "tools" | "settings" | "shortcuts";
+const PANES: readonly PaneId[] = ["changes", "files", "chat", "tools", "settings", "shortcuts"];
 /** The pane open until I choose: the Changes navigator. */
 export const DEFAULT_PANE: PaneId = "changes";
 
@@ -333,18 +333,6 @@ export function readStored(storage: Pick<Storage, "getItem">, key: string): stri
   return storage.getItem(key) ?? (key.startsWith("pairspective.") ? storage.getItem(`pairpilot.${key.slice("pairspective.".length)}`) : null);
 }
 
-/**
- * The quick switcher's rows: with no query, the recent files that still exist (newest
- * first), then all the others; filtering, recent matches first, each group in match order.
- */
-export function quickOpenEntries(files: readonly string[], recent: readonly string[], query: string): Array<{ path: string; recent: boolean }> {
-  const have = new Set(files);
-  const rec = [...new Set(recent)].filter((p) => have.has(p));
-  const isRecent = new Set(rec);
-  if (!query.trim()) return [...rec.map((path) => ({ path, recent: true })), ...files.filter((f) => !isRecent.has(f)).map((path) => ({ path, recent: false }))];
-  const matches = quickOpenMatches(files, query);
-  return [...matches.filter((p) => isRecent.has(p)).map((path) => ({ path, recent: true })), ...matches.filter((p) => !isRecent.has(p)).map((path) => ({ path, recent: false }))];
-}
 
 /**
  * The one card in the middle of the editor: the agent's question, else its sentence, else my
@@ -377,4 +365,71 @@ export function changesHead(chapters: readonly Chapter[]): string {
   if (!chapters.length) return "";
   const files = new Set(chapters.map((c) => c.card.path)).size;
   return `${chapters.length} edit${chapters.length === 1 ? "" : "s"} · ${files} file${files === 1 ? "" : "s"}`;
+}
+
+/** One row of the file explorer: a group heading, a folder, a file, or (at the wheel) "Create <path>". */
+export interface ExplorerRow {
+  kind: "group" | "dir" | "file" | "create";
+  /** The folder's or file's path ("" for a group heading); the new path for "create". */
+  path: string;
+  name: string;
+  depth: number;
+  open?: boolean;
+  recent?: boolean;
+  /** The file the editor shows. */
+  current?: boolean;
+}
+
+const byName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base" }) || (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * The explorer's rows: with no query, the recent files (that still exist) under "Recent",
+ * then "All files" as a tree (folders first, then files, alphabetically; a folder open when
+ * expanded or on the way to the shown file). Searching: only the matching files, every
+ * folder on their way open; at the wheel, "Create <path>" for a new one.
+ */
+export function explorerRows(p: { files: readonly string[]; recent: readonly string[]; query: string; expanded: ReadonlySet<string>; current: string | null; create: string | null; collapsed?: ReadonlySet<string> }): ExplorerRow[] {
+  const q = p.query.trim();
+  const shown = q ? quickOpenMatches(p.files, q) : [...p.files];
+  const open = new Set(p.expanded);
+  const ancestors = (f: string) => f.split("/").slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join("/"));
+  // The shown file's folders are open (unless closed by hand).
+  if (p.current) for (const a of ancestors(p.current)) if (!p.collapsed?.has(a)) open.add(a);
+  if (q) for (const f of shown) for (const a of ancestors(f)) open.add(a);
+  const out: ExplorerRow[] = [];
+  if (!q) {
+    const have = new Set(p.files);
+    const recent = [...new Set(p.recent)].filter((r) => have.has(r));
+    if (recent.length) {
+      out.push({ kind: "group", path: "", name: "Recent", depth: 0 });
+      for (const r of recent) out.push({ kind: "file", path: r, name: r, depth: 0, recent: true, ...(r === p.current ? { current: true } : {}) });
+      out.push({ kind: "group", path: "", name: "All files", depth: 0 });
+    }
+  }
+  // The tree: each folder's subfolders, then its files.
+  const dirs = new Map<string, Set<string>>();
+  const filesIn = new Map<string, string[]>();
+  for (const f of shown) {
+    const parts = f.split("/");
+    for (let i = 0; i < parts.length - 1; i++) {
+      const parent = parts.slice(0, i).join("/");
+      const set = dirs.get(parent) ?? new Set<string>();
+      set.add(parts.slice(0, i + 1).join("/"));
+      dirs.set(parent, set);
+    }
+    const dir = parts.slice(0, -1).join("/");
+    filesIn.set(dir, [...(filesIn.get(dir) ?? []), f]);
+  }
+  const name = (x: string) => x.slice(x.lastIndexOf("/") + 1);
+  const walk = (dir: string, depth: number) => {
+    for (const d of [...(dirs.get(dir) ?? [])].sort((a, b) => byName(name(a), name(b)))) {
+      const isOpen = open.has(d);
+      out.push({ kind: "dir", path: d, name: name(d), depth, open: isOpen });
+      if (isOpen) walk(d, depth + 1);
+    }
+    for (const f of (filesIn.get(dir) ?? []).sort((a, b) => byName(name(a), name(b)))) out.push({ kind: "file", path: f, name: name(f), depth, ...(f === p.current ? { current: true } : {}) });
+  };
+  walk("", 0);
+  if (q && p.create) out.push({ kind: "create", path: p.create, name: `Create ${p.create}`, depth: 0 });
+  return out;
 }

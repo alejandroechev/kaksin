@@ -107,10 +107,10 @@ test("take the wheel after the current step: drive, edit, autosave, create a fil
   await expect(page.locator(".pp-gutter-nav")).toHaveCount(1);
   await expect(page.locator(".pp-gutter-nav")).toHaveAttribute("title", "Changed by you");
 
-  // Create a file from the switcher.
+  // Create a file from the file explorer.
   await page.keyboard.press("ControlOrMeta+KeyP");
-  await page.locator("#qo-input").fill("notes.md");
-  await expect(page.locator(".qo-create")).toHaveText("Create notes.md");
+  await page.locator("#fx-search").fill("notes.md");
+  await expect(page.locator('.fx-row[data-kind="create"]')).toHaveText("Create notes.md");
   await page.keyboard.press("Enter");
   await expect(page.locator("#fh-path")).toHaveText("notes.md");
   await expect.poll(() => readDisk(path.join(ws, "notes.md"))).toBe("");

@@ -198,11 +198,11 @@ test("a server restart: both sessions still listed (Ended) and resumable — tra
   await expect(page).toHaveURL(/\/s\/[\w-]+$/);
   await expect(page).toHaveTitle(/^FizzBuzz kata · Ended — Pairspective$/);
   await expect(page.locator("#resumed-note")).toHaveText("Resumed — earlier history is in Chat");
-  // Its file comes back in the editor (the others in the quick switcher); the timeline starts empty.
+  // Its file comes back in the editor (the others in the file explorer); the timeline starts empty.
   await expect(page.locator("#fh-path")).toHaveText("fizzbuzz.js");
   await expect.poll(() => editorText(page)).toContain("require.main === module");
   await page.keyboard.press("ControlOrMeta+KeyP");
-  await expect(page.locator('.qo-item[data-path="fizzbuzz.js"]')).toBeVisible();
+  await expect(page.locator('.fx-row[data-kind="file"][data-path="fizzbuzz.js"]').first()).toBeVisible();
   await page.keyboard.press("Escape");
   await page.locator("#resumed-note").click();
   await expect(page.locator("#pane")).toHaveAttribute("data-pane", "chat");

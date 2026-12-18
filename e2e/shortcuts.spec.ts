@@ -119,8 +119,12 @@ test("keyboard only: panes, follow toggles, marks and baseline, mute, chips, foc
   await expect(page.locator("#behind-chip")).toBeHidden();
   await expect(status(page)).not.toHaveText("Paused");
   await page.keyboard.press("ControlOrMeta+KeyP");
-  await expect(page.locator("#quick-open")).toBeVisible();
+  await expect(page.locator("#pane")).toHaveAttribute("data-pane", "files");
+  await expect(page.locator("#fx-search")).toBeFocused();
   await page.keyboard.press("Escape");
+  // Back to the Shortcuts pane (⌘P switched to the file explorer).
+  await page.keyboard.press("Alt+Slash");
+  await expect(page.locator("#pane")).toHaveAttribute("data-pane", "shortcuts");
   await expect(page.locator("#follow-btn")).toHaveAttribute("title", /\(⇧⌥F\)$/);
 
   await page.screenshot({ path: path.join(SHOTS, "23-shortcuts.png") });
