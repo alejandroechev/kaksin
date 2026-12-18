@@ -223,6 +223,9 @@ export type ServerMessage =
   /** The latest line of the model's reasoning summary (backends that stream one), shown on the thinking card. */
   | { type: "reasoning"; text: string }
   | { type: "editor_saved"; path: string; content: string }
+  /** show_file: the navigator is shown lines `fromLine`–`toLine` (1-based) of `path`, outlined, until `editor_unshow` or the next editor frame. */
+  | { type: "editor_show"; path: string; fromLine: number; toLine: number }
+  | { type: "editor_unshow" }
   /** delete_file removed it: from here on the file is gone. */
   | { type: "editor_removed"; path: string }
   | { type: "files"; files: string[] }

@@ -73,6 +73,14 @@ export interface DeleteFileArgs {
   title?: string;
 }
 
+export interface ShowFileArgs {
+  path: string;
+  start_line?: number;
+  end_line?: number;
+  explanation?: string;
+  title?: string;
+}
+
 export interface RunCommandArgs {
   command: string;
   explanation: string;
@@ -576,6 +584,9 @@ export class ToolHost {
   deleteFile(args: DeleteFileArgs): Promise<string> {
     return this.serialized("delete_file", () => this.deleteFileImpl(args), args.path);
   }
+  showFile(args: ShowFileArgs): Promise<string> {
+    return this.serialized("show_file", () => this.showFileImpl(args), args.path);
+  }
   runCommand(args: RunCommandArgs): Promise<string> {
     return this.serialized("run_command", () => this.runCommandImpl(args), args.command);
   }
@@ -617,6 +628,11 @@ export class ToolHost {
           this.waitingStart++;
           const started = await this.atLive("step", undefined, () => {
             this.waitingStart--;
+            // show_file's outline lasts until the agent's next tool.
+            if (this.showing) {
+              this.showing = false;
+              this.deps.ui.broadcast({ type: "editor_unshow" });
+            }
             const skip = stale();
             const notice = this.notice;
             // Planned before the navigator's changes: answered with what they changed (the first) or skipped, never run.
@@ -709,6 +725,62 @@ export class ToolHost {
         if (!(await this.atLive("step", signal, end))) end();
       }
     }
+  }
+
+  /** show_file's outline is up: the agent's next tool takes it down. */
+  private showing = false;
+
+  /**
+   * show_file: the file opened in the editor at lines A–B (outlined, the camera on them)
+   * while the explanation is spoken; a step, never a chapter or a change.
+   */
+  private async showFileImpl(args: ShowFileArgs): Promise<string> {
+    this.afterEdit = false;
+    let abs: string;
+    let rel: string;
+    try {
+      abs = resolveInWorkspace(this.deps.workspace, args.path);
+      rel = toRelative(this.deps.workspace, abs);
+      await checkWritePath(this.deps.workspace, rel).catch((e: Error) => {
+        // A folder isn't "not a file" for us: it gets its own message below.
+        if (!/is not a file/.test(e.message)) throw e;
+      });
+    } catch (e) {
+      return `ERROR: ${(e as Error).message}`;
+    }
+    const st = await fs.stat(abs).catch(() => null);
+    if (!st) return `ERROR: ${rel} does not exist.`;
+    if (st.isDirectory()) return `ERROR: ${rel} is a folder, not a file.`;
+    const content = (await readOrNull(abs)) ?? "";
+    const lines = Math.max(1, content.split("\n").length - (content.endsWith("\n") ? 1 : 0));
+    const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v) : undefined);
+    const given = num(args.start_line);
+    let from = Math.min(lines, Math.max(1, given ?? 1));
+    let to = Math.min(lines, Math.max(1, num(args.end_line) ?? from));
+    if (from > to) [from, to] = [to, from];
+    const range = given === undefined ? "" : from === to ? ` · line ${from}` : ` · lines ${from}–${to}`;
+    const result = given === undefined ? `showing ${rel}` : `showing ${rel} lines ${from}–${to}`;
+    const explanation = String(args.explanation ?? "").trim();
+    return this.paced(interruptedSay, async (run) => {
+      const { ui } = this.deps;
+      const shown = await this.atLive("step", run.signal, () => {
+        const id = `show-${++this.termSeq}-${Date.now().toString(36)}`;
+        // The step first (the outline ends at the next tool step), then the file and its outline.
+        ui.broadcast({ type: "tool_step", id, phase: "start", tool: "show_file", label: `Showed \`${rel}\`${range}`, args: JSON.stringify({ path: rel, ...(given === undefined ? {} : { start_line: from, end_line: to }) }) });
+        ui.broadcast({ type: "tool_step", id, phase: "end", result });
+        ui.broadcast({ type: "editor_open", path: rel, content });
+        ui.broadcast({ type: "editor_show", path: rel, fromLine: from, toLine: to });
+        this.known.set(rel, content);
+        this.showing = true;
+      });
+      if (!shown) return "aborted";
+      if (explanation) {
+        ui.transcript("agent", explanation);
+        ui.setStatus("speaking");
+        await this.speak(explanation, run.signal);
+      }
+      return result;
+    });
   }
 
   private async sayImpl(args: { text: string }): Promise<string> {

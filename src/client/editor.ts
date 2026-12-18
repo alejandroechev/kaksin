@@ -245,7 +245,13 @@ export class CodeEditor {
    */
   setTarget(range: { from: number; to: number } | null, autoScroll = true): void {
     const doc = this.view.state.doc;
-    const lines = range ? { from: doc.lineAt(Math.min(range.from, doc.length)).number, to: doc.lineAt(Math.min(Math.max(range.from, range.to - 1), doc.length)).number } : null;
+    this.setTargetLines(range ? { from: doc.lineAt(Math.min(range.from, doc.length)).number, to: doc.lineAt(Math.min(Math.max(range.from, range.to - 1), doc.length)).number } : null, autoScroll);
+  }
+
+  /** Lines `from`–`to` (1-based, clamped) outlined, the editor gliding there; null clears the outline. */
+  setTargetLines(range: { from: number; to: number } | null, autoScroll = true): void {
+    const doc = this.view.state.doc;
+    const lines = range ? { from: Math.max(1, Math.min(range.from, doc.lines)), to: Math.max(1, Math.min(range.to, doc.lines)) } : null;
     const key = lines ? `${this.path}:${lines.from}-${lines.to}` : "";
     if (key === this.targetKey) return;
     this.targetKey = key;

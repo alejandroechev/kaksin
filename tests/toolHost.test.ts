@@ -1228,3 +1228,61 @@ describe("ToolHost: run_command's time limit is the navigator's setting", () => 
     expect(r).toMatch(/TIMED OUT after 1 s \(the navigator's command time limit\) and was killed/);
   });
 });
+
+describe("ToolHost: show_file points the navigator at code", () => {
+  const ten = Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join("\n") + "\n";
+
+  it("opens the file, outlines the lines (end clamped, start > end swapped), speaks; a step, no chapter, no change", async () => {
+    await fs.writeFile(path.join(ws, "a.js"), ten);
+    const t = setup({ speed: 0 });
+    expect(await t.run(t.host.showFile({ path: "a.js", start_line: 8, end_line: 3, explanation: "Look here." }))).toBe("showing a.js lines 3–8");
+    expect(await t.run(t.host.showFile({ path: "a.js", start_line: 9, end_line: 99 }))).toBe("showing a.js lines 9–10");
+    expect(await t.run(t.host.showFile({ path: "a.js", start_line: 4 }))).toBe("showing a.js lines 4–4");
+    expect(await t.run(t.host.showFile({ path: "a.js" }))).toBe("showing a.js");
+    expect(t.ui.of("editor_open")[0]).toMatchObject({ path: "a.js", content: ten });
+    expect(t.ui.of("editor_show").map((m) => [m.path, m.fromLine, m.toLine])).toEqual([
+      ["a.js", 3, 8],
+      ["a.js", 9, 10],
+      ["a.js", 4, 4],
+      ["a.js", 1, 1],
+    ]);
+    expect(t.ui.of("edit_card")).toEqual([]);
+    expect(t.ui.of("editor_saved")).toEqual([]);
+    expect(await fs.readFile(path.join(ws, "a.js"), "utf8")).toBe(ten);
+    expect(t.ui.of("tool_step").filter((s) => s.phase === "start").map((s) => [s.tool, s.label])).toEqual([
+      ["show_file", "Showed `a.js` · lines 3–8"],
+      ["show_file", "Showed `a.js` · lines 9–10"],
+      ["show_file", "Showed `a.js` · line 4"],
+      ["show_file", "Showed `a.js`"],
+    ]);
+    expect(t.ui.transcriptLog.some((e) => e.role === "agent" && e.text === "Look here.")).toBe(true);
+  });
+
+  it("the outline ends with the agent's next tool", async () => {
+    await fs.writeFile(path.join(ws, "a.js"), ten);
+    const t = setup({ speed: 0 });
+    await t.run(t.host.showFile({ path: "a.js", start_line: 2 }));
+    expect(t.ui.of("editor_unshow")).toEqual([]);
+    await t.run(t.host.say({ text: "Next." }));
+    expect(t.ui.of("editor_unshow")).toHaveLength(1);
+  });
+
+  it("errors: no such file, a folder, outside the workspace — nothing shown", async () => {
+    await fs.mkdir(path.join(ws, "dir"));
+    const t = setup({ speed: 0 });
+    expect(await t.run(t.host.showFile({ path: "nope.js" }))).toBe("ERROR: nope.js does not exist.");
+    expect(await t.run(t.host.showFile({ path: "dir" }))).toBe("ERROR: dir is a folder, not a file.");
+    expect(await t.run(t.host.showFile({ path: "../x.js" }))).toMatch(/^ERROR: .*outside the workspace/);
+    expect(t.ui.of("editor_show")).toEqual([]);
+  });
+
+  it("interrupted while it explains: INTERRUPTED, like say", async () => {
+    await fs.writeFile(path.join(ws, "a.js"), ten);
+    const t = setup({ speed: 10, muted: true });
+    const p = t.host.showFile({ path: "a.js", start_line: 2, explanation: "This loop is the interesting part, look at how it counts." });
+    await t.clock.advance(50);
+    await settle();
+    expect(t.router.onUtterance("wait")).toBe("interrupted");
+    expect(await t.run(p)).toMatch(/^INTERRUPTED by the navigator/);
+  });
+});

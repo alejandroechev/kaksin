@@ -120,7 +120,7 @@ describe("hook decisions with the Claude Agent SDK's tool names", () => {
 });
 
 describe("the shared custom tool specs", () => {
-  it("define exactly Pairspective's six tools, each delegating to the ToolHost", async () => {
+  it("define exactly Pairspective's seven tools, each delegating to the ToolHost", async () => {
     expect(CUSTOM_TOOL_SPECS.map((s) => s.name)).toEqual([...CUSTOM_TOOLS]);
     const calls: string[] = [];
     const host = {
@@ -128,14 +128,16 @@ describe("the shared custom tool specs", () => {
       typeCode: async (a: unknown) => (calls.push(`type ${JSON.stringify(a)}`), "t"),
       replaceCode: async () => (calls.push("replace"), "r"),
       deleteFile: async (a: unknown) => (calls.push(`delete ${JSON.stringify(a)}`), "d"),
+      showFile: async (a: unknown) => (calls.push(`show ${JSON.stringify(a)}`), "f"),
       runCommand: async () => (calls.push("run"), "c"),
       askNavigator: async () => (calls.push("ask"), "a"),
     };
     const results = [];
     for (const s of CUSTOM_TOOL_SPECS) results.push(await s.invoke(host as never, { text: "hi", path: "x", code: "", explanation: "e" } as never));
-    expect(results).toEqual(["s", "t", "r", "d", "c", "a"]);
+    expect(results).toEqual(["s", "t", "r", "d", "f", "c", "a"]);
     expect(calls[0]).toBe('say {"text":"hi"}');
     expect(calls[3]).toBe('delete {"path":"x","explanation":"e"}');
+    expect(calls[4]).toBe('show {"path":"x","explanation":"e"}');
   });
 });
 

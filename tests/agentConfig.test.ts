@@ -31,12 +31,18 @@ describe("the driver can't change files with run_command", () => {
 
   it("only view, glob and grep are built in, beside Pairspective's own tools", () => {
     expect([...READ_ONLY_BUILTINS]).toEqual(["view", "glob", "grep"]);
-    expect([...CUSTOM_TOOLS].sort()).toEqual(["ask_navigator", "delete_file", "replace_code", "run_command", "say", "type_code"]);
+    expect([...CUSTOM_TOOLS].sort()).toEqual(["ask_navigator", "delete_file", "replace_code", "run_command", "say", "show_file", "type_code"]);
   });
 
   it("run_command's description doesn't promise a fixed 120 s: it's the navigator's limit", () => {
     expect(TOOL_DESCRIPTIONS.run_command).not.toContain("120 s timeout");
     expect(TOOL_DESCRIPTIONS.run_command).toContain("the navigator's command time limit");
+  });
+
+  it("show_file points at existing code (described, and named in the prompt)", () => {
+    expect(DRIVER_SYSTEM_PROMPT).toContain("use show_file to point at existing code");
+    expect(TOOL_DESCRIPTIONS.show_file).toContain("Show the navigator a file, optionally a range of lines");
+    expect(TOOL_DESCRIPTIONS.show_file).toContain("it never edits");
   });
 
   it("files and folders are deleted with delete_file, never by asking the navigator", () => {

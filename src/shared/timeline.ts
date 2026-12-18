@@ -19,6 +19,9 @@ export type TimelineInput =
   /** An edit starts: `content` is what it types over; `original` the file before it (null: it did not exist), when that differs. */
   | { kind: "open"; path: string; content: string; original?: string | null }
   | { kind: "saved" | "rollback"; path: string; content: string }
+  /** show_file: lines outlined in `path` (not an editor change), until `unshow` or the next editor frame, card, command or tool. */
+  | { kind: "show"; path: string; fromLine: number; toLine: number }
+  | { kind: "unshow" }
   /** The agent deleted the file (delete_file). */
   | { kind: "removed"; path: string }
   | { kind: "insert"; path: string; at: number; text: string }
@@ -45,8 +48,8 @@ export type TimelineInput =
 
 export type TimelineEvent = TimelineInput & { t: number };
 
-type EditorEvent = Extract<TimelineEvent, { path: string }>;
-export type EditorInput = Extract<TimelineInput, { path: string }>;
+type EditorEvent = Exclude<Extract<TimelineEvent, { path: string }>, { kind: "show" }>;
+export type EditorInput = Exclude<Extract<TimelineInput, { path: string }>, { kind: "show" }>;
 
 export interface TimelineDoc {
   path: string;
@@ -109,6 +112,9 @@ export type Overlay =
   | { kind: "switch"; from: string; to: string; newFile: boolean; why: string }
   | { kind: "card"; chapter: Chapter; countdown: { elapsed: number; ms: number } | null }
   | null;
+
+/** What ends show_file's outline (besides `unshow`): the next editor change, card, interstitial, command or tool step. */
+const SHOW_ENDS = new Set(["open", "saved", "rollback", "insert", "delete", "highlight", "nav", "removed", "card", "switch", "command", "tool"]);
 
 const EDITOR_KINDS = new Set(["open", "saved", "rollback", "insert", "delete", "highlight", "nav", "removed"]);
 const SNAPSHOT_KINDS = new Set(["open", "saved", "rollback", "nav", "removed"]);
@@ -301,6 +307,16 @@ export class Timeline {
         default:
           return null;
       }
+    }
+    return null;
+  }
+
+  /** show_file's outline at `t` (null: none). */
+  showAt(t: number): { path: string; fromLine: number; toLine: number } | null {
+    for (let i = upTo(this.all, t) - 1; i >= 0; i--) {
+      const e = this.all[i]!;
+      if (e.kind === "show") return { path: e.path, fromLine: e.fromLine, toLine: e.toLine };
+      if (e.kind === "unshow" || SHOW_ENDS.has(e.kind)) return null;
     }
     return null;
   }

@@ -57,6 +57,8 @@ export interface PlayerView {
   command: CommandState | null;
   /** One of the backend's own tool steps (web, MCP, a sub-agent) at the playhead. */
   tool: ToolStepState | null;
+  /** show_file's outline at the playhead. */
+  show: { path: string; fromLine: number; toLine: number } | null;
   /** The edits as chapters, and the one at the playhead (-1: before the first). */
   chapters: readonly Chapter[];
   chapter: number;
@@ -204,6 +206,12 @@ export class Player {
         if (msg.phase === "start") tl.record({ kind: "tool", id: msg.id, tool: msg.tool, label: msg.label, args: msg.args });
         else tl.record({ kind: "tool_end", id: msg.id, result: msg.result });
         break;
+      case "editor_show":
+        tl.record({ kind: "show", path: msg.path, fromLine: msg.fromLine, toLine: msg.toLine });
+        break;
+      case "editor_unshow":
+        tl.record({ kind: "unshow" });
+        break;
       case "waiting_for_navigator":
         tl.record({ kind: "question", text: msg.question });
         break;
@@ -275,6 +283,7 @@ export class Player {
       subtitle: this.timeline.subtitleAt(at),
       command: this.timeline.commandAt(at),
       tool: this.timeline.toolAt(at),
+      show: this.timeline.showAt(at),
       wheel: this.wheel,
       driving: this.driving,
       chapters: this.timeline.chapters(),

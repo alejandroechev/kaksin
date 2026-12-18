@@ -325,6 +325,16 @@ export class FakeAgent implements DriverAgent {
       );
       return;
     }
+    // "show me <path> [lines A-B]" points at code with show_file.
+    const show = /^show me (\S+)(?: lines? (\d+)(?:\s*[-–]\s*(\d+))?)?$/i.exec(words.trim());
+    if (show) {
+      const result = await this.step("show_file", () =>
+        this.tools.showFile({ path: show[1]!, ...(show[2] ? { start_line: Number(show[2]) } : {}), ...(show[3] ? { end_line: Number(show[3]) } : {}), explanation: "Here, these lines are the heart of it." }),
+      );
+      if (result === false) return;
+      await this.step("say", () => this.tools.say({ text: result.startsWith("showing") ? "That's what I meant." : "I couldn't show that." }));
+      return;
+    }
     // "delete <path>" deletes a file or folder with delete_file.
     const del = /^delete (.+)$/i.exec(words.trim());
     if (del) {

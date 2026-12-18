@@ -111,3 +111,35 @@ test("delete_file: the deleted file is a step in the Changes pane; rewinding bef
   await expect(page.locator("#history-note")).toHaveText("old.js was deleted.");
   expect(await editorText(page)).toBe("");
 });
+
+test("show_file: the agent points at lines (outlined), a step, no chapter; a rewind shows it again", async ({ page }) => {
+  await idleSession(page, "tool-show");
+  const chapters = (await playerView(page)).chapters.length;
+  await send(page, "show me fizzbuzz.js lines 4-6");
+  await expect(page.locator(".pp-target")).toHaveCount(3, { timeout: 15_000 });
+  await expect(page.locator(".pp-target-first")).toContainText('if (i % 15 === 0) out.push("FizzBuzz");');
+  await expect(page.locator("#fh-path")).toHaveText("fizzbuzz.js");
+  await page.locator('.rail-btn[data-pane="tools"]').click();
+  await expect(page.locator('.tool-call[data-tool="show_file"]').last()).toContainText("showing fizzbuzz.js lines 4–6");
+  expect((await playerView(page)).chapters.length).toBe(chapters);
+  // The next tool (its "That's what I meant.") takes the outline down.
+  await expect(status(page)).toHaveText("1× · Idle", { timeout: 15_000 });
+  await expect(page.locator(".pp-target")).toHaveCount(0);
+  // A little more session after it, so the timeline has room to seek back into it.
+  await send(page, "thanks, that helps a lot with understanding the loop");
+  await expect(page.locator("#transcript")).toContainText("Got it, thanks.", { timeout: 15_000 });
+  await expect(status(page)).toHaveText("1× · Idle", { timeout: 15_000 });
+  // Rewound into the explanation, the outline is back.
+  await page.locator('.rail-btn[data-pane="tools"]').click();
+  await page.keyboard.press("Alt+Space");
+  const v = (await page.evaluate(() => (window as unknown as { __pairspective: { view(): { live: number; markers: Array<{ t: number; kind: string; label: string }> } } }).__pairspective.view()));
+  const shownAt = v.markers.filter((m) => m.kind === "tool" && m.label.startsWith("show_file")).at(-1)!.t;
+  for (const after of [300, 150, 600, 50, 1000]) {
+    // (The "behind" chip appears after the first seek and narrows the timeline: measure each time.)
+    const bar = (await page.locator("#timeline").boundingBox())!;
+    await page.mouse.click(bar.x + Math.min(bar.width - 1, ((shownAt + after) / v.live) * bar.width), bar.y + 4);
+    await page.waitForTimeout(400);
+    if ((await page.locator(".pp-target").count()) === 3) break;
+  }
+  await expect(page.locator(".pp-target")).toHaveCount(3);
+});

@@ -464,3 +464,27 @@ describe("Timeline: a deleted file", () => {
     expect(applyEditorEvent({ path: "a.js", content: "x\n", caret: null, highlight: null }, { kind: "removed", path: "a.js" })).toMatchObject({ deleted: true });
   });
 });
+
+describe("Timeline: show_file's outline", () => {
+  it("shown from its frame until the next editor frame, card, command or tool (or its end)", async () => {
+    const { tl, at } = setup();
+    await at(100);
+    tl.record({ kind: "open", path: "a.js", content: "x\n" });
+    tl.record({ kind: "show", path: "a.js", fromLine: 2, toLine: 4 });
+    await at(200);
+    tl.record({ kind: "sentence", text: "Look." });
+    await at(300);
+    tl.record({ kind: "unshow" });
+    await at(400);
+    tl.record({ kind: "show", path: "a.js", fromLine: 1, toLine: 1 });
+    await at(500);
+    tl.record({ kind: "insert", path: "a.js", at: 0, text: "y" });
+    expect(tl.showAt(50)).toBeNull();
+    expect(tl.showAt(150)).toEqual({ path: "a.js", fromLine: 2, toLine: 4 });
+    expect(tl.showAt(250)).toEqual({ path: "a.js", fromLine: 2, toLine: 4 });
+    expect(tl.showAt(350)).toBeNull();
+    expect(tl.showAt(450)).toEqual({ path: "a.js", fromLine: 1, toLine: 1 });
+    expect(tl.showAt(550)).toBeNull();
+    expect(tl.chapters()).toEqual([]);
+  });
+});

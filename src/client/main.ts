@@ -515,7 +515,10 @@ function render(): void {
   editor.render(s.path, toLf(s.raw), drive.on ? null : caret, drive.on ? null : highlight, auto);
   editor.setEditable(drive.on && !drive.handing && !!drive.path && drive.drafts.has(drive.path));
   const target = carding && overlay.kind === "card" ? overlay.chapter.card.target : null;
-  editor.setTarget(target ? { from: lfOffset(s.raw, target.from), to: lfOffset(s.raw, target.to) } : null, auto);
+  // show_file: the agent points at lines of the file shown (an outline, the camera on them).
+  const pointed = !carding && v.show && v.show.path === s.path && !drive.on ? v.show : null;
+  if (pointed) editor.setTargetLines({ from: pointed.fromLine, to: pointed.toLine }, auto);
+  else editor.setTarget(target ? { from: lfOffset(s.raw, target.from), to: lfOffset(s.raw, target.to) } : null, auto);
   $("history-note").hidden = !s.note;
   setText($("history-note"), s.note ?? "");
 
