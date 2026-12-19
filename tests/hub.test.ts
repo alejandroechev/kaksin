@@ -484,3 +484,17 @@ describe("Hub: my own board edits while the agent is idle", () => {
     expect((await store.forWorkspace(room.info.workspace).read("plan"))!.content).toBe("");
   });
 });
+
+describe("Hub: a page renders what only a browser can", () => {
+  it("asks the session's pages; the first answer wins; no page answering is an error after the timeout", async () => {
+    const hub = new Hub({ factory: factory(), workspaceRoot: WS_ROOT });
+    const { room, ws: a } = await started(hub);
+    const pending = room.render({ kind: "mermaid", source: "flowchart TD\n A-->B" }, 2000);
+    await waitFor(() => a.of("board_render").length > 0);
+    const req = a.of("board_render")[0]!;
+    expect(req).toMatchObject({ kind: "mermaid", source: "flowchart TD\n A-->B" });
+    a.msg({ type: "board_rendered", id: req.id, ok: true, data: '{"elements":[]}' });
+    expect(await pending).toEqual({ ok: true, data: '{"elements":[]}' });
+    expect(await room.render({ kind: "png", scene: "{}" }, 30)).toEqual({ ok: false, error: expect.stringMatching(/no page/i) });
+  });
+});

@@ -2005,6 +2005,15 @@ function handle(msg: ServerMessage): void {
     case "boards":
       boardsChanged(msg.boards);
       break;
+    case "board_render": {
+      // What only a browser can render (Mermaid as elements, a PNG / SVG of a scene), for the server.
+      const req = msg.kind === "mermaid" ? { kind: "mermaid" as const, source: msg.source ?? "" } : { kind: msg.kind, scene: msg.scene ?? "" };
+      renderInPage(req).then(
+        (data) => send({ type: "board_rendered", id: msg.id, ok: true, data }),
+        (e: unknown) => send({ type: "board_rendered", id: msg.id, ok: false, error: e instanceof Error ? e.message : String(e) }),
+      );
+      break;
+    }
     case "file_content":
       if (drive.loading.has(msg.path)) {
         drive.loading.delete(msg.path);

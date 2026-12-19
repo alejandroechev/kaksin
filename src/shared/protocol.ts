@@ -149,7 +149,9 @@ export type ClientMessage =
    * My own edit to a board while the agent is idle (no wheel needed): written if the board is
    * still `expected`; answered like a wheel save (`wheel_saved` / `wheel_error` with `rev`).
    */
-  | { type: "board_save"; path: string; content: string; expected: string | null; rev?: number };
+  | { type: "board_save"; path: string; content: string; expected: string | null; rev?: number }
+  /** The answer to `board_render`: the rendering (elements JSON, PNG base64 or SVG) or why it failed. */
+  | { type: "board_rendered"; id: string; ok: boolean; data?: string; error?: string };
 
 export interface WorkFiles {
   editing: string | null;
@@ -180,6 +182,8 @@ export type ServerMessage =
       /** The session's recent files (opened by me or worked on by the agent), newest first. */
       recentFiles?: string[];
     }
+  /** The server asks a page to render what only a browser can: Mermaid as Excalidraw elements, a scene as PNG or SVG. */
+  | { type: "board_render"; id: string; kind: "mermaid" | "png" | "svg"; source?: string; scene?: string }
   /** This workspace's design boards (sent on attach and whenever they change). */
   | { type: "boards"; boards: BoardMeta[] }
   /** The session's recent files changed. */

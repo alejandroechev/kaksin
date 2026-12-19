@@ -6,7 +6,7 @@ import { PairSession, transcriptSummary } from "./session";
 import { listFiles } from "./files";
 import { resolveInWorkspace } from "./core/paths";
 import type { AgentFactory } from "./agent/types";
-import type { UiPort } from "./tools/toolHost";
+import type { RenderReply, RenderRequest, UiPort } from "./tools/toolHost";
 import type { SessionStore, StoredSession } from "./sessionStore";
 import type { WorkspaceBoards } from "./boards";
 import { boardNameOf, isBoardPath } from "../shared/boards";
@@ -114,6 +114,7 @@ export class Room implements UiPort {
       onStepEnd: () => this.wheel.stepEnded(),
       onQuestionWaiting: () => this.wheel.questionWaiting(),
       ...(deps.boards ? { boards: deps.boards } : {}),
+      render: (req, ms) => this.render(req, ms),
     });
     this.wheel = new WheelController({
       workspace: deps.info.workspace,
@@ -162,6 +163,30 @@ export class Room implements UiPort {
     if (name === undefined) return { status: 200, body: await boards.list() };
     const board = await boards.read(name);
     return board ? { status: 200, body: board } : { status: 404, body: { error: `There's no board named "${name}".` } };
+  }
+
+  private readonly renders = new Map<string, (reply: RenderReply) => void>();
+  private renderSeq = 0;
+
+  /** Asks this session's pages to render (Mermaid, PNG, SVG); the first answer wins. */
+  render(req: RenderRequest, timeoutMs: number): Promise<RenderReply> {
+    const pages = [...this.clients].filter((c) => c.readyState === WebSocket.OPEN);
+    if (pages.length === 0) return Promise.resolve({ ok: false, error: "no page is open to render it (open the session in a browser)." });
+    const id = `r${++this.renderSeq}`;
+    return new Promise<RenderReply>((resolve) => {
+      const timer = setTimeout(() => {
+        this.renders.delete(id);
+        resolve({ ok: false, error: "no page answered in time (is the session open in a browser?)." });
+      }, timeoutMs);
+      timer.unref?.();
+      this.renders.set(id, (reply) => {
+        clearTimeout(timer);
+        resolve(reply);
+      });
+      const msg: ServerMessage = req.kind === "mermaid" ? { type: "board_render", id, kind: "mermaid", source: req.source } : { type: "board_render", id, kind: req.kind, scene: req.scene };
+      const data = JSON.stringify(msg);
+      for (const c of pages) c.send(data);
+    });
   }
 
   /** My own board edits while the agent is idle: one navigator chapter per board per idle spell (negative "drives"). */
@@ -401,6 +426,13 @@ export class Room implements UiPort {
       case "recent_file":
         if (typeof msg.path === "string" && msg.path.length > 0 && msg.path.length <= 1000) this.setRecent(pushRecent(this.recentFiles, msg.path));
         break;
+      case "board_rendered": {
+        const waiting = this.renders.get(String(msg.id));
+        if (!waiting) break;
+        this.renders.delete(String(msg.id));
+        waiting(msg.ok === true && typeof msg.data === "string" ? { ok: true, data: msg.data } : { ok: false, error: typeof msg.error === "string" ? msg.error : "The page couldn't render it." });
+        break;
+      }
       case "board_save":
         await this.ownBoardSave(from, msg);
         break;

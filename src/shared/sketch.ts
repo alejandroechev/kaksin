@@ -21,8 +21,8 @@ export interface SketchElement {
   originalText?: string;
   name?: string | null;
   boundElements?: Array<{ id: string; type: string }> | null;
-  startBinding?: { elementId: string } | null;
-  endBinding?: { elementId: string } | null;
+  startBinding?: { elementId: string; [key: string]: unknown } | null;
+  endBinding?: { elementId: string; [key: string]: unknown } | null;
   points?: number[][];
   strokeColor?: string;
   backgroundColor?: string;
@@ -96,4 +96,213 @@ export function mergeScenes(base: string, disk: string, mine: string): string {
     } else out[at] = e;
   }
   return serializeScene({ ...d, appState: m.appState, files: { ...d.files, ...m.files }, elements: out });
+}
+
+// ---------- building elements ----------
+
+/** A small deterministic hash (seeds from ids, so the same drawing looks the same). */
+function hash(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return Math.abs(h) % 2147483647;
+}
+
+export const FONT_FAMILY = 5;
+export const LINE_HEIGHT = 1.25;
+const STROKE = "#1e1e1e";
+
+/** A text's size as Excalidraw would roughly measure it (its own measuring corrects it when shown). */
+export function measureText(text: string, fontSize: number): { width: number; height: number } {
+  const lines = text.split("\n");
+  const longest = Math.max(1, ...lines.map((l) => l.length));
+  return { width: Math.round(longest * fontSize * 0.55 + 2), height: Math.round(lines.length * fontSize * LINE_HEIGHT) };
+}
+
+function base(id: string, type: string, x: number, y: number, width: number, height: number, extra: Partial<SketchElement> = {}): SketchElement {
+  const seed = hash(id) || 1;
+  return {
+    id,
+    type,
+    x: Math.round(x),
+    y: Math.round(y),
+    width: Math.round(width),
+    height: Math.round(height),
+    angle: 0,
+    strokeColor: STROKE,
+    backgroundColor: "transparent",
+    fillStyle: "solid",
+    strokeWidth: 2,
+    strokeStyle: "solid",
+    roughness: 1,
+    opacity: 100,
+    groupIds: [],
+    frameId: null,
+    roundness: null,
+    seed,
+    version: 1,
+    versionNonce: hash(`${id}:1`),
+    isDeleted: false,
+    boundElements: null,
+    updated: 1,
+    link: null,
+    locked: false,
+    ...extra,
+  };
+}
+
+export function shapeElement(type: "rectangle" | "ellipse" | "diamond", id: string, x: number, y: number, width: number, height: number, extra: Partial<SketchElement> = {}): SketchElement {
+  return base(id, type, x, y, width, height, { roundness: type === "rectangle" ? { type: 3 } : type === "diamond" ? { type: 2 } : { type: 2 }, ...extra });
+}
+
+export function textElement(id: string, x: number, y: number, text: string, opts: { fontSize?: number; containerId?: string | null; align?: "left" | "center"; extra?: Partial<SketchElement> } = {}): SketchElement {
+  const fontSize = opts.fontSize ?? 20;
+  const m = measureText(text, fontSize);
+  return base(id, "text", x, y, m.width, m.height, {
+    text,
+    originalText: text,
+    fontSize,
+    fontFamily: FONT_FAMILY,
+    textAlign: opts.align ?? (opts.containerId ? "center" : "left"),
+    verticalAlign: opts.containerId ? "middle" : "top",
+    containerId: opts.containerId ?? null,
+    autoResize: true,
+    lineHeight: LINE_HEIGHT,
+    ...(opts.extra ?? {}),
+  });
+}
+
+/** A label inside `container` (Excalidraw's bound text), centred in it. */
+export function boundText(container: SketchElement, id: string, text: string, fontSize = 20): SketchElement {
+  const t = textElement(id, 0, 0, text, { fontSize, containerId: container.id, extra: { groupIds: [...(container.groupIds ?? [])] } });
+  return centre(t, container);
+}
+
+/** A bound text centred in its container. */
+export function centre(text: SketchElement, container: SketchElement): SketchElement {
+  return { ...text, x: Math.round(container.x + (container.width - text.width) / 2), y: Math.round(container.y + (container.height - text.height) / 2) };
+}
+
+function withBound(el: SketchElement, add: { id: string; type: string }): SketchElement {
+  const list = (el.boundElements ?? []).filter((b) => b.id !== add.id);
+  return { ...el, boundElements: [...list, add] };
+}
+
+/** The point on `el`'s edge towards `towards` (its box's edge; good enough for an arrow's end). */
+function edgePoint(el: SketchElement, towards: { x: number; y: number }, gap = 6): { x: number; y: number } {
+  const cx = el.x + el.width / 2;
+  const cy = el.y + el.height / 2;
+  const dx = towards.x - cx;
+  const dy = towards.y - cy;
+  if (dx === 0 && dy === 0) return { x: cx, y: cy };
+  const sx = dx === 0 ? Infinity : (el.width / 2 + gap) / Math.abs(dx);
+  const sy = dy === 0 ? Infinity : (el.height / 2 + gap) / Math.abs(dy);
+  const s = Math.min(sx, sy);
+  return { x: cx + dx * s, y: cy + dy * s };
+}
+
+const centreOf = (el: SketchElement) => ({ x: el.x + el.width / 2, y: el.y + el.height / 2 });
+
+/** An arrow between two elements, bound to both (they list it as bound). */
+export function arrowBetween(id: string, from: SketchElement, to: SketchElement, extra: Partial<SketchElement> = {}): SketchElement {
+  const a = edgePoint(from, centreOf(to));
+  const b = edgePoint(to, centreOf(from));
+  return base(id, "arrow", a.x, a.y, Math.abs(b.x - a.x), Math.abs(b.y - a.y), {
+    points: [
+      [0, 0],
+      [Math.round(b.x - a.x), Math.round(b.y - a.y)],
+    ],
+    lastCommittedPoint: null,
+    startBinding: { elementId: from.id, focus: 0, gap: 6 },
+    endBinding: { elementId: to.id, focus: 0, gap: 6 },
+    startArrowhead: null,
+    endArrowhead: "arrow",
+    elbowed: false,
+    roundness: { type: 2 },
+    ...extra,
+  });
+}
+
+export function lineElement(id: string, points: Array<[number, number]>, extra: Partial<SketchElement> = {}): SketchElement {
+  const x0 = points[0]?.[0] ?? 0;
+  const y0 = points[0]?.[1] ?? 0;
+  const rel = points.map(([x, y]) => [Math.round(x - x0), Math.round(y - y0)]);
+  const xs = rel.map((p) => p[0]!);
+  const ys = rel.map((p) => p[1]!);
+  return base(id, "line", x0, y0, Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), { points: rel, lastCommittedPoint: null, startBinding: null, endBinding: null, startArrowhead: null, endArrowhead: null, ...extra });
+}
+
+export function frameElement(id: string, x: number, y: number, width: number, height: number, name: string | null): SketchElement {
+  return base(id, "frame", x, y, width, height, { name, strokeWidth: 2, roughness: 0 });
+}
+
+/** A copy changed (its version bumped, as Excalidraw does). */
+export function bump(el: SketchElement, changes: Partial<SketchElement>): SketchElement {
+  const version = (el.version ?? 1) + 1;
+  return { ...el, ...changes, version, versionNonce: hash(`${el.id}:${version}`) };
+}
+
+/** A text element's text, with its size following it (bound text stays centred). */
+export function setText(el: SketchElement, text: string, container?: SketchElement): SketchElement {
+  const m = measureText(text, Number(el.fontSize ?? 20));
+  const next = bump(el, { text, originalText: text, width: m.width, height: m.height });
+  return container ? centre(next, container) : next;
+}
+
+// ---------- the scene as a list ----------
+
+/** Elements put in: an element with an id already there replaces it (in place); a new one goes on top. */
+export function upsert(elements: readonly SketchElement[], put: readonly SketchElement[]): SketchElement[] {
+  const out = [...elements];
+  const at = new Map(out.map((e, i) => [e.id, i]));
+  for (const e of put) {
+    const i = at.get(e.id);
+    if (i === undefined) {
+      at.set(e.id, out.length);
+      out.push(e);
+    } else out[i] = e;
+  }
+  return out;
+}
+
+/** The label of an element: its own text, or its bound text's. */
+export function labelOf(el: SketchElement, all: readonly SketchElement[]): string {
+  if (el.type === "text") return String(el.text ?? "");
+  if (el.type === "frame") return String(el.name ?? "");
+  const bound = (el.boundElements ?? []).find((b) => b.type === "text");
+  const t = bound ? all.find((e) => e.id === bound.id && !e.isDeleted) : all.find((e) => e.containerId === el.id && !e.isDeleted);
+  return String(t?.text ?? "");
+}
+
+export interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** The box around elements (null: none). */
+export function boundsOf(elements: readonly SketchElement[]): Box | null {
+  const els = live(elements);
+  if (!els.length) return null;
+  const x1 = Math.min(...els.map((e) => Math.min(e.x, e.x + e.width)));
+  const y1 = Math.min(...els.map((e) => Math.min(e.y, e.y + e.height)));
+  const x2 = Math.max(...els.map((e) => Math.max(e.x, e.x + e.width)));
+  const y2 = Math.max(...els.map((e) => Math.max(e.y, e.y + e.height)));
+  return { x: x1, y: y1, width: x2 - x1, height: y2 - y1 };
+}
+
+export function overlaps(a: Box, b: Box): boolean {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}
+
+/** A free id from `want` (a slug), not one of `taken`. */
+export function freeId(want: string, taken: ReadonlySet<string>): string {
+  const slug =
+    want
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 40) || "el";
+  if (!taken.has(slug)) return slug;
+  for (let i = 2; ; i++) if (!taken.has(`${slug}-${i}`)) return `${slug}-${i}`;
 }
