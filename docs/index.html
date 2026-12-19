@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pairspective — the AI drives, you navigate</title>
+<title>Kaksin — the AI drives, you navigate</title>
 <meta name="description" content="Pair programming where an AI (any API key, a local model, or GitHub Copilot / Claude / OpenAI agent SDKs) types at human pace and explains out loud, while you navigate — with a DVR to rewind what you missed.">
-<meta property="og:title" content="Pairspective — the AI drives, you navigate">
+<meta property="og:title" content="Kaksin — the AI drives, you navigate">
 <meta property="og:description" content="An AI pair programmer that types at human pace, narrates out loud, and waits whenever you look back.">
-<meta property="og:image" content="https://alejandroechev.github.io/pairspective/screenshots/15-chapters-changes.png">
+<meta property="og:image" content="https://alejandroechev.github.io/kaksin/screenshots/15-chapters-changes.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M32 4 60 32 32 60 4 32Z' fill='%237c5cff'/%3E%3C/svg%3E">
 <style>
 :root{--bg:#0f1117;--panel:#171a23;--panel2:#1d2130;--line:#2a2f3f;--fg:#e6e8ef;--dim:#9aa0b4;--accent:#7c5cff;--accent2:#89b4fa;--green:#a6e3a1;--yellow:#f9e2af}
@@ -87,32 +87,32 @@ footer .wrap{display:flex;gap:16px;flex-wrap:wrap;justify-content:space-between}
 <body>
 
 <nav><div class="wrap">
-  <a class="brand" href="#"><svg viewBox="0 0 64 64"><path d="M32 4 60 32 32 60 4 32Z" fill="#7c5cff"/></svg>Pairspective</a>
+  <a class="brand" href="#"><svg viewBox="0 0 64 64"><path d="M32 4 60 32 32 60 4 32Z" fill="#7c5cff"/></svg>Kaksin</a>
   <div class="links">
     <a href="#how">How it works</a>
     <a href="#agents">Agents</a>
     <a href="#start">Get started</a>
     <a href="#use">Using it</a>
     <a href="#safety">Safety</a>
-    <a href="https://github.com/alejandroechev/pairspective">GitHub</a>
+    <a href="https://github.com/alejandroechev/kaksin">GitHub</a>
   </div>
 </div></nav>
 
 <header class="hero"><div class="wrap">
   <h1>The AI <span>drives</span>.<br>You navigate.</h1>
-  <p class="lead">Pairspective is pair programming with an AI at the keyboard: paste any API key or run a local model, or let GitHub Copilot, the Claude Agent SDK or the OpenAI Agents SDK drive. It types code at human pace, announces every edit as a chapter and explains it out loud before typing, and stops the moment you start typing a question. Its changes stay marked in the editor, live. It runs your project's tooling itself — installs, builds, tests, formatters — and every file it touches, renames or deletes is a step on the timeline. Missed something? Jump back to the start of an edit and watch it again. The agent waits while you look back.</p>
+  <p class="lead">Kaksin is pair programming with an AI at the keyboard: paste any API key or run a local model, or let GitHub Copilot, the Claude Agent SDK or the OpenAI Agents SDK drive. It types code at human pace, announces every edit as a chapter and explains it out loud before typing, and stops the moment you start typing a question. Its changes stay marked in the editor, live. It runs your project's tooling itself — installs, builds, tests, formatters — and every file it touches, renames or deletes is a step on the timeline. Missed something? Jump back to the start of an edit and watch it again. The agent waits while you look back.</p>
   <div class="cta">
     <a class="btn primary" href="#start">Get started</a>
-    <a class="btn" href="https://github.com/alejandroechev/pairspective">
+    <a class="btn" href="https://github.com/alejandroechev/kaksin">
       <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
       View on GitHub</a>
   </div>
-  <div class="shot"><img src="screenshots/15-chapters-changes.png" alt="Pairspective: the agent's edits as chapters on the timeline and in the Changes pane, with its changes marked in the editor"></div>
+  <div class="shot"><img src="screenshots/15-chapters-changes.png" alt="Kaksin: the agent's edits as chapters on the timeline and in the Changes pane, with its changes marked in the editor"></div>
 </div></header>
 
 <section id="how"><div class="wrap">
   <h2>How it works</h2>
-  <p class="sub">Most AI coding tools dump a finished diff on you. Pairspective keeps the human in the loop the way real pairing does: you watch the code being written, hear the reasoning, and steer while it happens.</p>
+  <p class="sub">Most AI coding tools dump a finished diff on you. Kaksin keeps the human in the loop the way real pairing does: you watch the code being written, hear the reasoning, and steer while it happens.</p>
   <div class="grid">
     <div class="card"><h3><svg fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M17.25 6.75 22.5 12l-5.25 5.25m-10.5 0L1.5 12l5.25-5.25m7.5-3-4.5 16.5"/></svg>Every edit is a chapter</h3><p>A card announces each edit ("Edit 3 · fizzbuzz.js · lines 4–5 · Handle 15 first"), the editor glides to those lines, the agent explains it, then types only what actually changes, at human pace.</p></div>
     <div class="card"><h3><svg fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M19.114 5.636a9 9 0 0 1 0 12.728M16.463 8.288a5.25 5.25 0 0 1 0 7.424M6.75 8.25l4.72-4.72a.75.75 0 0 1 1.28.53v15.88a.75.75 0 0 1-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.009 9.009 0 0 1 2.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75Z"/></svg>Explains out loud, first</h3><p>It narrates what it's about to do and why before it types, through your browser's voice (Premium voices first, with a voice lab to compare), in a card over the code.</p></div>
@@ -132,7 +132,7 @@ footer .wrap{display:flex;gap:16px;flex-wrap:wrap;justify-content:space-between}
     <div class="card mode">
       <span class="kicker">Simplest</span>
       <h3>LLM API</h3>
-      <p class="lede">Just an API key or a local model. Pairspective runs the agent loop itself: no SDK, no extra runtime.</p>
+      <p class="lede">Just an API key or a local model. Kaksin runs the agent loop itself: no SDK, no extra runtime.</p>
       <span class="tag">Anthropic</span><span class="tag">OpenAI</span><span class="tag">Google Gemini</span><span class="tag">Ollama</span><span class="tag">LM Studio</span><span class="tag">OpenRouter</span><span class="tag">Groq</span><span class="tag">Azure OpenAI</span><span class="tag">any OpenAI-compatible</span>
       <ol>
         <li><b>Have a key?</b> Paste it (or set <code>OPENAI_API_KEY</code>, <code>ANTHROPIC_API_KEY</code>, <code>GEMINI_API_KEY</code>…). Gemini keys are free at <a href="https://aistudio.google.com/">aistudio.google.com</a>.</li>
@@ -143,7 +143,7 @@ footer .wrap{display:flex;gap:16px;flex-wrap:wrap;justify-content:space-between}
     <div class="card mode">
       <span class="kicker">The vendor's agent runtime</span>
       <h3>Agent SDK</h3>
-      <p class="lede">An agent SDK drives, with Pairspective's tools plugged in.</p>
+      <p class="lede">An agent SDK drives, with Kaksin's tools plugged in.</p>
       <ul>
         <li><b>GitHub Copilot</b> — no key: install the <a href="https://docs.github.com/copilot/how-tos/set-up/install-copilot-cli">Copilot CLI</a>, run <code>copilot</code> then <code>/login</code> once. Any model your plan offers.</li>
         <li><b>Claude Agent SDK</b> — an Anthropic key, Claude on <b>Bedrock</b> (AWS credentials + region) or on <b>Vertex AI</b> (<code>gcloud auth application-default login</code> + project).</li>
@@ -167,12 +167,12 @@ footer .wrap{display:flex;gap:16px;flex-wrap:wrap;justify-content:space-between}
         <li><b>Usually, nothing to do.</b><span>What already works is detected and used — a Copilot login, then the Claude Agent SDK, then an API key in your environment or a running Ollama or LM Studio — so you just type the task and press Start. Otherwise choose: LLM API or Agent SDK.</span></li>
         <li><b>Fill in what's missing.</b><span>Each provider shows a Ready / Not ready badge and a one-line fix. Presets know their URL and model: usually it's just the key.</span></li>
         <li><b>Test the connection.</b><span>Lists the models you can use, or shows the provider's own error.</span></li>
-        <li><b>Start pairing.</b><span>The choice is saved in <code>~/.pairspective/config.json</code> (readable only by you). Keys are saved only if you ask, and never sent to the browser.</span></li>
+        <li><b>Start pairing.</b><span>The choice is saved in <code>~/.kaksin/config.json</code> (readable only by you). Keys are saved only if you ask, and never sent to the browser.</span></li>
       </ol>
       <div class="note" style="margin-top:16px"><b>Nothing set up?</b> The scripted demo is selected, so you can try the whole UI without a model or an account.</div>
     </div>
   </div>
-  <p style="margin-top:24px;color:var(--dim);font-size:15px">Every provider's setup, the environment variables (<code>PAIRSPECTIVE_AGENT</code>, <code>PAIRSPECTIVE_PROVIDER</code>, <code>PAIRSPECTIVE_MODEL</code>, <code>PAIRSPECTIVE_BASE_URL</code>) and the caveats (small local models may skip narration or dump whole files; API usage is billed to your account) are in the <a href="https://github.com/alejandroechev/pairspective#choose-your-agent">README</a>.</p>
+  <p style="margin-top:24px;color:var(--dim);font-size:15px">Every provider's setup, the environment variables (<code>KAKSIN_AGENT</code>, <code>KAKSIN_PROVIDER</code>, <code>KAKSIN_MODEL</code>, <code>KAKSIN_BASE_URL</code>) and the caveats (small local models may skip narration or dump whole files; API usage is billed to your account) are in the <a href="https://github.com/alejandroechev/kaksin#choose-your-agent">README</a>.</p>
 </div></section>
 
 <section id="tour"><div class="wrap">
@@ -206,7 +206,7 @@ footer .wrap{display:flex;gap:16px;flex-wrap:wrap;justify-content:space-between}
 
 <section id="start"><div class="wrap">
   <h2>Get started</h2>
-  <p class="sub">Pairspective runs locally: a small Node server drives the agent you choose, and the UI opens in your browser. Your code stays in a folder on your machine.</p>
+  <p class="sub">Kaksin runs locally: a small Node server drives the agent you choose, and the UI opens in your browser. Your code stays in a folder on your machine.</p>
   <div class="two">
     <div>
       <h3 style="margin-top:0">You'll need</h3>
@@ -220,20 +220,20 @@ footer .wrap{display:flex;gap:16px;flex-wrap:wrap;justify-content:space-between}
     <div>
       <h3 style="margin-top:0">Install and run</h3>
 <pre><span class="c"># get the code</span>
-git clone https://github.com/alejandroechev/pairspective.git
-cd pairspective
+git clone https://github.com/alejandroechev/kaksin.git
+cd kaksin
 
 <span class="c"># install and start (opens http://localhost:4317)</span>
 npm install
 npm start</pre>
-      <div class="note"><b>First run:</b> the start screen's <b>Agent</b> step pre-selects what's ready on your machine. Headless? <code>PAIRSPECTIVE_AGENT=api PAIRSPECTIVE_PROVIDER=ollama PAIRSPECTIVE_MODEL=qwen2.5-coder:14b npm start</code></div>
+      <div class="note"><b>First run:</b> the start screen's <b>Agent</b> step pre-selects what's ready on your machine. Headless? <code>KAKSIN_AGENT=api KAKSIN_PROVIDER=ollama KAKSIN_MODEL=qwen2.5-coder:14b npm start</code></div>
     </div>
   </div>
   <h3 style="margin-top:36px">Your first session</h3>
   <ol class="steps">
     <li><b>Coming back later?</b><span>The first screen lists your sessions: press <b>Resume</b> to carry on where you left off, or <b>New session</b>.</span></li>
-    <li><b>The agent is already there.</b><span>Pairspective detects what works on your machine — a Copilot login, then the Claude Agent SDK, then an API key or a local model — and shows it as <b>Detected</b>. <b>Change</b> picks another; only when nothing is ready does the Agent step open.</span></li>
-    <li><b>Say what to build.</b><span>For example "Build FizzBuzz in JavaScript with a node:test test, then run it". Leave the workspace empty to get a fresh folder under <code>~/PairspectiveWorkspace</code>, or choose one: <b>Browse…</b>, <b>Recent</b>, a <b>New folder…</b> (optionally a git repository), or a <b>new git worktree</b> of a repository, on its own branch.</span></li>
+    <li><b>The agent is already there.</b><span>Kaksin detects what works on your machine — a Copilot login, then the Claude Agent SDK, then an API key or a local model — and shows it as <b>Detected</b>. <b>Change</b> picks another; only when nothing is ready does the Agent step open.</span></li>
+    <li><b>Say what to build.</b><span>For example "Build FizzBuzz in JavaScript with a node:test test, then run it". Leave the workspace empty to get a fresh folder under <code>~/KaksinWorkspace</code>, or choose one: <b>Browse…</b>, <b>Recent</b>, a <b>New folder…</b> (optionally a git repository), or a <b>new git worktree</b> of a repository, on its own branch.</span></li>
     <li><b>Press Start pairing and listen.</b><span>The agent greets you, then types, explains and runs commands in small steps. It asks you at decision points, in a card you can't miss (with Copy, for the command it needs you to run).</span></li>
     <li><b>Start typing to cut in.</b><span>Your first keystroke pauses it. Press Enter to send your question; it answers, then carries on. Clear the box to resume without asking.</span></li>
     <li><b>Rewind anything you missed.</b><span>Press <kbd>Option</kbd>+<kbd>←</kbd> to go back to the start of the edit (twice: the one before), or click an edit in the Changes pane; <kbd>Option</kbd>+<kbd>L</kbd> returns to live. The agent waits while you look.</span></li>
@@ -249,7 +249,7 @@ npm start</pre>
     <div>
       <h3 style="margin-top:0">The ask box</h3>
       <table>
-        <tr><th>You do</th><th>Pairspective does</th></tr>
+        <tr><th>You do</th><th>Kaksin does</th></tr>
         <tr><td>Type the first key</td><td>Pauses typing and speech</td></tr>
         <tr><td>Press Enter while it works</td><td>Interrupts. The code typed so far is kept, it answers you, then finishes</td></tr>
         <tr><td>Press Enter when it asked you something</td><td>Sends your answer</td></tr>
@@ -282,23 +282,23 @@ npm start</pre>
       <p style="color:var(--dim);font-size:14px;margin-top:10px">Use <kbd>Alt</kbd> and <kbd>Ctrl</kbd> on Windows and Linux. The shortcuts work even while you're typing in the ask box, and you can rebind any of them in the Shortcuts pane. The speed applies to replays and to the live agent; the voice speaks only at 1×; at any other speed you get subtitles only.</p>
     </div>
   </div>
-  <p style="margin-top:28px">The full guide, covering subtitles, selection chips, panes, environment variables and the architecture, is in the <a href="https://github.com/alejandroechev/pairspective#readme">README</a>.</p>
+  <p style="margin-top:28px">The full guide, covering subtitles, selection chips, panes, environment variables and the architecture, is in the <a href="https://github.com/alejandroechev/kaksin#readme">README</a>.</p>
 </div></section>
 
 <section id="safety"><div class="wrap">
   <h2>Safety model</h2>
-  <p class="sub">Pairspective is built so that nothing happens behind your back.</p>
+  <p class="sub">Kaksin is built so that nothing happens behind your back.</p>
   <div class="grid">
     <div class="card"><h3>Changes are typed, not scripted</h3><p>Source changes only through the agent's typing tools, and it deletes files with <code>delete_file</code> — each one a step you can rewind. <code>run_command</code> runs tests, installs, builds and formatters, but refuses hand-written file changes (<code>rm</code>, <code>mv</code>, <code>sed -i</code>, <code>&gt;</code> redirections, …) without running them. Every file a command changes shows up as a step of its own.</p></div>
     <div class="card"><h3>Rewind (and the wheel) hold the agent</h3><p>While you're paused or behind live, nothing new happens: no command starts, no file is written, no edit's card or countdown begins, and no result goes back to the agent. That includes its own file reads.</p></div>
     <div class="card"><h3>Its tools, on the timeline</h3><p>Reads (<code>view</code>, <code>glob</code>, <code>grep</code>), and with Copilot and Claude also web, MCP tools, sub-agents and the shell: each starts only at live, shows what it's doing, and stays on the timeline. Paths are confined to the workspace folder.</p></div>
-    <div class="card"><h3>Not a sandbox</h3><p>Commands run on your machine with a time limit you set (default 120 s). You hear each one before it runs and can interrupt. Use a disposable folder for experiments. Only Pairspective's own page on <code>localhost</code> can drive it: a local token, and other sites and host names are refused.</p></div>
+    <div class="card"><h3>Not a sandbox</h3><p>Commands run on your machine with a time limit you set (default 120 s). You hear each one before it runs and can interrupt. Use a disposable folder for experiments. Only Kaksin's own page on <code>localhost</code> can drive it: a local token, and other sites and host names are refused.</p></div>
   </div>
 </div></section>
 
 <footer><div class="wrap">
-  <span>Pairspective · MIT licensed · drives with any LLM API (Anthropic, OpenAI, Gemini, Ollama, LM Studio…), the <a href="https://www.npmjs.com/package/@github/copilot-sdk">GitHub Copilot SDK</a>, the <a href="https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk">Claude Agent SDK</a> or the <a href="https://www.npmjs.com/package/@openai/agents">OpenAI Agents SDK</a></span>
-  <span><a href="https://github.com/alejandroechev/pairspective">Source</a> · <a href="https://github.com/alejandroechev/pairspective/issues">Issues</a> · <a href="https://github.com/alejandroechev/pairspective#readme">Docs</a></span>
+  <span>Kaksin · MIT licensed · drives with any LLM API (Anthropic, OpenAI, Gemini, Ollama, LM Studio…), the <a href="https://www.npmjs.com/package/@github/copilot-sdk">GitHub Copilot SDK</a>, the <a href="https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk">Claude Agent SDK</a> or the <a href="https://www.npmjs.com/package/@openai/agents">OpenAI Agents SDK</a></span>
+  <span><a href="https://github.com/alejandroechev/kaksin">Source</a> · <a href="https://github.com/alejandroechev/kaksin/issues">Issues</a> · <a href="https://github.com/alejandroechev/kaksin#readme">Docs</a></span>
 </div></footer>
 
 </body>

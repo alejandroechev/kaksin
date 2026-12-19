@@ -1,12 +1,12 @@
-# Pairspective
+# Kaksin
 
 **Pair programming where the AI drives — out loud — and you navigate.**
 
-🌐 **Website:** https://alejandroechev.github.io/pairspective/
+🌐 **Website:** https://alejandroechev.github.io/kaksin/
 
-*Formerly **PairPilot**. Your `~/.pairpilot` settings, config and stored sessions are copied to `~/.pairspective` on the first start, and the old `PAIRPILOT_*` environment variables and `x-pairpilot-token` header still work.*
+*Kaksin is Finnish for "the two of us together". Formerly **Pairspective**, and before that **PairPilot**. Your `~/.pairspective` (or `~/.pairpilot`) settings, config and stored sessions are copied to `~/.kaksin` on the first start, and the old `PAIRSPECTIVE_*` / `PAIRPILOT_*` environment variables and `x-pairspective-token` / `x-pairpilot-token` headers still work.*
 
-Pairspective's driver is an AI model at the keyboard, reached one of two ways: the **LLM API** mode talks to a provider's API directly — **just an API key** (Anthropic, OpenAI, Google Gemini, OpenRouter, Groq, Azure OpenAI) **or a local model** (Ollama, LM Studio), no SDK — or an **Agent SDK** drives: **GitHub Copilot** (via the [Copilot SDK](https://www.npmjs.com/package/@github/copilot-sdk)), **Claude** (via the [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk), on the Anthropic API, Amazon Bedrock or Google Vertex AI) or **any OpenAI model** (via the [OpenAI Agents SDK](https://www.npmjs.com/package/@openai/agents), on OpenAI, Azure OpenAI or an OpenAI-compatible server such as Ollama, LM Studio or OpenRouter). You pick it on the start screen; see [Choose your agent](#choose-your-agent). It types code into a shared editor **at human pace** — character by character — while **explaining out loud** what it's doing and why. Every edit is a **chapter**: a card announces it ("Edit 3 of 7 · fizzbuzz.js · lines 4–5 · Handle 15 first"), the editor glides to the lines it will change, the explanation is spoken **before** anything is typed, and then only what actually changes is typed. Its words appear in a **card in the middle of the editor**, and the editor keeps **marking what the driver changed** (gutter bars, deletion markers, an inline diff) — live, as it types. It runs your project's tooling itself (installs, builds, formatters, tests), moves files with `git mv` and deletes them with `delete_file` — every file it touches is a step you can rewind — and on Copilot and Claude it can also search the web, call MCP tools and sub-agents, and use its own shell, mirrored in a terminal you watch. You watch, listen, and steer from one **ask box**: the first keystroke pauses the driver (your OS's dictation, typing into the box, works the same), Enter interrupts it with your question and resumes. A **video-player bar** with a chapter timeline lets you pause, change the speed, go back to the start of an edit and replay it — and while you look back, **the driver waits**. A **Changes** pane lists every edit in order (or by file). Select code to attach it to your next message. And when it's quicker to just do it yourself, **take the wheel**: you edit the code directly while the agent waits, then hand back with a note and it carries on from your changes.
+Kaksin's driver is an AI model at the keyboard, reached one of two ways: the **LLM API** mode talks to a provider's API directly — **just an API key** (Anthropic, OpenAI, Google Gemini, OpenRouter, Groq, Azure OpenAI) **or a local model** (Ollama, LM Studio), no SDK — or an **Agent SDK** drives: **GitHub Copilot** (via the [Copilot SDK](https://www.npmjs.com/package/@github/copilot-sdk)), **Claude** (via the [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk), on the Anthropic API, Amazon Bedrock or Google Vertex AI) or **any OpenAI model** (via the [OpenAI Agents SDK](https://www.npmjs.com/package/@openai/agents), on OpenAI, Azure OpenAI or an OpenAI-compatible server such as Ollama, LM Studio or OpenRouter). You pick it on the start screen; see [Choose your agent](#choose-your-agent). It types code into a shared editor **at human pace** — character by character — while **explaining out loud** what it's doing and why. Every edit is a **chapter**: a card announces it ("Edit 3 of 7 · fizzbuzz.js · lines 4–5 · Handle 15 first"), the editor glides to the lines it will change, the explanation is spoken **before** anything is typed, and then only what actually changes is typed. Its words appear in a **card in the middle of the editor**, and the editor keeps **marking what the driver changed** (gutter bars, deletion markers, an inline diff) — live, as it types. It runs your project's tooling itself (installs, builds, formatters, tests), moves files with `git mv` and deletes them with `delete_file` — every file it touches is a step you can rewind — and on Copilot and Claude it can also search the web, call MCP tools and sub-agents, and use its own shell, mirrored in a terminal you watch. You watch, listen, and steer from one **ask box**: the first keystroke pauses the driver (your OS's dictation, typing into the box, works the same), Enter interrupts it with your question and resumes. A **video-player bar** with a chapter timeline lets you pause, change the speed, go back to the start of an edit and replay it — and while you look back, **the driver waits**. A **Changes** pane lists every edit in order (or by file). Select code to attach it to your next message. And when it's quicker to just do it yourself, **take the wheel**: you edit the code directly while the agent waits, then hand back with a note and it carries on from your changes.
 
 ![An edit's chapter card and its narration, before it types](docs/screenshots/02-typing-with-subtitles.png)
 
@@ -38,7 +38,7 @@ Pairspective's driver is an AI model at the keyboard, reached one of two ways: t
   - **OpenAI Agents SDK:** an OpenAI API key, an Azure OpenAI deployment, or an OpenAI-compatible server (Ollama, LM Studio, OpenRouter, Groq, vLLM…).
 
   See [Choose your agent](#choose-your-agent) for the setup of each.
-- **Google Chrome** for the best voices (the driver speaks through the browser's speech synthesis). Any browser works; one without speech synthesis shows a banner and you get subtitles only. On macOS, Chrome offers the Premium and Enhanced system voices, which Safari hides (see [Voices](#voices)). Pairspective has no speech input of its own: you type, or use your system's dictation (or any dictation tool) to type into the ask box.
+- **Google Chrome** for the best voices (the driver speaks through the browser's speech synthesis). Any browser works; one without speech synthesis shows a banner and you get subtitles only. On macOS, Chrome offers the Premium and Enhanced system voices, which Safari hides (see [Voices](#voices)). Kaksin has no speech input of its own: you type, or use your system's dictation (or any dictation tool) to type into the ask box.
 
 ## Quick start
 
@@ -48,23 +48,23 @@ npm start          # builds the UI, serves http://localhost:4317 and opens it in
 ```
 
 0. **Coming back?** The first screen is the **sessions home**: your recent sessions with their status — **Resume** one, or press **New session** (see [Sessions](#sessions)).
-1. **The first time, there's usually nothing to pick.** Pairspective detects what already works on this machine — a Copilot login, then the Claude Agent SDK, then an API key or a running Ollama / LM Studio for the LLM API mode — and uses it: the start screen shows it as **Detected**, with **Change** next to it. Only when nothing is ready does it open the **Agent** step (with the **scripted demo** selected, so you can try Pairspective right away); see [Choose your agent](#choose-your-agent).
-2. Type **what to build**. Optionally [choose the workspace](#choosing-the-workspace) — a folder (Browse…, Recent, or a New folder… that can be a git repository) or a **new git worktree** of a repository — and a model. Change nothing and it's a new `~/PairspectiveWorkspace/<timestamp>`.
+1. **The first time, there's usually nothing to pick.** Kaksin detects what already works on this machine — a Copilot login, then the Claude Agent SDK, then an API key or a running Ollama / LM Studio for the LLM API mode — and uses it: the start screen shows it as **Detected**, with **Change** next to it. Only when nothing is ready does it open the **Agent** step (with the **scripted demo** selected, so you can try Kaksin right away); see [Choose your agent](#choose-your-agent).
+2. Type **what to build**. Optionally [choose the workspace](#choosing-the-workspace) — a folder (Browse…, Recent, or a New folder… that can be a git repository) or a **new git worktree** of a repository — and a model. Change nothing and it's a new `~/KaksinWorkspace/<timestamp>`.
 3. Press **Start pairing**. The driver greets you, then works in small steps: it types, explains, runs commands, and asks you at decision points.
 
-Environment variables: `PAIRSPECTIVE_PORT` (default 4317), `PAIRSPECTIVE_NO_OPEN=1` (don't open a browser), `PAIRSPECTIVE_WORKSPACE_ROOT` (the parent folder for new workspaces), `PAIRSPECTIVE_MAX_RUNNING` (how many sessions may have a live driver at once, default 4), and the [agent variables](#environment-variables) (`PAIRSPECTIVE_AGENT`, `PAIRSPECTIVE_PROVIDER`, `PAIRSPECTIVE_MODEL`, `PAIRSPECTIVE_BASE_URL`, …).
+Environment variables: `KAKSIN_PORT` (default 4317), `KAKSIN_NO_OPEN=1` (don't open a browser), `KAKSIN_WORKSPACE_ROOT` (the parent folder for new workspaces), `KAKSIN_MAX_RUNNING` (how many sessions may have a live driver at once, default 4), and the [agent variables](#environment-variables) (`KAKSIN_AGENT`, `KAKSIN_PROVIDER`, `KAKSIN_MODEL`, `KAKSIN_BASE_URL`, …).
 
 ## Choose your agent
 
 ![The Agent step on first run](docs/screenshots/09-agent-step.png)
 
-The first choice is plain: **LLM API** (just an API key or a local model) or **Agent SDK** (GitHub Copilot, Claude Agent SDK, OpenAI Agents SDK) — or the scripted demo. Every option gets the **same** system prompt, the same seven Pairspective tools (`say`, `type_code`, `replace_code`, `delete_file`, `show_file`, `run_command`, `ask_navigator`), the same read-only file tools, and the same [safety rules](#safety) — reads gated at live, nothing happening while you're rewound. The Copilot and Claude backends also get [their own tools](#the-backends-own-tools), routed through Pairspective.
+The first choice is plain: **LLM API** (just an API key or a local model) or **Agent SDK** (GitHub Copilot, Claude Agent SDK, OpenAI Agents SDK) — or the scripted demo. Every option gets the **same** system prompt, the same seven Kaksin tools (`say`, `type_code`, `replace_code`, `delete_file`, `show_file`, `run_command`, `ask_navigator`), the same read-only file tools, and the same [safety rules](#safety) — reads gated at live, nothing happening while you're rewound. The Copilot and Claude backends also get [their own tools](#the-backends-own-tools), routed through Kaksin.
 
 #### Which should I pick?
 
 | If you have… | Pick | Why |
 | --- | --- | --- |
-| An API key (Anthropic, OpenAI, Gemini, OpenRouter, Groq, Azure) | **LLM API** | Simplest: paste the key, press Start. No SDK, no extra runtime; Pairspective runs the agent loop itself. |
+| An API key (Anthropic, OpenAI, Gemini, OpenRouter, Groq, Azure) | **LLM API** | Simplest: paste the key, press Start. No SDK, no extra runtime; Kaksin runs the agent loop itself. |
 | Ollama or LM Studio running | **LLM API** → Ollama / LM Studio | Free and private; detected automatically. Quality depends on the model (see [caveats](#backend-differences-and-caveats)). |
 | A GitHub Copilot subscription | **Agent SDK** → GitHub Copilot | No key: uses your Copilot CLI login; many models through one subscription. |
 | Claude on Bedrock or Vertex, or you want the vendor's own agent runtime | **Agent SDK** → Claude Agent SDK / OpenAI Agents SDK | The vendor's agent loop and conventions (Claude Code's `Read`/`Glob`/`Grep`, the Agents SDK's tool runner). |
@@ -80,20 +80,20 @@ The first choice is plain: **LLM API** (just an API key or a local model) or **A
 
 ### The first run
 
-The first time you open Pairspective (no saved choice and no `PAIRSPECTIVE_AGENT`), it **detects what's ready** (below). If something is, the start screen shows it as **Detected** and goes straight to the task: the step stays closed, and **Change** opens it. If nothing is, the start screen opens the **Agent** step:
+The first time you open Kaksin (no saved choice and no `KAKSIN_AGENT`), it **detects what's ready** (below). If something is, the start screen shows it as **Detected** and goes straight to the task: the step stays closed, and **Change** opens it. If nothing is, the start screen opens the **Agent** step:
 
-1. **How should Pairspective reach a model?** — **LLM API** (just an API key or a local model), **Agent SDK** (then GitHub Copilot, Claude Agent SDK or OpenAI Agents SDK), or **Scripted demo**. Each shows a **Ready** / **Not ready** badge.
+1. **How should Kaksin reach a model?** — **LLM API** (just an API key or a local model), **Agent SDK** (then GitHub Copilot, Claude Agent SDK or OpenAI Agents SDK), or **Scripted demo**. Each shows a **Ready** / **Not ready** badge.
 2. **Provider** — LLM API presets (Anthropic, OpenAI, Gemini, Ollama, LM Studio, OpenRouter, Groq, Azure, other OpenAI-compatible) carry their base URL and a recommended model, so you only paste a key. Each card says what was detected; the selected one, when it isn't ready, gives a one-line fix, and, when it isn't ready, a one-line fix ("Set `OPENAI_API_KEY`, or paste a key from platform.openai.com → API keys").
 3. **Credentials / endpoint** — only the fields that provider needs (API key, base URL, Azure endpoint and API version, AWS region, Google Cloud project and region). Values from the environment are filled in; a key from the environment shows only masked (`••••3f9a (from ANTHROPIC_API_KEY)`).
 4. **Model** — **Test connection** lists the provider's models (pick one, or type any id); a failure shows the provider's own error text (`401 Incorrect API key provided`, `Connection error`…).
 
-Pairspective **detects what's ready and picks the best option**, in this order: a Copilot CLI login that already works → the **Claude Agent SDK** (`ANTHROPIC_API_KEY`, or Bedrock / Vertex credentials) → an API key in the environment (`OPENAI_API_KEY`, `GEMINI_API_KEY` / `GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `AZURE_OPENAI_*`), used through the LLM API mode → a running **Ollama** (`:11434`) or **LM Studio** (`:1234`) → any other ready option. So a new user with only `OPENAI_API_KEY`, or only Ollama, just types the task and presses **Start pairing**. Detection starts when the server starts and is cached for the run (Copilot's check can take a few seconds; until it answers the start screen shows **Detecting…**, and Start waits for it). If nothing is ready, the scripted demo is selected so Start works anyway, and the step stays open on later runs until you choose a real model. **Detect again** re-checks after you set something up; **Setup guide** links to the matching section below.
+Kaksin **detects what's ready and picks the best option**, in this order: a Copilot CLI login that already works → the **Claude Agent SDK** (`ANTHROPIC_API_KEY`, or Bedrock / Vertex credentials) → an API key in the environment (`OPENAI_API_KEY`, `GEMINI_API_KEY` / `GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `AZURE_OPENAI_*`), used through the LLM API mode → a running **Ollama** (`:11434`) or **LM Studio** (`:1234`) → any other ready option. So a new user with only `OPENAI_API_KEY`, or only Ollama, just types the task and presses **Start pairing**. Detection starts when the server starts and is cached for the run (Copilot's check can take a few seconds; until it answers the start screen shows **Detecting…**, and Start waits for it). If nothing is ready, the scripted demo is selected so Start works anyway, and the step stays open on later runs until you choose a real model. **Detect again** re-checks after you set something up; **Setup guide** links to the matching section below.
 
-**Use this agent** (or **Start pairing** on the first run) saves the choice in `~/.pairspective/config.json`. It applies to the **next session**; change it any time from the start screen (**Change**) or the **Settings** pane (**Driver**).
+**Use this agent** (or **Start pairing** on the first run) saves the choice in `~/.kaksin/config.json`. It applies to the **next session**; change it any time from the start screen (**Change**) or the **Settings** pane (**Driver**).
 
 ### LLM API
 
-Pairspective's own agent loop, over each provider's HTTP API with plain `fetch` — no SDK, no extra runtime. It sends the conversation and the tool schemas, runs the model's tool calls **one at a time** through the same ToolHost as every backend (pacing, interruptions, the rewind hold), sends the results back, and repeats until the model stops calling tools. Three protocols cover every provider: the **Anthropic Messages API**, **OpenAI Chat Completions** (OpenAI, Azure and every OpenAI-compatible server) and the **Google Gemini API**. Test connection lists the provider's models; the default is the first recommended model the provider lists.
+Kaksin's own agent loop, over each provider's HTTP API with plain `fetch` — no SDK, no extra runtime. It sends the conversation and the tool schemas, runs the model's tool calls **one at a time** through the same ToolHost as every backend (pacing, interruptions, the rewind hold), sends the results back, and repeats until the model stops calling tools. Three protocols cover every provider: the **Anthropic Messages API**, **OpenAI Chat Completions** (OpenAI, Azure and every OpenAI-compatible server) and the **Google Gemini API**. Test connection lists the provider's models; the default is the first recommended model the provider lists.
 
 | Provider | Setup | Env vars | Recommended model |
 | --- | --- | --- | --- |
@@ -105,83 +105,83 @@ Pairspective's own agent loop, over each provider's HTTP API with plain `fetch` 
 | **OpenRouter** | Key from [openrouter.ai](https://openrouter.ai/) → Keys; one key, hundreds of models | `OPENROUTER_API_KEY` | `anthropic/claude-sonnet-4.5` |
 | **Groq** | Key from [console.groq.com](https://console.groq.com/) → API Keys | `GROQ_API_KEY` | `openai/gpt-oss-120b` |
 | **Azure OpenAI** | Endpoint + key from the portal (Keys and Endpoint); the **model is your deployment name**; API version defaults to `2024-10-21` | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `OPENAI_API_VERSION` | your deployment |
-| **Other OpenAI-compatible** | Base URL (+ key if needed) of Together, vLLM, LiteLLM, a proxy… | `PAIRSPECTIVE_BASE_URL`, `PAIRSPECTIVE_API_KEY` | the first listed |
+| **Other OpenAI-compatible** | Base URL (+ key if needed) of Together, vLLM, LiteLLM, a proxy… | `KAKSIN_BASE_URL`, `KAKSIN_API_KEY` | the first listed |
 
 Headless examples:
 
 ```bash
-PAIRSPECTIVE_AGENT=api PAIRSPECTIVE_PROVIDER=gemini GEMINI_API_KEY=… npm start
-PAIRSPECTIVE_AGENT=api PAIRSPECTIVE_PROVIDER=ollama PAIRSPECTIVE_MODEL=qwen2.5-coder:14b npm start
-PAIRSPECTIVE_AGENT=api PAIRSPECTIVE_PROVIDER=openrouter PAIRSPECTIVE_MODEL=openai/gpt-5 OPENROUTER_API_KEY=… npm start
-PAIRSPECTIVE_AGENT=api PAIRSPECTIVE_PROVIDER=compatible PAIRSPECTIVE_BASE_URL=http://gpu-box:8000/v1 PAIRSPECTIVE_MODEL=qwen3-coder npm start
+KAKSIN_AGENT=api KAKSIN_PROVIDER=gemini GEMINI_API_KEY=… npm start
+KAKSIN_AGENT=api KAKSIN_PROVIDER=ollama KAKSIN_MODEL=qwen2.5-coder:14b npm start
+KAKSIN_AGENT=api KAKSIN_PROVIDER=openrouter KAKSIN_MODEL=openai/gpt-5 OPENROUTER_API_KEY=… npm start
+KAKSIN_AGENT=api KAKSIN_PROVIDER=compatible KAKSIN_BASE_URL=http://gpu-box:8000/v1 KAKSIN_MODEL=qwen3-coder npm start
 ```
 
 - **Errors** show the provider's own message (`Google Gemini API 400: API key not valid…`, `Ollama 404: model 'x' not found`, `Connection error: could not reach http://localhost:11434/v1`). `429` and `5xx` answers are retried twice with backoff (honouring `Retry-After`).
-- **Timeouts:** none on Pairspective's side while a tool waits for you (paused, rewound, answering); each model request may take up to 10 minutes (local models can be slow).
+- **Timeouts:** none on Kaksin's side while a tool waits for you (paused, rewound, answering); each model request may take up to 10 minutes (local models can be slow).
 - **Interrupting:** Enter mid-edit returns `INTERRUPTED` (with your words and the partial edit) to the model as usual; Stop aborts the in-flight request, answers any pending tool calls `ABORTED`, and the conversation continues with your next message.
 - **Ollama's context window** defaults to a few thousand tokens, too small for the instructions, tools and a growing conversation: start it with `OLLAMA_CONTEXT_LENGTH=32768 ollama serve` (or set `num_ctx` in a Modelfile).
 
 ### GitHub Copilot
 
 - **Prerequisites:** a GitHub Copilot subscription and the [Copilot CLI](https://docs.github.com/copilot/how-tos/set-up/install-copilot-cli) installed.
-- **Setup:** run `copilot`, then `/login`, once. Pairspective uses the SDK's bundled runtime with that login: no key to paste.
+- **Setup:** run `copilot`, then `/login`, once. Kaksin uses the SDK's bundled runtime with that login: no key to paste.
 - **Model:** any model your plan offers; the default is `claude-opus-5.5` if available, otherwise the first one listed.
-- **Headless:** `PAIRSPECTIVE_AGENT=copilot PAIRSPECTIVE_MODEL=gpt-5.5 npm start`.
+- **Headless:** `KAKSIN_AGENT=copilot KAKSIN_MODEL=gpt-5.5 npm start`.
 - If the badge says *Not ready*, the detail shows the runtime's error (not logged in, no subscription…). `COPILOT_CLI_PATH` is ignored (see [the SDK notes](#notes-on-the-copilot-sdk-pinned-to-1034)).
 
 ### Claude Agent SDK
 
-Pairspective runs the [Claude Agent SDK](https://docs.claude.com/en/docs/agent-sdk/overview), which ships its own **Claude Code runtime** (a platform-specific binary installed by `npm install`, run as a child process). Your own Claude Code settings, `CLAUDE.md` files, MCP servers and skills are **not** loaded.
+Kaksin runs the [Claude Agent SDK](https://docs.claude.com/en/docs/agent-sdk/overview), which ships its own **Claude Code runtime** (a platform-specific binary installed by `npm install`, run as a child process). Your own Claude Code settings, `CLAUDE.md` files, MCP servers and skills are **not** loaded.
 
 - **Anthropic API**
   1. Create a key at [console.anthropic.com](https://console.anthropic.com/) → **API keys** (needs a funded account).
   2. Paste it in the Agent step, or `export ANTHROPIC_API_KEY=sk-ant-…` before `npm start`.
   3. **Test connection** lists your models (e.g. `claude-sonnet-5-5`).
   - **Custom base URL:** the optional **Base URL** field (or `ANTHROPIC_BASE_URL`) points the Anthropic provider at an LLM gateway or proxy that speaks the Anthropic Messages API.
-  - Headless: `PAIRSPECTIVE_AGENT=claude PAIRSPECTIVE_PROVIDER=anthropic ANTHROPIC_API_KEY=sk-ant-… npm start`
+  - Headless: `KAKSIN_AGENT=claude KAKSIN_PROVIDER=anthropic ANTHROPIC_API_KEY=sk-ant-… npm start`
 - **Amazon Bedrock**
   1. Enable the Claude models in the Bedrock console for your account and region.
   2. Configure AWS credentials as you would for the AWS CLI: `aws configure`, `aws sso login --profile …` with `AWS_PROFILE`, `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`, or a Bedrock API key in `AWS_BEARER_TOKEN_BEDROCK`.
   3. Set the region in the Agent step or `AWS_REGION=us-east-1`.
   - Models: the aliases `sonnet`, `opus`, `haiku`, or a Bedrock model / inference-profile id. Bedrock models aren't listed by Test connection; credentials are checked when the session starts.
-  - Headless: `PAIRSPECTIVE_AGENT=claude PAIRSPECTIVE_PROVIDER=bedrock AWS_REGION=us-east-1 AWS_PROFILE=dev npm start` (`CLAUDE_CODE_USE_BEDROCK=1` also selects Bedrock).
+  - Headless: `KAKSIN_AGENT=claude KAKSIN_PROVIDER=bedrock AWS_REGION=us-east-1 AWS_PROFILE=dev npm start` (`CLAUDE_CODE_USE_BEDROCK=1` also selects Bedrock).
 - **Google Vertex AI**
   1. Enable the Claude models in Vertex AI Model Garden for your project.
   2. `gcloud auth application-default login` (or set `GOOGLE_APPLICATION_CREDENTIALS` to a service-account file).
   3. Set the project and region in the Agent step, or `ANTHROPIC_VERTEX_PROJECT_ID=my-project CLOUD_ML_REGION=us-east5` (or `global`).
   - Models: `sonnet`, `opus`, `haiku` or a Vertex model id; not listed by Test connection.
-  - Headless: `PAIRSPECTIVE_AGENT=claude PAIRSPECTIVE_PROVIDER=vertex ANTHROPIC_VERTEX_PROJECT_ID=my-project CLOUD_ML_REGION=us-east5 npm start` (`CLAUDE_CODE_USE_VERTEX=1` also selects Vertex).
+  - Headless: `KAKSIN_AGENT=claude KAKSIN_PROVIDER=vertex ANTHROPIC_VERTEX_PROJECT_ID=my-project CLOUD_ML_REGION=us-east5 npm start` (`CLAUDE_CODE_USE_VERTEX=1` also selects Vertex).
 
 ### OpenAI Agents SDK
 
-Pairspective runs the [OpenAI Agents SDK](https://openai.github.io/openai-agents-js/) in-process. It has no file tools of its own, so Pairspective gives it read-only `view`, `glob` and `grep` confined to the workspace (gated like the other backends' reads). Tracing is turned off, so conversations aren't uploaded to OpenAI's trace viewer.
+Kaksin runs the [OpenAI Agents SDK](https://openai.github.io/openai-agents-js/) in-process. It has no file tools of its own, so Kaksin gives it read-only `view`, `glob` and `grep` confined to the workspace (gated like the other backends' reads). Tracing is turned off, so conversations aren't uploaded to OpenAI's trace viewer.
 
 - **OpenAI**
   1. Create a key at [platform.openai.com](https://platform.openai.com/) → **API keys**.
   2. Paste it, or `export OPENAI_API_KEY=sk-…`. Uses the **Responses API**; the optional **Base URL** (`OPENAI_BASE_URL`) points it at a proxy.
-  3. Test connection lists the chat models; without a choice Pairspective prefers `gpt-5.5`, then `gpt-5`, when listed.
-  - Headless: `PAIRSPECTIVE_AGENT=openai PAIRSPECTIVE_PROVIDER=openai PAIRSPECTIVE_MODEL=gpt-5.5 OPENAI_API_KEY=sk-… npm start`
+  3. Test connection lists the chat models; without a choice Kaksin prefers `gpt-5.5`, then `gpt-5`, when listed.
+  - Headless: `KAKSIN_AGENT=openai KAKSIN_PROVIDER=openai KAKSIN_MODEL=gpt-5.5 OPENAI_API_KEY=sk-… npm start`
 - **Azure OpenAI**
   1. In the Azure portal, deploy a model in your Azure OpenAI (or AI Foundry) resource.
   2. From **Keys and Endpoint**, enter the **endpoint** (`https://my-resource.openai.azure.com`) and **key** — or set `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_API_KEY`.
   3. **Model = your deployment name.** The **API version** defaults to `2024-10-21` (`OPENAI_API_VERSION` overrides it). Test connection checks the endpoint and key; Azure doesn't list deployments. Uses Chat Completions.
-  - Headless: `PAIRSPECTIVE_AGENT=openai PAIRSPECTIVE_PROVIDER=azure PAIRSPECTIVE_MODEL=my-gpt-deployment AZURE_OPENAI_ENDPOINT=https://my-resource.openai.azure.com AZURE_OPENAI_API_KEY=… npm start`
+  - Headless: `KAKSIN_AGENT=openai KAKSIN_PROVIDER=azure KAKSIN_MODEL=my-gpt-deployment AZURE_OPENAI_ENDPOINT=https://my-resource.openai.azure.com AZURE_OPENAI_API_KEY=… npm start`
 - **OpenAI-compatible base URL** (Chat Completions with tool calling)
   - **Ollama:** `ollama pull qwen2.5-coder:14b` (or another model with tool support), keep `ollama serve` running; base URL `http://localhost:11434/v1`, no key. Detected automatically.
   - **LM Studio:** load a model with tool support and start the local server; base URL `http://localhost:1234/v1`, no key. Detected automatically.
   - **OpenRouter:** base URL `https://openrouter.ai/api/v1`, key from openrouter.ai → Keys, model like `anthropic/claude-sonnet-5.5` or `openai/gpt-5.5`.
   - **Groq, Together, vLLM, LiteLLM…:** their OpenAI-compatible base URL, key and model id.
-  - Headless: `PAIRSPECTIVE_AGENT=openai PAIRSPECTIVE_PROVIDER=compatible PAIRSPECTIVE_BASE_URL=http://localhost:11434/v1 PAIRSPECTIVE_MODEL=qwen2.5-coder:14b npm start` (a key goes in `PAIRSPECTIVE_API_KEY`).
+  - Headless: `KAKSIN_AGENT=openai KAKSIN_PROVIDER=compatible KAKSIN_BASE_URL=http://localhost:11434/v1 KAKSIN_MODEL=qwen2.5-coder:14b npm start` (a key goes in `KAKSIN_API_KEY`).
 
 ### Environment variables
 
 | Variable | Meaning |
 | --- | --- |
-| `PAIRSPECTIVE_AGENT` | `api` (the LLM API mode), `copilot`, `claude`, `openai` or `fake` (the scripted demo). Overrides the saved choice for this run and skips the first-run step. |
-| `PAIRSPECTIVE_PROVIDER` | With `api`: `anthropic`, `openai`, `gemini`, `ollama`, `lmstudio`, `openrouter`, `groq`, `azure` or `compatible` (default: the first whose key is set, else `ollama`). With an SDK: `github`, `anthropic`, `bedrock`, `vertex`, `openai`, `azure` or `compatible`. |
-| `PAIRSPECTIVE_MODEL` | The model (Azure: the deployment name). |
-| `PAIRSPECTIVE_BASE_URL` | Base URL for the selected provider (any but Azure, Bedrock, Vertex and Copilot), for this run (not saved). |
-| `PAIRSPECTIVE_API_KEY` | Key for the `compatible` provider. |
+| `KAKSIN_AGENT` | `api` (the LLM API mode), `copilot`, `claude`, `openai` or `fake` (the scripted demo). Overrides the saved choice for this run and skips the first-run step. |
+| `KAKSIN_PROVIDER` | With `api`: `anthropic`, `openai`, `gemini`, `ollama`, `lmstudio`, `openrouter`, `groq`, `azure` or `compatible` (default: the first whose key is set, else `ollama`). With an SDK: `github`, `anthropic`, `bedrock`, `vertex`, `openai`, `azure` or `compatible`. |
+| `KAKSIN_MODEL` | The model (Azure: the deployment name). |
+| `KAKSIN_BASE_URL` | Base URL for the selected provider (any but Azure, Bedrock, Vertex and Copilot), for this run (not saved). |
+| `KAKSIN_API_KEY` | Key for the `compatible` provider. |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` | Anthropic API. |
 | `AWS_REGION` / `AWS_PROFILE` / `AWS_*`, `CLAUDE_CODE_USE_BEDROCK=1` | Amazon Bedrock. |
 | `ANTHROPIC_VERTEX_PROJECT_ID`, `CLOUD_ML_REGION`, `CLAUDE_CODE_USE_VERTEX=1` | Google Vertex AI. |
@@ -189,26 +189,26 @@ Pairspective runs the [OpenAI Agents SDK](https://openai.github.io/openai-agents
 | `GEMINI_API_KEY` / `GOOGLE_API_KEY` | Google Gemini (LLM API). |
 | `OPENROUTER_API_KEY`, `GROQ_API_KEY` | OpenRouter, Groq (LLM API). |
 | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `OPENAI_API_VERSION` | Azure OpenAI. |
-| `PAIRSPECTIVE_CONFIG_DIR` | Where the config and the stored sessions live (default `~/.pairspective`). |
-| `PAIRSPECTIVE_MAX_RUNNING` | How many sessions may have a live driver at once (default 4). |
-| `PAIRSPECTIVE_DETECT_LOCAL=0`, `PAIRSPECTIVE_SKIP_COPILOT_DETECT=1` | Don't probe for Ollama / LM Studio, or for a Copilot login. |
+| `KAKSIN_CONFIG_DIR` | Where the config and the stored sessions live (default `~/.kaksin`). |
+| `KAKSIN_MAX_RUNNING` | How many sessions may have a live driver at once (default 4). |
+| `KAKSIN_DETECT_LOCAL=0`, `KAKSIN_SKIP_COPILOT_DETECT=1` | Don't probe for Ollama / LM Studio, or for a Copilot login. |
 
-Precedence: `PAIRSPECTIVE_*` at startup, then what you chose in the UI (saved), then the provider's own environment variables. A key typed in this run wins over a remembered one, which wins over the environment.
+Precedence: `KAKSIN_*` at startup, then what you chose in the UI (saved), then the provider's own environment variables. A key typed in this run wins over a remembered one, which wins over the environment.
 
 ### Where your choice and keys are stored
 
-- `~/.pairspective/config.json` holds the SDK, provider, model and each provider's non-secret settings (base URL, endpoint, region…). The directory is created with mode `0700` and the file `0600` (readable only by you); a too-open existing file is tightened.
-- **API keys are saved only if you tick "Remember key".** Otherwise a typed key stays in the server's memory until Pairspective stops. Keys from environment variables are never copied to the file.
+- `~/.kaksin/config.json` holds the SDK, provider, model and each provider's non-secret settings (base URL, endpoint, region…). The directory is created with mode `0700` and the file `0600` (readable only by you); a too-open existing file is tightened.
+- **API keys are saved only if you tick "Remember key".** Otherwise a typed key stays in the server's memory until Kaksin stops. Keys from environment variables are never copied to the file.
 - **Keys never go to the browser:** the page only ever receives a masked form (`••••` + the last 4 characters) and where it comes from; WebSocket messages, HTTP responses and the page HTML never contain one (an E2E test checks it). Keys aren't logged.
-- The server listens on `127.0.0.1` only. It answers only requests for `localhost`, `127.0.0.1` or `[::1]` (another host name — a DNS-rebinding page — gets `403`; add names with `PAIRSPECTIVE_ALLOWED_HOSTS`). The sessions and agent APIs and the WebSocket also need the **local token**: a random value made at each start, put in the page the server serves (only a page from this origin can read it) and printed at startup for scripts (`x-pairspective-token` header, `/ws?token=`; fix it with `PAIRSPECTIVE_TOKEN`). A request from another origin is refused even with the token, and changes must be JSON.
-- To forget everything, delete `~/.pairspective/config.json`.
+- The server listens on `127.0.0.1` only. It answers only requests for `localhost`, `127.0.0.1` or `[::1]` (another host name — a DNS-rebinding page — gets `403`; add names with `KAKSIN_ALLOWED_HOSTS`). The sessions and agent APIs and the WebSocket also need the **local token**: a random value made at each start, put in the page the server serves (only a page from this origin can read it) and printed at startup for scripts (`x-kaksin-token` header, `/ws?token=`; fix it with `KAKSIN_TOKEN`). A request from another origin is refused even with the token, and changes must be JSON.
+- To forget everything, delete `~/.kaksin/config.json`.
 
 ### Backend differences and caveats
 
-- **Tool calls can wait a long time.** A Pairspective tool call blocks while you're paused, rewound or answering a question. the Copilot SDK waits for Pairspective's tool handlers; the Claude backend sets the MCP tool and hook timeouts to 24 hours; OpenAI Agents SDK function tools have none (each model request still has the `openai` client's 10-minute timeout).
-- **Interrupting** aborts the turn on every backend (Copilot `session.abort()`, Claude Code `interrupt()`, an `AbortController` on the OpenAI run and on the LLM API mode's request). The conversation **continues** into your next message: Claude keeps one Claude Code session per Pairspective session; the OpenAI backend carries the history, answering any tool call the abort cut off with `ABORTED`.
-- **Built-in reads** (`view` / `glob` / `grep`, or Claude's `Read` / `Glob` / `Grep`) are approved only at live and confined to the workspace; their results are handed back only at live. Copilot's and Claude's shell, file editors, web, MCP and sub-agent tools go through Pairspective ([the backend's own tools](#the-backends-own-tools)); their other built-ins (todo lists, notebook editing, background shells) are disallowed. The OpenAI backend and the LLM API mode have only the tools Pairspective gives them.
-- **Small and local models** (LLM API with Ollama / LM Studio, or any small model) may ignore the pacing rules: dump a whole file in one `type_code`, skip the spoken explanations, call tools in parallel (Pairspective serializes them) or fail to call tools at all. Larger coding models with solid tool calling work best.
+- **Tool calls can wait a long time.** A Kaksin tool call blocks while you're paused, rewound or answering a question. the Copilot SDK waits for Kaksin's tool handlers; the Claude backend sets the MCP tool and hook timeouts to 24 hours; OpenAI Agents SDK function tools have none (each model request still has the `openai` client's 10-minute timeout).
+- **Interrupting** aborts the turn on every backend (Copilot `session.abort()`, Claude Code `interrupt()`, an `AbortController` on the OpenAI run and on the LLM API mode's request). The conversation **continues** into your next message: Claude keeps one Claude Code session per Kaksin session; the OpenAI backend carries the history, answering any tool call the abort cut off with `ABORTED`.
+- **Built-in reads** (`view` / `glob` / `grep`, or Claude's `Read` / `Glob` / `Grep`) are approved only at live and confined to the workspace; their results are handed back only at live. Copilot's and Claude's shell, file editors, web, MCP and sub-agent tools go through Kaksin ([the backend's own tools](#the-backends-own-tools)); their other built-ins (todo lists, notebook editing, background shells) are disallowed. The OpenAI backend and the LLM API mode have only the tools Kaksin gives them.
+- **Small and local models** (LLM API with Ollama / LM Studio, or any small model) may ignore the pacing rules: dump a whole file in one `type_code`, skip the spoken explanations, call tools in parallel (Kaksin serializes them) or fail to call tools at all. Larger coding models with solid tool calling work best.
 - **Costs:** the LLM API mode (except local models) and the Claude and OpenAI backends bill tokens to your account; every step re-sends the conversation, so long sessions add up. Copilot uses your plan's requests.
 - **Bedrock, Vertex and Azure** can't list their models in Test connection: type the alias, model id or deployment name.
 - **Validation:** the Copilot backend is checked against the real service (`npm run smoke:real`). The Claude and OpenAI backends are tested with their **real SDKs**, and the LLM API mode with its real loop and HTTP client, against local fake Anthropic, OpenAI-compatible and Gemini servers — not against the live APIs.
@@ -223,21 +223,21 @@ Every pairing session is saved, and several can run at once.
 - **Each session has its own page** (`/s/<id>`), so you can bookmark it, reload it, or open several in different tabs. The browser tab's title shows the session and its status (a ● when it's waiting for you). The **Sessions** menu in the file header lists your other sessions with their status, plus **All sessions** and **New session**.
 - **Several at once, isolated.** Each session has its own driver, transcript, files and player. Typing in one session's ask box, or rewinding it, holds only that session's driver; the others keep going. A session keeps running when no tab shows it (it's never held by a tab that left); open it again to catch up — Chat has everything, and the live file is shown as it is now.
 - **Only the tab you're looking at speaks.** When two sessions talk at once, the focused, visible tab speaks; the others show subtitles only (and their drivers pace by reading time). Switching tabs hands the voice over.
-- **At most 4 sessions have a live driver** (`PAIRSPECTIVE_MAX_RUNNING`). Starting or resuming another ends the idle one with the oldest activity (it resumes when used again); if all are busy, you get a message asking you to end one on the home or wait.
+- **At most 4 sessions have a live driver** (`KAKSIN_MAX_RUNNING`). Starting or resuming another ends the idle one with the oldest activity (it resumes when used again); if all are busy, you get a message asking you to end one on the home or wait.
 
-**Resuming.** Open a saved session (for example after restarting Pairspective) and its **Chat transcript, files (its file in the editor, the others in Open file…) and settings** come back, with a small "Resumed — earlier history is in Chat" note; the rewind timeline starts empty (it's in memory only, as before). The driver is re-created when you next speak, and continues the same conversation:
+**Resuming.** Open a saved session (for example after restarting Kaksin) and its **Chat transcript, files (its file in the editor, the others in Open file…) and settings** come back, with a small "Resumed — earlier history is in Chat" note; the rewind timeline starts empty (it's in memory only, as before). The driver is re-created when you next speak, and continues the same conversation:
 
 | Driver | How it resumes |
 | --- | --- |
-| GitHub Copilot | The Copilot SDK resumes its session by id (`resumeSession`), with the driver rules and Pairspective's tools re-supplied. |
+| GitHub Copilot | The Copilot SDK resumes its session by id (`resumeSession`), with the driver rules and Kaksin's tools re-supplied. |
 | Claude Agent SDK | Claude Code resumes its session by id (`resume`); Claude Code keeps sessions in its config folder (`~/.claude/projects`, or `CLAUDE_CONFIG_DIR`). |
-| OpenAI Agents SDK | Pairspective stores the conversation history and passes it back. |
-| LLM API | Pairspective stores the conversation (including providers' own content, such as Gemini's thought signatures) and sends it again. |
+| OpenAI Agents SDK | Kaksin stores the conversation history and passes it back. |
+| LLM API | Kaksin stores the conversation (including providers' own content, such as Gemini's thought signatures) and sends it again. |
 | Scripted demo | It continues with replies (the script doesn't restart). |
 
-A tool call that was cut off (by Stop, or by quitting mid-step) is answered `ABORTED` so the conversation stays valid. If a driver can't resume — its session expired or was deleted, the stored history was too large, or the backend changed — Pairspective starts a fresh one, gives it a compact summary of the transcript and the workspace's files with your next message, and says so in Chat.
+A tool call that was cut off (by Stop, or by quitting mid-step) is answered `ABORTED` so the conversation stays valid. If a driver can't resume — its session expired or was deleted, the stored history was too large, or the backend changed — Kaksin starts a fresh one, gives it a compact summary of the transcript and the workspace's files with your next message, and says so in Chat.
 
-**Where they're stored.** `~/.pairspective/sessions/<id>.json` (folder `0700`, files `0600`, written atomically): title, timestamps, workspace path, driver (SDK, provider, model — never an API key), task, the transcript (last 1,000 entries), the files being worked on, status, the settings as they were (the settings themselves are [global](#settings-are-global)), the resume handle, and — if Pairspective stopped while you were at the wheel — the summary the agent hears when it resumes (a session id, or the conversation history, up to 4 MB). Unreadable files are skipped with a warning. **Privacy:** transcripts — including what you said and the code discussed — are stored locally in plain text, readable only by your user. Delete a session from the home (or delete its file) to remove it; delete `~/.pairspective/sessions` to remove them all.
+**Where they're stored.** `~/.kaksin/sessions/<id>.json` (folder `0700`, files `0600`, written atomically): title, timestamps, workspace path, driver (SDK, provider, model — never an API key), task, the transcript (last 1,000 entries), the files being worked on, status, the settings as they were (the settings themselves are [global](#settings-are-global)), the resume handle, and — if Kaksin stopped while you were at the wheel — the summary the agent hears when it resumes (a session id, or the conversation history, up to 4 MB). Unreadable files are skipped with a warning. **Privacy:** transcripts — including what you said and the code discussed — are stored locally in plain text, readable only by your user. Delete a session from the home (or delete its file) to remove it; delete `~/.kaksin/sessions` to remove them all.
 
 ### Choosing the workspace
 
@@ -245,10 +245,10 @@ A tool call that was cut off (by Stop, or by quitting mid-step) is answered `ABO
 
 The start screen's **Workspace folder**:
 
-- **Leave it empty** for a new folder under `~/PairspectiveWorkspace` (or `PAIRSPECTIVE_WORKSPACE_ROOT`) — the quick path: open, type the task, Start.
+- **Leave it empty** for a new folder under `~/KaksinWorkspace` (or `KAKSIN_WORKSPACE_ROOT`) — the quick path: open, type the task, Start.
 - **Type a path** (absolute, or `~/…`), pick one of the **Recent** workspaces (the last 8, a [global setting](#settings-are-global)), or **Browse…**: the folders on this computer, starting next to the last workspace you used (else your home folder), with git repositories marked by a branch icon; go into one, **↑** up, then **Use this folder**.
 - **New folder…** makes a folder where you're browsing, optionally **Initialize a git repository** (`git init`, no commit), and selects it.
-- **Work in a new git worktree** (shown when the folder is a repository's top folder with at least one commit): a **new branch** (default `pairspective/<the task, slugified>`, made unique), **from** a base (default the current branch) and the **worktree folder** (default next to the repository: `<parent>/<repo>.worktrees/<branch>`), all editable. Start runs `git worktree add -b <branch> <folder> <base>` and the session works there; the sessions list and the session show the branch. An existing branch or folder, an unknown base, an invalid branch name or a repository with no commits is an error on the start screen, and nothing is left behind (a session that then can't start removes its worktree and branch).
+- **Work in a new git worktree** (shown when the folder is a repository's top folder with at least one commit): a **new branch** (default `kaksin/<the task, slugified>`, made unique), **from** a base (default the current branch) and the **worktree folder** (default next to the repository: `<parent>/<repo>.worktrees/<branch>`), all editable. Start runs `git worktree add -b <branch> <folder> <base>` and the session works there; the sessions list and the session show the branch. An existing branch or folder, an unknown base, an invalid branch name or a repository with no commits is an error on the start screen, and nothing is left behind (a session that then can't start removes its worktree and branch).
 
 ![A new git worktree](docs/screenshots/26-workspace-worktree.png)
 
@@ -348,8 +348,8 @@ Sometimes it's quicker to type the change yourself. **Take the wheel** (in the h
   - if it was idle, it gets a new prompt: `The navigator drove and changed: <summary> Note: <note>. Continue.`
   - if it was waiting on its question, that's the answer.
   The driver's rules (every backend) tell it to re-read the changed files, acknowledge your changes briefly by voice, then continue. Playback resumes at live.
-- **Several tabs:** only the tab that took the wheel edits; the others show "The navigator is driving in another tab" (read-only) and follow your saves. Taking the wheel gives that tab a **lease** — a credential made by the server for this turn at the wheel, kept in the tab's session storage. A reload presents it and keeps driving (and reopens the file you saved last); only one connection holds it at a time. If the tab goes away for **60 s** (`PAIRSPECTIVE_WHEEL_GRACE_MS`), the wheel is handed back for you with the note "(navigator disconnected)" — unless it comes back first, even while that hand back is finishing its saves.
-- **Pairspective stopping while you drive** counts as handing back with what was saved: the agent hears the summary when the session resumes.
+- **Several tabs:** only the tab that took the wheel edits; the others show "The navigator is driving in another tab" (read-only) and follow your saves. Taking the wheel gives that tab a **lease** — a credential made by the server for this turn at the wheel, kept in the tab's session storage. A reload presents it and keeps driving (and reopens the file you saved last); only one connection holds it at a time. If the tab goes away for **60 s** (`KAKSIN_WHEEL_GRACE_MS`), the wheel is handed back for you with the note "(navigator disconnected)" — unless it comes back first, even while that hand back is finishing its saves.
+- **Kaksin stopping while you drive** counts as handing back with what was saved: the agent hears the summary when the session resumes.
 - **From scripts:** `POST /api/sessions/<id>/wheel` with `{"action": "take" | "take_now" | "state" | "handback" | "save", "note", "path", "content", "expected"}` and the local token (like the other session actions). Scripts are a driver of their own: no tab can act for them, and they can't act for a tab.
 
 ### Thinking
@@ -362,7 +362,7 @@ While the model is working out its next step, the editor dims and a card in the 
 
 ### Settings are global
 
-The Settings panel is one global record, for every session and every tab: the base typing speed, mute, the pause between edits and between changes, narrate before typing, the command time limit, the voice and its speech rate, the model new sessions start with, the recent workspaces, and the [keyboard shortcuts](#the-player-a-dvr-on-the-drivers-live-stream) — nothing else. Follow file, Follow scroll, the open pane and the change marks' view and baseline are each tab's own (remembered in this browser); the player's speed is each session's own (its tabs share one driver, so they share its speed). None of them is saved to the settings file or synced to other sessions (older files that have them are read without them). Change one anywhere and every open tab — of any session, and the home — updates at once; new sessions and stored ones use it. It's kept in `~/.pairspective/settings.json` (`0600`, written atomically); the first time, it starts from the most recently used session's settings, and a browser's own older choices (it keeps a copy in its storage, as a cache) fill in what the server doesn't have yet. Scripts can read it with `GET /api/settings` and change it with `POST /api/settings` (JSON; `{"reset": true}` for the defaults), with the local token.
+The Settings panel is one global record, for every session and every tab: the base typing speed, mute, the pause between edits and between changes, narrate before typing, the command time limit, the voice and its speech rate, the model new sessions start with, the recent workspaces, and the [keyboard shortcuts](#the-player-a-dvr-on-the-drivers-live-stream) — nothing else. Follow file, Follow scroll, the open pane and the change marks' view and baseline are each tab's own (remembered in this browser); the player's speed is each session's own (its tabs share one driver, so they share its speed). None of them is saved to the settings file or synced to other sessions (older files that have them are read without them). Change one anywhere and every open tab — of any session, and the home — updates at once; new sessions and stored ones use it. It's kept in `~/.kaksin/settings.json` (`0600`, written atomically); the first time, it starts from the most recently used session's settings, and a browser's own older choices (it keeps a copy in its storage, as a cache) fill in what the server doesn't have yet. Scripts can read it with `GET /api/settings` and change it with `POST /api/settings` (JSON; `{"reset": true}` for the defaults), with the local token.
 
 ### What's said: a card in the middle
 
@@ -420,7 +420,7 @@ Reverse playback and the fast-rewind / fast-forward buttons are gone: you re-wat
 
 Use <kbd>Alt</kbd> instead of <kbd>Option</kbd> on Windows and Linux. These keys take precedence over the ask box's word jumps. They are matched on the physical key, because Option changes the typed character on macOS; the player keys are Option+key and the rest Shift+Option+letter (the same keys as the Workstreams tile, where the app's own Option+letter keys stay free), and the defaults avoid Option+E / N / U / I / ` (accents), Option+1 (¡) and Shift+Option+/ (¿) on a Spanish keyboard. Labels read ⇧⌥F on a Mac, Alt+Shift+F elsewhere. Next / previous change repeat when held; other held keys don't. **At the wheel** the player's keys (play, speed, edits, live, next / previous change) are the editor's; the others still work. Every button's tooltip shows its current key.
 
-**Rebind any of them** in the **Shortcuts** pane (the keyboard icon on the rail, <kbd>Option</kbd>+<kbd>/</kbd>): **Change**, then press the new combo (with Option, ⌘ or Ctrl); <kbd>Esc</kbd> cancels. A combo another action had moves to this one (the other is left unbound). **Reset all** brings back the defaults. The keys are a [global setting](#settings-are-global): only your changes are stored (`shortcuts` in `~/.pairspective/settings.json`), and every session and tab uses them.
+**Rebind any of them** in the **Shortcuts** pane (the keyboard icon on the rail, <kbd>Option</kbd>+<kbd>/</kbd>): **Change**, then press the new combo (with Option, ⌘ or Ctrl); <kbd>Esc</kbd> cancels. A combo another action had moves to this one (the other is left unbound). **Reset all** brings back the defaults. The keys are a [global setting](#settings-are-global): only your changes are stored (`shortcuts` in `~/.kaksin/settings.json`), and every session and tab uses them.
 
 ### Asking about the moment you're looking at
 
@@ -475,22 +475,22 @@ The **Files** pane (the folder icon on the rail, closed until you open it; <kbd>
 
 ![The voice lab](docs/screenshots/18-voice-lab.png)
 
-Pairspective speaks with the browser's own voices (the Web Speech API). Their quality varies a lot, so the voice list puts the best first and labels them: **Premium**, then **Enhanced**, then the others (matched by name, like "Ava (Premium)", or by the voice's id, like `com.apple.voice.premium.en-US.Evan`). Your choice is remembered.
+Kaksin speaks with the browser's own voices (the Web Speech API). Their quality varies a lot, so the voice list puts the best first and labels them: **Premium**, then **Enhanced**, then the others (matched by name, like "Ava (Premium)", or by the voice's id, like `com.apple.voice.premium.en-US.Evan`). Your choice is remembered.
 
 - **The voice lab** (Settings → Voice lab) plays a sample sentence — edit it — at a rate you pick, in any voice: **Play** to listen, **Use** to choose it. A sample holds the driver until it ends (or you press Stop sample); a blank sample plays nothing and holds nothing.
 - **The chosen voice speaks everything**: every sentence, live or replayed after a rewind, is looked up in the browser's current voice list, so it never falls back to the default voice (Chrome replaces its voice objects when the list changes). If the browser hasn't listed its voices yet when the first sentence comes, that sentence waits for them (a second at most).
 - **On macOS, use Chrome for the best voices.** macOS's Premium and Enhanced voices are much more natural than the defaults, but **Safari doesn't offer them to web pages**: WebKit lists only the compact voices, while Chrome lists "Ava (Premium)", "Jamie (Premium)" and the like.
-- **To get Premium voices:** System Settings → Accessibility → Spoken Content → System voice → **Manage Voices…**, then download a few (for example Ava, Zoe, Evan, Nathan or Jamie, Premium). Reload Pairspective afterwards. Chrome also offers its own online "Google" voices.
+- **To get Premium voices:** System Settings → Accessibility → Spoken Content → System voice → **Manage Voices…**, then download a few (for example Ava, Zoe, Evan, Nathan or Jamie, Premium). Reload Kaksin afterwards. Chrome also offers its own online "Google" voices.
 
 ### The backend's own tools
 
-The Copilot and Claude backends come with tools of their own; Pairspective lets the driver use them, and keeps everything visible and replayable:
+The Copilot and Claude backends come with tools of their own; Kaksin lets the driver use them, and keeps everything visible and replayable:
 
 - **Web, MCP and sub-agents** (Copilot `web_fetch`, `web_search`, `task` and any MCP tools; Claude `WebFetch`, `WebSearch`, `Task` / `Agent`): each starts only at live (while you're paused or rewound it waits), the thinking card says what it's doing ("Searching the web…", "Fetching https://…", "Calling github/get_me…", "Running a sub-agent…"), and it's a **step on the timeline** — a chip with its arguments and, once back, its result (capped), and a marker you can jump to.
-- **Its file editors** (Copilot `edit`, `create`, `apply_patch`; Claude `Edit`, `Write`, `MultiEdit`): the backend never writes the file itself. Pairspective takes the change and **types it in the shared editor**, like `type_code` — the card, only what differs typed, marks, rewind — with the same path safety, then tells the backend "Applied in the navigator's shared editor (typed live)… do not retry". A file that changed since the backend read it isn't overwritten; a deletion (Copilot's `apply_patch`) goes the [`delete_file`](#deleting-files) way.
-- **Its shell** (Copilot `bash`, Claude `Bash`): a real shell, but it starts only at live and **runs in the open**: its output streams into the terminal (Copilot live; Claude when it finishes), and Stop aborts it. Pairspective snapshots the workspace first (the text of small files, capped) and afterwards shows **each file it changed as a step** of its own ("Changed by \`…\`", with marks and rewind). `run_command` keeps its guard; this shell doesn't refuse writes, it shows them.
+- **Its file editors** (Copilot `edit`, `create`, `apply_patch`; Claude `Edit`, `Write`, `MultiEdit`): the backend never writes the file itself. Kaksin takes the change and **types it in the shared editor**, like `type_code` — the card, only what differs typed, marks, rewind — with the same path safety, then tells the backend "Applied in the navigator's shared editor (typed live)… do not retry". A file that changed since the backend read it isn't overwritten; a deletion (Copilot's `apply_patch`) goes the [`delete_file`](#deleting-files) way.
+- **Its shell** (Copilot `bash`, Claude `Bash`): a real shell, but it starts only at live and **runs in the open**: its output streams into the terminal (Copilot live; Claude when it finishes), and Stop aborts it. Kaksin snapshots the workspace first (the text of small files, capped) and afterwards shows **each file it changed as a step** of its own ("Changed by \`…\`", with marks and rewind). `run_command` keeps its guard; this shell doesn't refuse writes, it shows them.
 - **At the wheel** none of them run (they wait, like everything else).
-- The OpenAI Agents SDK and the LLM API mode have no tools of their own: they keep Pairspective's set.
+- The OpenAI Agents SDK and the LLM API mode have no tools of their own: they keep Kaksin's set.
 
 ## Safety
 
@@ -500,15 +500,15 @@ The Copilot and Claude backends come with tools of their own; Pairspective lets 
   - The guard is a guard for an honest agent, not a sandbox. Every command is followed by a **before/after snapshot of the workspace** (the text of small files, capped) — never of build output or vendored folders (`node_modules`, `.git`, `dist`, `build`, `target`, `.venv`, `__pycache__`, always skipped) or of what the project's `.gitignore` ignores (in a git repository git lists the files, so every `.gitignore`, `.git/info/exclude` and your global excludes count; without git, the `.gitignore` files are read), so `cargo test` or `npm run build` doesn't flood the timeline. The file list (Open file…) follows the same rules. **Each file it added or modified is a step** on the timeline ("Changed by \`<command>\`", with marks and rewind; a file the timeline already showed uses that text as its "before" when the snapshot didn't keep it; files over 256 KB are only named), a deleted file is a note in Chat, and the result tells the driver "Files it changed (shown to the navigator as steps): a (modified), b (added)." — not a warning.
 - <a id="showing-files"></a>**Pointing at code: `show_file`.** When it explains code that's already there, the driver can show it to you: `show_file` (`path`, optional `start_line` / `end_line`, 1-based and clamped to the file, swapped when reversed, and `explanation`) opens the file, glides to those lines and outlines them while the explanation is spoken — like an edit's target, but no chapter and nothing changes. It's a step on the timeline ("Showed \`path\` · lines A–B"), so a rewind shows it again; the outline stays while it talks (its `say`, your messages, a command's output) and goes at its next editor step, edit, command, tool step or question. With Follow file off it doesn't take over your editor. It answers `showing <path> lines A–B`, or an `ERROR` (no such file, a folder, outside the workspace).
 - <a id="deleting-files"></a>**Deleting files: `delete_file`.** The driver deletes a file — or a folder and everything in it — with `delete_file` (`path`, optional `explanation` and `title`), never by asking you. Same path safety as `type_code`: inside the workspace only, never the workspace root or `.git`, no symbolic link on the way or as the target. It's paced like an edit (its explanation spoken first, done only at live, waiting while you're paused, rewound or at the wheel; an interruption cancels it) and each file is a step: a chapter **"Deleted \`path\`"** in the Changes pane, the file shown, a beat, then gone ("path was deleted." over the editor). Rewinding before it shows the file again with its last known content. A folder is one step per file it held (up to 200; files in `node_modules`, `.git`, `dist`, `build` and `target` are deleted but not listed), or one step for the folder when none is listed; the count in the result is the total. The driver gets `deleted <path>` or `deleted directory <path> (N files)`, or an `ERROR` (missing, outside the workspace, not allowed). `rm` and `git rm` in `run_command` stay refused; the refusal says "to delete a file or a folder use delete_file."
-- **Built-in tools go through Pairspective.** Every backend has the read-only `view`, `glob` and `grep` (Claude: `Read`, `Glob`, `Grep`; OpenAI and the LLM API mode: Pairspective's own workspace-confined versions) and Pairspective's seven tools. Copilot and Claude also have [their own tools](#the-backends-own-tools) — web, MCP, sub-agents, their file editors and their shell — each started only at live, visible and on the timeline; their file editors never write themselves (the change is typed in the shared editor instead). The OpenAI Agents SDK and the LLM API mode have no such tools, so they stay on Pairspective's set.
+- **Built-in tools go through Kaksin.** Every backend has the read-only `view`, `glob` and `grep` (Claude: `Read`, `Glob`, `Grep`; OpenAI and the LLM API mode: Kaksin's own workspace-confined versions) and Kaksin's seven tools. Copilot and Claude also have [their own tools](#the-backends-own-tools) — web, MCP, sub-agents, their file editors and their shell — each started only at live, visible and on the timeline; their file editors never write themselves (the change is typed in the shared editor instead). The OpenAI Agents SDK and the LLM API mode have no such tools, so they stay on Kaksin's set.
 - **Rewinding holds the driver.**
   - While you're paused or behind live, nothing happens: no tool result returns to the driver, no new step starts, no command launches, nothing changes on disk, and built-in reads don't start (or hand back their results) either. An edit's beats — the file-switch interstitial, its card, the countdown, the start of the typing — are shown through the same gate, and their pauses wait while you're held.
   - When you're back at live, the step finishes and the driver continues.
   - A rewind you ask for while a save or a command is in flight waits ("Rewind after save…", "Rewind after command finishes…") until it ends. Enter or going live cancels it.
   - If your browser disconnects, the driver is released.
 - **Taking the wheel holds the driver the same way.** While the navigator drives, nothing of the agent's starts, returns, runs, speaks or is written; the calls it planned before the hand back aren't run, and are answered with what the navigator changed. The navigator edits only once the agent's effects in flight have settled. Their own saves are confined to the workspace (no symbolic links), conditional and atomic.
-- **Only this page drives Pairspective.** Requests must name this machine (`localhost`, `127.0.0.1`, `[::1]`), the sessions and agent APIs and the WebSocket need the local token in the page, and another origin is refused even with it.
-- **Paths are confined to the workspace, symbolic links included.** The agent's edits and the navigator's saves go through one safe write (no symbolic link among the folders or as the file, conditional, atomic, a new file never replacing one); the read tools Pairspective hosts (`view`, `glob`, `grep` for the OpenAI Agents SDK and the LLM API mode) refuse a path that resolves outside the workspace and don't walk into links. Commands run there, with a command time limit — the **Command time limit** setting (10–1800 s, default 120; the driver is told the limit, and a timeout result says it) — but they aren't sandboxed: you hear what the driver is about to run, and can interrupt.
+- **Only this page drives Kaksin.** Requests must name this machine (`localhost`, `127.0.0.1`, `[::1]`), the sessions and agent APIs and the WebSocket need the local token in the page, and another origin is refused even with it.
+- **Paths are confined to the workspace, symbolic links included.** The agent's edits and the navigator's saves go through one safe write (no symbolic link among the folders or as the file, conditional, atomic, a new file never replacing one); the read tools Kaksin hosts (`view`, `glob`, `grep` for the OpenAI Agents SDK and the LLM API mode) refuse a path that resolves outside the workspace and don't walk into links. Commands run there, with a command time limit — the **Command time limit** setting (10–1800 s, default 120; the driver is told the limit, and a timeout result says it) — but they aren't sandboxed: you hear what the driver is about to run, and can interrupt.
 
 ## Architecture
 
@@ -527,9 +527,9 @@ flowchart LR
     ROOM["Room (one per session)<br/>its browsers' holds · speech to the focused tab<br/>transcript · work files"]
     GATE["PauseGate (per session)<br/>effect tokens (step/write/command/read)"]
     SES["PairSession + InterruptRouter<br/>start · resume (handle or summary)"]
-    STORE[("SessionStore<br/>~/.pairspective/sessions/<id>.json")]
+    STORE[("SessionStore<br/>~/.kaksin/sessions/<id>.json")]
     TH["ToolHost<br/>say · type_code · replace_code (edit beats, minimal diffs)<br/>delete_file · run_command (guard + snapshot → steps) · ask_navigator<br/>the backend's own tools (web, MCP, shell, edits)"]
-    SVC["AgentService<br/>Agent step API · detection<br/>~/.pairspective/config.json"]
+    SVC["AgentService<br/>Agent step API · detection<br/>~/.kaksin/config.json"]
     AG{{"DriverAgent"}}
     AA["ApiAgent (LLM API mode)<br/>own loop · plain fetch<br/>Anthropic / Chat Completions / Gemini"]
     CA["CopilotAgent<br/>@github/copilot-sdk"]
@@ -572,11 +572,11 @@ flowchart LR
 
 - **The wheel** (`shared/wheel.ts`, `server/wheelController.ts`): a state machine (agent → pending → navigator → agent) per room. Taking it while the agent is mid-step waits for `ToolHost`'s `onStepEnd`, which fires in the same synchronous step the step's result is handed back, so the gate is held before the agent can start its next call; the wheel is then one more reason the room's `PauseGate` is held. Once held, the navigator may edit only after `settled()`: no effect token left in the gate and no approved read still running (`ToolHost.readsSettled`, which waits for the read's post-tool hook or the turn's end, not just its rewind timeout). A question is a boundary too (`onQuestionWaiting`). Navigator saves go through `core/safeWrite.ts` (realpath'd root, no symbolic link on the way, conditional, a temp file in the verified folder, re-checked just before a rename — or a no-replace link for a new file), one at a time, each answered with its `rev`; the browser's `Drafts` keeps one save per file in flight, each draft in the file's own line endings (`restoreEol`), and never drops a draft on a refusal. The browser records saves as `nav` timeline events (navigator chapters, per-line authorship; a drive's pre-drive `original` is the provenance boundary). Handing back closes save admission synchronously, drains the accepted saves (one failed → refused, the navigator keeps the wheel), summarises original vs. last committed content, then in one synchronous step bumps the tool host's epoch (every call planned before is stale), gives the first waiting call its `NOT RUN` answer (the rest a short one), or queues it for the next call / the turn's end, or answers the question, or prompts an idle agent, and releases the hold. The wheel's owner is a server-issued lease (`/ws?lease=`), held by one socket at a time; the HTTP API is its own principal. A grace timer hands the wheel back for a socket that's gone, re-checked after the saves drain.
 - **Many sessions, one server.** The `Hub` keeps the sessions (`Room`s) by id and the browsers attached to each: a page at `/s/<id>` connects to `/ws?session=<id>`; `/` (the home and the start screen) connects without one and gets the session list. Each `Room` has its own `PauseGate` (so a hold or rewind is scoped to its session), `PairSession`, speech, status, transcript, work files and live document; frames go only to its browsers, and speech only to those that may speak (`audible`). Stored sessions are loaded at startup as rooms without a live backend; the first utterance re-creates it (`PairSession.resume`: the backend's resume handle, else a fresh backend with a transcript summary). `SessionStore` writes each room's record (debounced, temp file + rename) on activity, and everything on shutdown. `DriverAgent.resumeHandle()` gives each backend's handle; `AgentCreateOptions.resume` takes it back (or throws `ResumeUnavailable`).
-- **One driver interface, four backends.** `DriverAgent` (send / abort / dispose) is implemented by `ApiAgent` (the LLM API mode), `CopilotAgent`, `ClaudeAgent` and `OpenAIAgent` (plus the scripted `FakeAgent`). All share the system prompt (`systemPrompt.ts`), Pairspective's tool definitions (`toolSpecs.ts`), the read gating (`gating.ts`) and turn tracking (`turns.ts`). `AgentService` builds the chosen backend from `AgentSettings` (env + `~/.pairspective/config.json`), serves the Agent step (`GET/POST /api/agent`, `/api/agent/test`, `/api/agent/detect`) and swaps the backend for the next session.
+- **One driver interface, four backends.** `DriverAgent` (send / abort / dispose) is implemented by `ApiAgent` (the LLM API mode), `CopilotAgent`, `ClaudeAgent` and `OpenAIAgent` (plus the scripted `FakeAgent`). All share the system prompt (`systemPrompt.ts`), Kaksin's tool definitions (`toolSpecs.ts`), the read gating (`gating.ts`) and turn tracking (`turns.ts`). `AgentService` builds the chosen backend from `AgentSettings` (env + `~/.kaksin/config.json`), serves the Agent step (`GET/POST /api/agent`, `/api/agent/test`, `/api/agent/detect`) and swaps the backend for the next session.
 - **LLM API:** `apiAgent.ts` is the loop (request → tool calls run one at a time through the ToolHost → results → repeat until no tool calls; Stop = an `AbortController` on the request, pending calls answered `ABORTED`, history kept); `llmApi.ts` converts a neutral conversation to the Anthropic Messages, OpenAI Chat Completions and Gemini `generateContent` formats (echoing each provider's raw assistant content, e.g. Gemini thought signatures), with retries and the providers' own error text. Tool arguments are validated with the same zod schemas before anything runs.
-- **Claude:** one streaming-input `query()` per session; Pairspective's tools run in an in-process MCP server; `Read` / `Glob` / `Grep` are gated by `PreToolUse` / `PostToolUse` hooks and `canUseTool`; `Bash` (`ToolHost.shellStart` / `shellEnd`), `Edit` / `Write` / `MultiEdit` (denied, computed here and typed through `ToolHost.applyExternalEdit`) and `WebFetch` / `WebSearch` / `Task` / `Agent` and other MCP tools (`toolStart` / `toolEnd`) by the same hooks; the other built-ins disallowed.
+- **Claude:** one streaming-input `query()` per session; Kaksin's tools run in an in-process MCP server; `Read` / `Glob` / `Grep` are gated by `PreToolUse` / `PostToolUse` hooks and `canUseTool`; `Bash` (`ToolHost.shellStart` / `shellEnd`), `Edit` / `Write` / `MultiEdit` (denied, computed here and typed through `ToolHost.applyExternalEdit`) and `WebFetch` / `WebSearch` / `Task` / `Agent` and other MCP tools (`toolStart` / `toolEnd`) by the same hooks; the other built-ins disallowed.
 - **Copilot's own tools:** the pre-tool-use hook starts web, MCP and sub-agent tools at live (`toolStart`); its permission request runs `bash` at live (`shellStart`, with `tool.shell_output` streamed into the terminal) and turns a `write` (edit / create / apply_patch) into typing (`applyExternalEdit`), denied with "Applied in the navigator's shared editor (typed live)…"; the post-tool-use hooks end them. A shell's changes come from a content snapshot of the workspace before and after (`snapshotContents`, capped).
-- **OpenAI:** a `run()` per navigator turn with the history carried over; function tools for Pairspective's tools; `view` / `glob` / `grep` implemented by Pairspective (`readTools.ts`) and wrapped in `gatedRead`.
+- **OpenAI:** a `run()` per navigator turn with the history carried over; function tools for Kaksin's tools; `view` / `glob` / `grep` implemented by Kaksin (`readTools.ts`) and wrapped in `gatedRead`.
 
 - **Pacing is the tool handler.** The SDK waits for a custom tool's handler, so `type_code` returns only once the code was typed and the explanation spoken. Speech goes sentence by sentence (`sentence_start` / `sentence_end` frames drive the subtitles and the timeline).
 - **An edit's beats** (`ToolHost.beginEdit`): a `file_switch` frame (when the previous edit was in another file) and a gated pause; then, in one step, `editor_open` and `edit_card` (title, lines, target, `+/−`, a preview); the narration (awaited first when "narrate before typing" is on); `edit_countdown` and a gated pause; `edit_go`, and the typing. Each frame is shown with an effect token, like every other effect; the pauses are `gatedSleep`s, so they stand still while held, and shrink with the player's speed (`Settings.rate`, which also multiplies the typing speed). The browser records the frames on its timeline, so the cards, the countdown and the interstitial replay.
@@ -662,9 +662,9 @@ Source map:
 
 ### Notes on the Copilot SDK (pinned to 1.0.34)
 
-- **`COPILOT_CLI_PATH` must be unset.** If it points at a newer Copilot CLI, the SDK fails with a protocol version mismatch. Pairspective removes it from its own environment, so the bundled runtime is used.
+- **`COPILOT_CLI_PATH` must be unset.** If it points at a newer Copilot CLI, the SDK fails with a protocol version mismatch. Kaksin removes it from its own environment, so the bundled runtime is used.
 - **Session config:**
-  - `availableTools`: `view`, `glob`, `grep`, Pairspective's seven tools, and the backend's own tools it routes (`bash`, `edit`, `create`, `apply_patch`, `web_fetch`, `web_search`, `task`, MCP tools)
+  - `availableTools`: `view`, `glob`, `grep`, Kaksin's seven tools, and the backend's own tools it routes (`bash`, `edit`, `create`, `apply_patch`, `web_fetch`, `web_search`, `task`, MCP tools)
   - `skipCustomInstructions`, `enableSkills: false`, `enableSessionStore: false` and `mcpServers: {}` keep your global MCP servers, skills and instruction files out of the driver.
   - `systemMessage: { mode: "append" }` carries the driver rules.
   - The custom tools use `skipPermission: true`.
@@ -684,9 +684,9 @@ Source map:
 - **Small or local models may not follow the driver rules** (whole files at once, no narration, no tool calls). See [the caveats](#backend-differences-and-caveats).
 - **Switching the agent applies to the next session**, not the running one.
 - **Taking the wheel edits files, it doesn't delete or rename them**, and only one tab drives at a time. A save re-reads the file just before replacing it, but that re-read and the rename are two system calls: an outside write landing in between (microseconds) is lost. Your edits since taking the wheel reach the agent as a summary with diffs capped at 200 lines; beyond that it has to re-read the files (it's told to).
-- **One user.** Pairspective serves `localhost` for you alone. Several tabs on the *same* session mirror it, and any of them holding the driver holds it for all (other sessions are unaffected).
+- **One user.** Kaksin serves `localhost` for you alone. Several tabs on the *same* session mirror it, and any of them holding the driver holds it for all (other sessions are unaffected).
 - **A resumed session's timeline starts empty**: rewinding reaches back only to when you reopened it; earlier history is in Chat.
-- **Resuming depends on the backend keeping its session:** Copilot and Claude Code keep theirs on disk in their own folders; if one is gone, Pairspective falls back to a summary (the driver then knows what happened, but not every detail).
+- **Resuming depends on the backend keeping its session:** Copilot and Claude Code keep theirs on disk in their own folders; if one is gone, Kaksin falls back to a summary (the driver then knows what happened, but not every detail).
 - **The editor is read-only for you** — except while you've [taken the wheel](#take-the-wheel). Otherwise you steer with words, selections and the player.
 - **`run_command` isn't sandboxed**, beyond the guard, the before/after snapshot (every changed file shown as a step), the workspace folder and the [command time limit](#safety). Neither is the backends' own shell.
 
