@@ -15,6 +15,8 @@ import { html } from "@codemirror/lang-html";
 import { css } from "@codemirror/lang-css";
 
 export function languageFor(path: string): Extension {
+  // A Notes board is Markdown.
+  if (path.startsWith("board:")) return markdown();
   const ext = path.split(".").pop()?.toLowerCase() ?? "";
   switch (ext) {
     case "js":

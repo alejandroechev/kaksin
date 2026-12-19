@@ -108,3 +108,21 @@ test("AT-1/AT-3: I create a Notes and a Sketch board, open them, rename and dele
   expect((await boardsApi(page)).map((b: { name: string }) => b.name)).toEqual(["login"]);
   expect(await listing(ws)).toEqual(before);
 });
+
+// US-2 (the Notes view): Markdown with a live preview; Mermaid renders as a diagram.
+test("a Notes board: I write Markdown while the agent is idle; the preview shows the list and the Mermaid diagram", async ({ page }) => {
+  const ws = await idleSession(page, "boards-notes");
+  const before = await listing(ws);
+  await createBoard(page, "plan", "notes");
+  await expect(page.getByTestId("pp-notes-preview")).toBeVisible();
+  await page.locator("#editor .cm-content").click();
+  await page.keyboard.insertText("# Login plan\n\n- Email field\n- Password field\n\n```mermaid\nflowchart TD\n  A[Login] --> B[Home]\n```\n");
+  const preview = page.getByTestId("pp-notes-preview");
+  await expect(preview.locator("li")).toHaveText(["Email field", "Password field"]);
+  await expect(preview.locator(".mermaid-block svg")).toBeVisible({ timeout: 20_000 });
+  await expect.poll(async () => (await boardsApi(page, "plan")).content, { timeout: 10_000 }).toContain("- Password field");
+  // My edit is a chapter of mine.
+  await page.locator('.rail-btn[data-pane="changes"]').click();
+  await expect(page.locator("#changes-list")).toContainText("You edited board:plan");
+  expect(await listing(ws)).toEqual(before);
+});

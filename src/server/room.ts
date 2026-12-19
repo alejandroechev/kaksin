@@ -163,6 +163,37 @@ export class Room implements UiPort {
     return board ? { status: 200, body: board } : { status: 404, body: { error: `There's no board named "${name}".` } };
   }
 
+  /** My own board edits while the agent is idle: one navigator chapter per board per idle spell (negative "drives"). */
+  private idleDrive = -1;
+  private readonly idleOriginals = new Map<string, string>();
+
+  /** The agent started working: my next idle edits are a new chapter. */
+  private agentWorked(): void {
+    if (this.idleOriginals.size === 0) return;
+    this.idleDrive--;
+    this.idleOriginals.clear();
+  }
+
+  private async ownBoardSave(from: WebSocket, msg: Extract<ClientMessage, { type: "board_save" }>): Promise<void> {
+    const rev = typeof msg.rev === "number" && Number.isFinite(msg.rev) ? msg.rev : undefined;
+    const fail = (message: string, extra: { conflict?: boolean; disk?: string | null } = {}) =>
+      this.send(from, { type: "wheel_error", path: String(msg.path ?? ""), message, ...(rev !== undefined ? { rev } : {}), ...extra });
+    const name = boardNameOf(msg.path);
+    if (!this.deps.boards || name === null || typeof msg.content !== "string") return fail("That isn't a board.");
+    if (this.busy || this.wheel.state !== "agent") return fail("The agent is working: take the wheel to edit the board.");
+    const out = await this.deps.boards.write(name, msg.content, typeof msg.expected === "string" ? msg.expected : null);
+    if (!out.ok) return fail(out.message, out.reason === "conflict" ? { conflict: true, disk: out.disk ?? null } : {});
+    const path = msg.path;
+    if (!this.idleOriginals.has(path)) this.idleOriginals.set(path, out.before);
+    if (!this.baselines.has(path)) this.baselines.set(path, out.before);
+    const frame = { type: "wheel_saved" as const, path, content: out.content, original: this.idleOriginals.get(path)!, created: false, drive: this.idleDrive };
+    this.track(frame);
+    const data = JSON.stringify(frame);
+    for (const c of this.clients) if (c !== from && c.readyState === WebSocket.OPEN) c.send(data);
+    this.send(from, { ...frame, ...(rev !== undefined ? { rev } : {}) });
+    this.touch();
+  }
+
   /** A board action from a tab (create, rename, delete); a failure is that tab's error. */
   private async boardAction(from: WebSocket, run: (boards: WorkspaceBoards) => Promise<unknown>): Promise<void> {
     const boards = this.deps.boards;
@@ -369,6 +400,9 @@ export class Room implements UiPort {
       case "recent_file":
         if (typeof msg.path === "string" && msg.path.length > 0 && msg.path.length <= 1000) this.setRecent(pushRecent(this.recentFiles, msg.path));
         break;
+      case "board_save":
+        await this.ownBoardSave(from, msg);
+        break;
       case "board_create":
         await this.boardAction(from, (b) => b.create(String(msg.name ?? ""), msg.boardType));
         break;
@@ -518,6 +552,7 @@ export class Room implements UiPort {
 
   setStatus(status: AgentStatus): void {
     if (status === this.status) return;
+    if (status !== "idle") this.agentWorked();
     this.status = status;
     this.broadcast({ type: "status", status });
     this.touch();

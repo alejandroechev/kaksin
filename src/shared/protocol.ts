@@ -144,7 +144,12 @@ export type ClientMessage =
   /** Design boards (this workspace's): create, rename, delete. */
   | { type: "board_create"; name: string; boardType: BoardType }
   | { type: "board_rename"; name: string; to: string }
-  | { type: "board_delete"; name: string };
+  | { type: "board_delete"; name: string }
+  /**
+   * My own edit to a board while the agent is idle (no wheel needed): written if the board is
+   * still `expected`; answered like a wheel save (`wheel_saved` / `wheel_error` with `rev`).
+   */
+  | { type: "board_save"; path: string; content: string; expected: string | null; rev?: number };
 
 export interface WorkFiles {
   editing: string | null;

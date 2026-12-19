@@ -452,3 +452,35 @@ describe("Hub: design boards", () => {
     expect((await room.boardsApi("nope")).status).toBe(404);
   });
 });
+
+describe("Hub: my own board edits while the agent is idle", () => {
+  it("saves a board edit from a tab when the agent is idle: every tab records it as mine, only the sender gets its rev", async () => {
+    const store = new BoardStore(path.join(WS_ROOT, `boards-own-${++n}`));
+    const hub = new Hub({ factory: factory(), workspaceRoot: WS_ROOT, boards: store });
+    const { room, ws: a } = await started(hub);
+    await waitFor(() => room.status === "idle");
+    const b = connect(hub, room.id);
+    await store.forWorkspace(room.info.workspace).create("plan", "notes");
+    a.msg({ type: "board_save", path: "board:plan", content: "# Plan\n", expected: "", rev: 3 });
+    await waitFor(() => a.of("wheel_saved").length > 0 && b.of("wheel_saved").length > 0);
+    expect(a.of("wheel_saved")[0]).toMatchObject({ path: "board:plan", content: "# Plan\n", original: "", rev: 3 });
+    expect(b.of("wheel_saved")[0]!.rev).toBeUndefined();
+    expect(a.of("wheel_saved")[0]!.drive).toBeLessThan(0);
+    expect((await store.forWorkspace(room.info.workspace).read("plan"))!.content).toBe("# Plan\n");
+    // A conflict (what it expected isn't there) is refused, for that tab, with what's there now.
+    a.msg({ type: "board_save", path: "board:plan", content: "x", expected: "old", rev: 4 });
+    await waitFor(() => a.of("wheel_error").length > 0);
+    expect(a.of("wheel_error")[0]).toMatchObject({ path: "board:plan", rev: 4, conflict: true, disk: "# Plan\n" });
+  });
+
+  it("refuses an edit while the agent works (take the wheel instead)", async () => {
+    const store = new BoardStore(path.join(WS_ROOT, `boards-own-${++n}`));
+    const hub = new Hub({ factory: factory([{ id: "a", name: "A" }], { busy: true }), workspaceRoot: WS_ROOT, boards: store });
+    const { room, ws: a } = await started(hub);
+    await store.forWorkspace(room.info.workspace).create("plan", "notes");
+    a.msg({ type: "board_save", path: "board:plan", content: "x", expected: "", rev: 1 });
+    await waitFor(() => a.of("wheel_error").length > 0);
+    expect(a.of("wheel_error")[0]!.message).toMatch(/take the wheel/i);
+    expect((await store.forWorkspace(room.info.workspace).read("plan"))!.content).toBe("");
+  });
+});

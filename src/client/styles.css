@@ -2395,3 +2395,74 @@ input[type="range"] {
 .bd-act:hover {
   opacity: 1;
 }
+.editor-area.notes-board #editor {
+  margin-right: 46%;
+}
+.editor-area.notes-board .ruler {
+  right: 46%;
+}
+.board-preview {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: var(--sub-h);
+  width: 46%;
+  overflow: auto;
+  padding: 14px 18px 40px;
+  border-left: 1px solid var(--border);
+  background: #161622;
+  font-size: 14px;
+  line-height: 1.55;
+  z-index: 1;
+}
+.board-preview[hidden] {
+  display: none;
+}
+.board-preview h1,
+.board-preview h2,
+.board-preview h3 {
+  margin: 0.8em 0 0.4em;
+  line-height: 1.25;
+}
+.board-preview h1 {
+  font-size: 1.5em;
+}
+.board-preview h2 {
+  font-size: 1.25em;
+}
+.board-preview pre {
+  background: #11111b;
+  padding: 8px 10px;
+  border-radius: 6px;
+  overflow: auto;
+}
+.board-preview code {
+  font-family: var(--mono);
+  font-size: 0.92em;
+}
+.board-preview a {
+  color: #89b4fa;
+}
+.board-preview table {
+  border-collapse: collapse;
+}
+.board-preview th,
+.board-preview td {
+  border: 1px solid var(--border);
+  padding: 3px 8px;
+}
+.mermaid-block {
+  margin: 10px 0;
+  padding: 8px;
+  background: #1e1e2e;
+  border-radius: 6px;
+  overflow: auto;
+}
+.mermaid-block svg {
+  max-width: 100%;
+  height: auto;
+}
+.mermaid-block[data-rendered="error"] .mermaid-src {
+  opacity: 0.7;
+  border-left: 2px solid #f9e2af;
+}

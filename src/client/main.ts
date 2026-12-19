@@ -55,6 +55,7 @@ import { attributeHunks, changeCounts, lineAuthors, nextChange, prevChange, type
 import { formatClock, formatSpeed, type TimelineMarker } from "../shared/timeline";
 import { lfOffset, rawSlice, toLf } from "../shared/eol";
 import { WorkspacePicker } from "./workspacePicker";
+import { NotesPreview } from "./notesPreview";
 import { boardNameOf, boardPath, isBoardPath, sameBoardName, type BoardMeta, type BoardType } from "../shared/boards";
 import { DEFAULT_CHANGE_PAUSE_MS, DEFAULT_COMMAND_TIMEOUT_SEC, DEFAULT_EDIT_PAUSE_MS, MAX_COMMAND_TIMEOUT_SEC, MIN_COMMAND_TIMEOUT_SEC, type AgentStatus, type ClientMessage, type ModelInfo, type ServerMessage, type Settings, type TranscriptEntry } from "../shared/protocol";
 
@@ -165,6 +166,9 @@ const drive = {
 /** Autosave this long after typing stops. */
 const AUTOSAVE_MS = 500;
 
+/** My own edits to a board while the agent is idle (no wheel needed): working copies and their saves. */
+const ownEdits = { drafts: new Drafts(), timer: 0 };
+
 // ---------- socket ----------
 let socket: WebSocket | undefined;
 const outbox: ClientMessage[] = [];
@@ -206,6 +210,7 @@ function connect(): void {
 
 // ---------- components ----------
 const editor = new CodeEditor($("editor"));
+const notesPreview = new NotesPreview($("board-preview"));
 const askInput = $<HTMLTextAreaElement>("ask-input");
 const transcriptEl = $("transcript");
 const terminalEl = $("terminal");
@@ -335,6 +340,13 @@ interface Shown {
 }
 
 function shown(): Shown {
+  const s = shownBase();
+  // My own edit to a board while the agent is idle: my working copy.
+  const own = s.path && !player.view().behind ? ownEdits.drafts.doc(s.path) : undefined;
+  return own === undefined ? s : { ...s, raw: own, historical: true, absent: false, note: null };
+}
+
+function shownBase(): Shown {
   // At the wheel: the file the navigator is editing (their working copy).
   if (drive.on && drive.path) {
     const raw = drive.drafts.doc(drive.path);
@@ -524,7 +536,9 @@ function render(): void {
   // Only while Follow scroll is on and the player plays does anything scroll the editor (never a paused seek).
   const auto = !drive.on && autoScrolls({ followScroll: state.followScroll, paused: v.paused, pending: v.pending !== null });
   editor.render(s.path, toLf(s.raw), drive.on ? null : caret, drive.on ? null : highlight, auto);
-  editor.setEditable(drive.on && !drive.handing && !!drive.path && drive.drafts.has(drive.path));
+  const ownBoard = ownBoardEditable(s.path, v);
+  syncOwnEdits(ownBoard ? s.path : null, s.raw);
+  editor.setEditable(drive.on ? !drive.handing && !!drive.path && drive.drafts.has(drive.path) : ownBoard && boardHeader(s.path, state.boards)?.type === "notes");
   const target = carding && overlay.kind === "card" ? overlay.chapter.card.target : null;
   // show_file: the agent points at lines of the file shown (an outline, the camera on them).
   const pointed = !carding && v.show && v.show.path === s.path && !drive.on ? v.show : null;
@@ -561,6 +575,12 @@ function render(): void {
   const head = fileHeader(s.path, v.chapters, v.chapter);
   setText($("fh-path"), head.path || "No file yet");
   const board = boardHeader(s.path, state.boards);
+  // A Notes board: the editor and its live preview side by side.
+  const notesShown = board?.type === "notes" && !s.absent;
+  $("editor-area").classList.toggle("notes-board", notesShown);
+  $("board-preview").hidden = !notesShown;
+  if (notesShown) notesPreview.show(toLf(s.raw));
+  else notesPreview.reset();
   $("fh-board").hidden = !board;
   setText($("fh-board"), board?.label ?? "");
   $("fh-board").dataset.type = board?.type ?? "";
@@ -1072,6 +1092,53 @@ function wireBoards(): void {
 /** A board I just created: opened once the server lists it. */
 let pendingBoard: string | null = null;
 
+// ---------- my own board edits (the agent idle) ----------
+
+/** A board I may edit myself: shown at live, the agent idle and nobody at the wheel. */
+function ownBoardEditable(path: string | null, v: PlayerView): boolean {
+  if (drive.on || !isBoardPath(path) || v.behind || drive.state !== "agent" || !state.sessionActive) return false;
+  if (state.status !== "idle") return false;
+  return boardHeader(path, state.boards)?.type != null;
+}
+
+/** The working copy of the board I may edit (loaded from what's shown); the others go once saved. */
+function syncOwnEdits(path: string | null, raw: string): void {
+  if (path && !ownEdits.drafts.has(path)) ownEdits.drafts.load(path, raw);
+  const others = ownEdits.drafts.paths().filter((p) => p !== path);
+  if (others.length === 0) return;
+  if (others.some((p) => ownEdits.drafts.dirty(p))) ownSaveNow();
+  else if (ownEdits.drafts.settled()) {
+    const keep = path ? ownEdits.drafts.doc(path) : undefined;
+    ownEdits.drafts.clear();
+    if (path && keep !== undefined) ownEdits.drafts.load(path, keep);
+  }
+}
+
+function ownEdit(path: string, text: string): void {
+  ownEdits.drafts.edit(path, text);
+  window.clearTimeout(ownEdits.timer);
+  ownEdits.timer = window.setTimeout(ownSaveNow, AUTOSAVE_MS);
+  scheduleRender();
+}
+
+function ownSaveNow(): void {
+  window.clearTimeout(ownEdits.timer);
+  for (const r of ownEdits.drafts.flush()) send({ type: "board_save", path: r.path, content: r.content, expected: r.expected, rev: r.rev });
+}
+
+/** A save of mine was refused: a conflict takes what's there now, anything else drops the edit. */
+function ownSaveError(msg: { path: string; message: string; disk?: string | null; rev?: number; conflict?: boolean }): boolean {
+  if (msg.rev === undefined) return false;
+  const path = ownEdits.drafts.error(msg.rev, msg);
+  if (path === null) return false;
+  if (msg.conflict) ownEdits.drafts.takeDisk(path);
+  else ownEdits.drafts.discard(path);
+  if (ownEdits.drafts.settled()) ownEdits.drafts.clear();
+  setBanner(msg.conflict ? `${path} changed meanwhile: it shows what's there now.` : msg.message, true);
+  scheduleRender();
+  return true;
+}
+
 // ---------- the wheel ----------
 
 /** The server says who drives. */
@@ -1158,7 +1225,12 @@ function createDriven(path: string): void {
 
 /** The navigator typed (the editor's LF text; the draft keeps each line's own ending). */
 function onDriverEdit(text: string): void {
-  if (!drive.on || !drive.path || drive.handing) return;
+  if (!drive.on) {
+    const path = shown().path;
+    if (path && ownEdits.drafts.has(path)) ownEdit(path, text);
+    return;
+  }
+  if (!drive.path || drive.handing) return;
   drive.drafts.edit(drive.path, text);
   window.clearTimeout(drive.saveTimer);
   drive.saveTimer = window.setTimeout(() => saveNow(), AUTOSAVE_MS);
@@ -1928,9 +2000,12 @@ function handle(msg: ServerMessage): void {
       break;
     case "wheel_saved":
       state.disk.set(msg.path, msg.content);
-      wheelSaved(msg.rev);
+      if (!drive.on && msg.rev !== undefined && ownEdits.drafts.ack(msg.rev)) ownSaveNow();
+      else if (!drive.on && msg.rev === undefined && ownEdits.drafts.has(msg.path) && ownEdits.drafts.settled()) ownEdits.drafts.clear();
+      else wheelSaved(msg.rev);
       break;
     case "wheel_error":
+      if (!drive.on && ownSaveError(msg)) break;
       wheelError(msg);
       break;
     case "term_start":
@@ -2233,7 +2308,7 @@ function wireControls(): void {
     const t = e.target as HTMLElement;
     if (t.closest("input, select, textarea, [data-keep-focus], .cm-search")) return;
     // At the wheel, the editor keeps the focus: that's where they type.
-    if (drive.on && t.closest("#editor")) return;
+    if ((drive.on || editor.editable) && t.closest("#editor")) return;
     askInput.focus({ preventScroll: true });
   });
 
