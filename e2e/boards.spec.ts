@@ -706,3 +706,24 @@ test("review r1 f11: the key that takes the wheel on a note is typed; Backspace 
   await expect(status(page)).toHaveText("You're driving", { timeout: 10_000 });
   await expect.poll(() => editorText(page), { timeout: 10_000 }).toMatch(/^# Login plan!\n/);
 });
+
+test("review r2 f8: exporting right after drawing exports the drawing", async ({ page }) => {
+  const ws = await idleSession(page, "boards-r2f8");
+  await createBoard(page, "s", "sketch");
+  const canvas = page.locator("#sketch-host canvas.interactive");
+  await expect(canvas).toBeVisible({ timeout: 20_000 });
+  const box = (await canvas.boundingBox())!;
+  await canvas.click({ position: { x: box.width - 120, y: box.height - 160 } });
+  await page.keyboard.press("r");
+  await page.mouse.move(box.x + 300, box.y + 250);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 460, box.y + 320, { steps: 6 });
+  await page.mouse.up();
+  // At once: Export… → .excalidraw.
+  await page.getByTestId("pp-board-export").click();
+  await page.locator("#export-format").selectOption("excalidraw");
+  await page.locator("#export-go").click();
+  await expect(page.locator("#banner")).toContainText("Exported board:", { timeout: 20_000 });
+  const file = JSON.parse(await fs.readFile(path.join(ws, "design/s.excalidraw"), "utf8"));
+  expect(file.elements.filter((e: { type: string }) => e.type === "rectangle").length).toBe(1);
+});

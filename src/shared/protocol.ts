@@ -232,7 +232,7 @@ export type ServerMessage =
    * write, or the file changed on disk (`conflict`, `disk`: what's there now). `handback`: the hand
    * back was refused (a save failed); the navigator keeps the wheel.
    */
-  | { type: "wheel_error"; path: string; message: string; disk?: string | null; rev?: number; conflict?: boolean; handback?: boolean }
+  | { type: "wheel_error"; path: string; message: string; disk?: string | null; rev?: number; conflict?: boolean; handback?: boolean; busy?: boolean }
   /**
    * One of the backend's own tools (web, MCP, a sub-agent) — a timeline step: its start (name,
    * the card's label, its arguments, capped) and its end (the result, capped).

@@ -225,11 +225,11 @@ export class Room implements UiPort {
 
   private async ownBoardSave(from: WebSocket, msg: Extract<ClientMessage, { type: "board_save" }>): Promise<void> {
     const rev = typeof msg.rev === "number" && Number.isFinite(msg.rev) ? msg.rev : undefined;
-    const fail = (message: string, extra: { conflict?: boolean; disk?: string | null } = {}) =>
+    const fail = (message: string, extra: { conflict?: boolean; disk?: string | null; busy?: boolean } = {}) =>
       this.send(from, { type: "wheel_error", path: String(msg.path ?? ""), message, ...(rev !== undefined ? { rev } : {}), ...extra });
     const name = boardNameOf(msg.path);
     if (!this.deps.boards || name === null || typeof msg.content !== "string") return fail("That isn't a board.");
-    if (this.busy || this.wheel.state !== "agent") return fail("The agent is working: take the wheel to edit the board.");
+    if (this.busy || this.wheel.state !== "agent") return fail("The agent is working: take the wheel to edit the board.", { busy: true });
     const out = await this.deps.boards.write(name, msg.content, typeof msg.expected === "string" ? msg.expected : null, typeof msg.boardId === "string" ? { id: msg.boardId } : {});
     if (!out.ok) return fail(out.message, out.reason === "conflict" ? { conflict: true, disk: out.disk ?? null } : {});
     const path = msg.path;

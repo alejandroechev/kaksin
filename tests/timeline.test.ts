@@ -558,3 +558,16 @@ describe("review r1 f10: a board's type is part of its history", () => {
     expect(tl.boardType("board:never")).toBeUndefined();
   });
 });
+
+describe("review r2 f6: a board's type at the playhead", () => {
+  it("a name reused for another type replays as what it was at each moment", async () => {
+    const clock = new ManualClock();
+    const tl = new Timeline(clock);
+    tl.record({ kind: "scene", path: "board:x", content: "{}" });
+    await clock.advance(100);
+    tl.record({ kind: "open", path: "board:x", content: "# note", boardType: "notes" });
+    expect(tl.boardTypeAt("board:x", 50)).toBe("sketch");
+    expect(tl.boardTypeAt("board:x", 150)).toBe("notes");
+    expect(tl.boardTypeAt("board:never", 150)).toBeUndefined();
+  });
+});

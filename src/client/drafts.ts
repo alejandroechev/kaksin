@@ -22,11 +22,25 @@ export interface SaveRequest {
 export interface SaveFailure {
   message: string;
   conflict: boolean;
+  /** Refused only because the agent was working (my own board edits): tried again once it's idle. */
+  busy?: boolean;
   /** What's on disk now (a conflict). */
   disk?: string | null;
 }
 
+export interface DraftOptions {
+  /**
+   * A save the server merged (`committed` instead of `sent`) while I edited on (`current`):
+   * my newer edit on top of what was committed. Default: my text as it is.
+   */
+  rebase?: (path: string, sent: string, committed: string, current: string) => string;
+  /** An edit tries a failed save again (not a conflict, which I resolve). Default: only retry() does. */
+  retryOnEdit?: boolean;
+}
+
 export class Drafts {
+  constructor(private readonly opts: DraftOptions = {}) {}
+
   private readonly docs = new Map<string, string>();
   /** What this tab last confirmed on disk (null: doesn't exist). */
   private readonly disk = new Map<string, string | null>();
@@ -63,6 +77,8 @@ export class Drafts {
   edit(path: string, lfText: string): void {
     const before = this.docs.get(path);
     if (before === undefined) return;
+    const failed = this.failed.get(path);
+    if (this.opts.retryOnEdit && failed && !failed.conflict) this.failed.delete(path);
     this.docs.set(path, restoreEol(before, lfText));
   }
 
@@ -101,17 +117,33 @@ export class Drafts {
     this.inflight.delete(rev);
     const written = committed ?? s.content;
     this.disk.set(s.path, written);
-    if (written !== s.content && this.docs.get(s.path) === s.content) this.docs.set(s.path, written);
+    if (written !== s.content) {
+      const doc = this.docs.get(s.path);
+      // Untouched since: what was committed. Edited since: my edit rebased onto it (never undoing theirs).
+      if (doc === s.content) this.docs.set(s.path, written);
+      else if (doc !== undefined && this.opts.rebase) this.docs.set(s.path, this.opts.rebase(s.path, s.content, written, doc));
+    }
     return true;
   }
 
   /** Save `rev` was refused: the draft stays; the navigator resolves it. */
-  error(rev: number, f: { message: string; conflict?: boolean; disk?: string | null }): string | null {
+  error(rev: number, f: { message: string; conflict?: boolean; disk?: string | null; busy?: boolean }): string | null {
     const s = this.inflight.get(rev);
     if (!s) return null;
     this.inflight.delete(rev);
-    this.failed.set(s.path, { message: f.message, conflict: f.conflict === true, ...(f.disk !== undefined ? { disk: f.disk } : {}) });
+    this.failed.set(s.path, { message: f.message, conflict: f.conflict === true, ...(f.disk !== undefined ? { disk: f.disk } : {}), ...(f.busy ? { busy: true } : {}) });
     return s.path;
+  }
+
+  /** The saves refused only because the agent was working: cleared to go again; their paths. */
+  retryBusy(): string[] {
+    const out: string[] = [];
+    for (const [path, f] of this.failed) {
+      if (!f.busy) continue;
+      this.failed.delete(path);
+      out.push(path);
+    }
+    return out;
   }
 
   failure(path: string): SaveFailure | undefined {

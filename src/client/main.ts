@@ -56,7 +56,7 @@ import { formatClock, formatSpeed, type TimelineMarker } from "../shared/timelin
 import { lfOffset, rawSlice, toLf } from "../shared/eol";
 import { WorkspacePicker } from "./workspacePicker";
 import { NotesPreview } from "./notesPreview";
-import { labelOf } from "../shared/sketch";
+import { labelOf, mergeScenes } from "../shared/sketch";
 import { applyKeyEdit, keyEditFor, sketchEditRoute, takeoverScene, type KeyEdit } from "./boardEdits";
 import { SketchView, renderInPage } from "./sketchView";
 import { boardNameOf, boardPath, emptySceneJson, isBoardPath, sameBoardName, type BoardMeta, type BoardType } from "../shared/boards";
@@ -81,6 +81,12 @@ const readView = (v: string | null): ChangeView => (v === "diff" || v === "off" 
 const readBaseline = (v: string | null): Baseline => (v === "message" || v === "edit" ? v : "session");
 /** How long after the last selection change it becomes a chip (a drag settles). */
 const SELECTION_SETTLE_MS = 300;
+
+/** A sketch save the server merged while I drew on: my newer drawing onto what was committed (never undoing theirs). */
+function rebaseScene(path: string, sent: string, committed: string, current: string): string {
+  const scene = (t: string) => /^\s*\{/.test(t) && /"type"\s*:\s*"excalidraw"/.test(t);
+  return isBoardPath(path) && scene(sent) && scene(committed) && scene(current) ? mergeScenes(sent, committed, current) : current;
+}
 
 // ---------- state ----------
 const state = {
@@ -155,7 +161,7 @@ const drive = {
   /** The file being edited. */
   path: null as string | null,
   /** The working copies (each file's own line endings) and their saves. */
-  drafts: new Drafts(),
+  drafts: new Drafts({ rebase: rebaseScene }),
   /** Files asked for (open_file) and not here yet. */
   loading: new Set<string>(),
   saveTimer: 0,
@@ -170,7 +176,7 @@ const drive = {
 const AUTOSAVE_MS = 500;
 
 /** My own edits to a board while the agent is idle (no wheel needed): working copies and their saves. */
-const ownEdits = { drafts: new Drafts(), timer: 0 };
+const ownEdits = { drafts: new Drafts({ rebase: rebaseScene, retryOnEdit: true }), timer: 0 };
 
 // ---------- socket ----------
 let socket: WebSocket | undefined;
@@ -561,7 +567,11 @@ function attributed(path: string, hunks: ChangeHunk[], at: number): ChangeHunk[]
 
 /** A board path as listed now, else as its history had it (renamed or deleted since). */
 function boardOf(path: string | null): ReturnType<typeof boardHeader> {
-  return boardHeader(path, state.boards, path ? player.history.boardType(path) : undefined);
+  if (!path) return null;
+  const v = player.view();
+  // Rewound: its type at the playhead; at live: as listed, else as its history had it last.
+  const historical = v.behind ? (player.history.boardTypeAt(path, v.position) ?? player.history.boardType(path)) : player.history.boardType(path);
+  return boardHeader(path, state.boards, historical, v.behind);
 }
 
 /** The path shown last render: leaving a sketch hands over my changes to it first. */
@@ -1150,10 +1160,17 @@ async function exportBoard(): Promise<void> {
   const format = $<HTMLSelectElement>("export-format").value as "md" | "excalidraw" | "svg" | "png";
   const folder = $<HTMLInputElement>("export-folder").value.trim() || "design";
   $("export-pop").hidden = true;
+  // What I just drew or typed is saved first: the export is of the board as it is now.
+  await flushOwnSaves(8000);
+  if (ownEdits.drafts.has(s.path) && (ownEdits.drafts.dirty(s.path) || ownEdits.drafts.saving || ownEdits.drafts.failure(s.path))) {
+    setBanner(`Not exported: your latest change to ${s.path} isn't saved yet${ownEdits.drafts.failure(s.path) ? ` (${ownEdits.drafts.failure(s.path)!.message})` : ""}.`, true);
+    return;
+  }
+  const raw = shown().raw;
   let data: string | undefined;
   if (format === "svg" || format === "png") {
     try {
-      data = await renderInPage({ kind: format, scene: s.raw || emptySceneJson() });
+      data = await renderInPage({ kind: format, scene: raw || emptySceneJson() });
     } catch (e) {
       setBanner(`Couldn't render the ${format.toUpperCase()}: ${(e as Error).message}`, true);
       return;
@@ -1305,11 +1322,8 @@ function ownBoardEditable(path: string | null, v: PlayerView): boolean {
 
 /** The working copy of the board I may edit (loaded from what's shown); the others go once saved. */
 function syncOwnEdits(path: string | null, raw: string): void {
-  // Saves refused while the agent worked: tried again now that I may edit.
-  if (path && ownEdits.drafts.failures().length) {
-    for (const [p, f] of ownEdits.drafts.failures()) if (!f.conflict) ownEdits.drafts.retry(p);
-    ownSaveNow();
-  }
+  // Saves refused only because the agent worked: tried again (once) now that I may edit. Other failures wait for an edit.
+  if (path && ownEdits.drafts.retryBusy().length) ownSaveNow();
   if (path && !ownEdits.drafts.has(path)) {
     ownEdits.drafts.load(path, raw);
     rememberBoardId(path);
@@ -1337,7 +1351,7 @@ function ownSaveNow(): void {
 }
 
 /** A save of mine was refused: a conflict takes what's there now; anything else is kept and tried again once I may edit. */
-function ownSaveError(msg: { path: string; message: string; disk?: string | null; rev?: number; conflict?: boolean }): boolean {
+function ownSaveError(msg: { path: string; message: string; disk?: string | null; rev?: number; conflict?: boolean; busy?: boolean }): boolean {
   if (msg.rev === undefined) return false;
   const path = ownEdits.drafts.error(msg.rev, msg);
   if (path === null) return false;
@@ -1345,7 +1359,7 @@ function ownSaveError(msg: { path: string; message: string; disk?: string | null
     ownEdits.drafts.takeDisk(path);
     if (ownEdits.drafts.settled()) ownEdits.drafts.clear();
   }
-  setBanner(msg.conflict ? `${path} changed meanwhile: it shows what's there now.` : `${msg.message} Your edit is kept and saved when the agent is idle.`, true);
+  setBanner(msg.conflict ? `${path} changed meanwhile: it shows what's there now.` : msg.busy ? `${msg.message} Your edit is kept and saved when the agent is idle.` : `${path} wasn't saved: ${msg.message} Your edit is kept; edit again to retry.`, true);
   settleOwnWaiters();
   scheduleRender();
   return true;

@@ -247,6 +247,17 @@ export class Timeline {
     return e.t;
   }
 
+  /** A board path's type at `t`: from its latest frame at or before `t` that says (a name reused for another type replays right). */
+  boardTypeAt(path: string, t: number): "notes" | "sketch" | undefined {
+    const list = this.byPath.get(path) ?? [];
+    for (let i = upTo(list, t) - 1; i >= 0; i--) {
+      const e = list[i]!;
+      if (e.kind === "scene" || e.kind === "label") return "sketch";
+      if ((e.kind === "open" || e.kind === "nav") && e.boardType) return e.boardType;
+    }
+    return undefined;
+  }
+
   /** A board path's type as its frames had it (undefined: none seen). */
   boardType(path: string): "notes" | "sketch" | undefined {
     return this.boardTypes.get(path);

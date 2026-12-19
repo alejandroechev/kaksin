@@ -425,3 +425,11 @@ describe("review r1 f10: boardHeader falls back to the board's history", () => {
     expect(boardHeader("board:old", [])).toEqual({ name: "old", type: null, label: "Board (deleted)" });
   });
 });
+
+describe("review r2 f6: rewound, a board shows as it was", () => {
+  it("behind live, the type at the playhead wins over today's", () => {
+    const boards = [{ id: "1", name: "x", type: "notes" as const, createdAt: 0, updatedAt: 0 }];
+    expect(boardHeader("board:x", boards, "sketch", true)?.type).toBe("sketch");
+    expect(boardHeader("board:x", boards, "sketch", false)?.type).toBe("notes");
+  });
+});

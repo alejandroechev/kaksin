@@ -587,3 +587,15 @@ describe("review r1 f6: a merged wheel save reports what was committed", () => {
     expect(f.agents[0]!.prompts[1]).not.toContain("removed");
   });
 });
+
+describe("review r2 f5: a board save refused because the agent works says so", () => {
+  it("is marked busy (tried again once the agent is idle)", async () => {
+    const store = new BoardStore(path.join(WS_ROOT, `boards-busy-${++n}`));
+    const hub = new Hub({ factory: factory([{ id: "a", name: "A" }], { busy: true }), workspaceRoot: WS_ROOT, boards: store });
+    const { room, ws: a } = await started(hub);
+    await store.forWorkspace(room.info.workspace).create("plan", "notes");
+    a.msg({ type: "board_save", path: "board:plan", content: "x", expected: "", rev: 1 });
+    await waitFor(() => a.of("wheel_error").length > 0);
+    expect(a.of("wheel_error")[0]!.busy).toBe(true);
+  });
+});

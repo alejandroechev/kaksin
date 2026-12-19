@@ -97,3 +97,36 @@ describe("review r1 f6: a save the server merged", () => {
     expect(d.flush()[0]).toMatchObject({ expected: "merged2", content: "mine3" });
   });
 });
+
+describe("review r2 f1: a merged ack rebases what I drew since", () => {
+  it("the next save keeps the other session's additions (and mine)", async () => {
+    const { mergeScenes, serializeScene, emptyScene, shapeElement, parseScene } = await import("../src/shared/sketch");
+    const sc = (ids: string[]) => serializeScene({ ...emptyScene(), elements: ids.map((id) => shapeElement("rectangle", id, 0, 0, 10, 10)) });
+    const d = new Drafts({ rebase: (_path, sent, committed, current) => mergeScenes(sent, committed, current) });
+    d.load("board:s", sc([]));
+    d.edit("board:s", sc(["A"]));
+    const [r] = d.flush();
+    d.edit("board:s", sc(["A", "B"]));
+    d.ack(r!.rev, sc(["C", "A"]));
+    const [next] = d.flush();
+    expect(parseScene(next!.content).elements.map((e) => e.id)).toEqual(["C", "A", "B"]);
+    expect(next!.expected).toBe(sc(["C", "A"]));
+  });
+});
+
+describe("review r2 f5: which refused saves are tried again by themselves", () => {
+  it("only a refusal because the agent was working; another failure waits for an edit", () => {
+    const d = new Drafts({ retryOnEdit: true });
+    d.load("a", "");
+    d.load("b", "");
+    d.edit("a", "x");
+    d.edit("b", "y");
+    const [ra, rb] = d.flush();
+    d.error(ra!.rev, { message: "agent busy", busy: true });
+    d.error(rb!.rev, { message: "too big" });
+    expect(d.retryBusy()).toEqual(["a"]);
+    expect(d.flush().map((r) => r.path)).toEqual(["a"]);
+    d.edit("b", "y2");
+    expect(d.flush().map((r) => r.path)).toEqual(["b"]);
+  });
+});
