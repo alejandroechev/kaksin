@@ -91,12 +91,17 @@ export class Drafts {
     return out;
   }
 
-  /** Save `rev` was written. False: not one of ours (or already answered). */
-  ack(rev: number): boolean {
+  /**
+   * Save `rev` was written — as `committed` when the server merged it (a board): that's on
+   * disk now, and the draft too unless it changed since. False: not one of ours.
+   */
+  ack(rev: number, committed?: string): boolean {
     const s = this.inflight.get(rev);
     if (!s) return false;
     this.inflight.delete(rev);
-    this.disk.set(s.path, s.content);
+    const written = committed ?? s.content;
+    this.disk.set(s.path, written);
+    if (written !== s.content && this.docs.get(s.path) === s.content) this.docs.set(s.path, written);
     return true;
   }
 

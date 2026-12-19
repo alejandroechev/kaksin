@@ -164,11 +164,13 @@ export class WheelController {
         return out.reason === "conflict" ? fail(out.message, { disk: out.disk ?? null, conflict: true }) : fail(out.message);
       }
       const rel = normalizeRel(relPath);
+      // What was committed: a board may have merged it with changes made meanwhile.
+      const written = out.content ?? String(content);
       if (!this.driven.has(rel)) this.driven.set(rel, out.before);
-      this.committed.set(rel, String(content));
+      this.committed.set(rel, written);
       const original = this.driven.get(rel)!;
       this.deps.saved(rel, original);
-      this.deps.broadcast({ type: "wheel_saved", path: rel, content: String(content), original, created: original === null, drive: this.drive, ...(rev !== undefined ? { rev } : {}) });
+      this.deps.broadcast({ type: "wheel_saved", path: rel, content: written, original, created: original === null, drive: this.drive, ...(rev !== undefined ? { rev } : {}) });
       return null;
     };
     const done = this.saving.then(run, run);

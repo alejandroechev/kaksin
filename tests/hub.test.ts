@@ -562,3 +562,28 @@ describe("review r1 f7: my board saves name the board they were made on", () => 
     expect((await boards.read("plan"))!.content).toBe("");
   });
 });
+
+describe("review r1 f6: a merged wheel save reports what was committed", () => {
+  it("the ack and every tab get the merged scene; the hand back summarises it", async () => {
+    const store = new BoardStore(path.join(WS_ROOT, `boards-merge-${++n}`));
+    const f = factory();
+    const hub = new Hub({ factory: f, workspaceRoot: WS_ROOT, boards: store });
+    const { room, ws: a } = await started(hub);
+    await waitFor(() => room.status === "idle");
+    const boards = store.forWorkspace(room.info.workspace);
+    await boards.create("s", "sketch");
+    const base = (await boards.read("s"))!.content;
+    const { shapeElement, serializeScene, parseScene } = await import("../src/shared/sketch");
+    const scene = (id: string) => serializeScene({ ...parseScene(base), elements: [shapeElement("rectangle", id, 0, 0, 10, 10)] });
+    await boards.write("s", scene("theirs"), base);
+    expect((await room.wheelApi({ action: "take" })).status).toBe(200);
+    await waitFor(() => room.wheel.shownState === "navigator");
+    await room.wheelApi({ action: "save", path: "board:s", content: scene("mine"), expected: base });
+    const saved = a.of("wheel_saved").at(-1)!;
+    expect(parseScene(saved.content).elements.map((e) => e.id).sort()).toEqual(["mine", "theirs"]);
+    await room.wheelApi({ action: "handback" });
+    await waitFor(() => f.agents[0]!.prompts.length > 1);
+    expect(f.agents[0]!.prompts[1]).toContain("added rectangle mine");
+    expect(f.agents[0]!.prompts[1]).not.toContain("removed");
+  });
+});

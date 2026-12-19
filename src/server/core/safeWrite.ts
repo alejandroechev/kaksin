@@ -18,7 +18,7 @@ import path from "node:path";
 import { PathError, resolveInWorkspace } from "./paths";
 
 export type WriteOutcome =
-  | { ok: true; before: string | null }
+  | { ok: true; before: string | null; /** What was committed, when it isn't the content given (a merged board). */ content?: string }
   | { ok: false; reason: "path" | "conflict" | "io"; message: string; disk?: string | null };
 
 export interface WriteHooks {

@@ -79,3 +79,21 @@ describe("the driving tab's drafts (Take the wheel, review #5, #11)", () => {
     expect(d.flush()).toEqual([{ path: "empty.md", content: "", expected: null, rev: 1 }]);
   });
 });
+
+describe("review r1 f6: a save the server merged", () => {
+  it("takes what was committed (disk and, untouched since, the draft); a draft changed since keeps my newer text", () => {
+    const d = new Drafts();
+    d.load("board:s", "base");
+    d.edit("board:s", "mine");
+    const [r] = d.flush();
+    expect(d.ack(r!.rev, "merged")).toBe(true);
+    expect(d.doc("board:s")).toBe("merged");
+    expect(d.dirty("board:s")).toBe(false);
+    d.edit("board:s", "mine2");
+    const [r2] = d.flush();
+    d.edit("board:s", "mine3");
+    d.ack(r2!.rev, "merged2");
+    expect(d.doc("board:s")).toBe("mine3");
+    expect(d.flush()[0]).toMatchObject({ expected: "merged2", content: "mine3" });
+  });
+});

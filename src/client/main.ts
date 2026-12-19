@@ -1377,8 +1377,8 @@ function saveNow(): void {
   scheduleRender();
 }
 
-function wheelSaved(rev: number | undefined): void {
-  if (!drive.on || rev === undefined || !drive.drafts.ack(rev)) return;
+function wheelSaved(rev: number | undefined, committed?: string): void {
+  if (!drive.on || rev === undefined || !drive.drafts.ack(rev, committed)) return;
   drive.savedAt = performance.now();
   // Typed meanwhile: the next save goes now.
   saveNow();
@@ -2152,9 +2152,9 @@ function handle(msg: ServerMessage): void {
       break;
     case "wheel_saved":
       state.disk.set(msg.path, msg.content);
-      if (!drive.on && msg.rev !== undefined && ownEdits.drafts.ack(msg.rev)) ownSaveNow();
+      if (!drive.on && msg.rev !== undefined && ownEdits.drafts.ack(msg.rev, msg.content)) ownSaveNow();
       else if (!drive.on && msg.rev === undefined && ownEdits.drafts.has(msg.path) && ownEdits.drafts.settled()) ownEdits.drafts.clear();
-      else wheelSaved(msg.rev);
+      else wheelSaved(msg.rev, msg.content);
       break;
     case "wheel_error":
       if (!drive.on && ownSaveError(msg)) break;

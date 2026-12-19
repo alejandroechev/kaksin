@@ -144,7 +144,7 @@ export class Room implements UiPort {
         const boards = this.deps.boards;
         if (!boards) return { ok: false, reason: "path", message: "Boards aren't available in this session." };
         const out = await boards.write(boardNameOf(rel)!, content, expected, opts?.boardId ? { id: opts.boardId } : {});
-        return out.ok ? { ok: true, before: out.before } : { ok: false, reason: out.reason === "conflict" ? "conflict" : "io", message: out.message, ...(out.disk !== undefined ? { disk: out.disk } : {}) };
+        return out.ok ? { ok: true, before: out.before, ...(out.content !== content ? { content: out.content } : {}) } : { ok: false, reason: out.reason === "conflict" ? "conflict" : "io", message: out.message, ...(out.disk !== undefined ? { disk: out.disk } : {}) };
       },
     });
     this.wheel.pendingNotice = pendingNotice;
