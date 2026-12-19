@@ -244,3 +244,44 @@ describe("review r1 f4/f5: the canvas's changes and its files", () => {
     expect(out.elements[0]!.id).toBe("i");
   });
 });
+
+describe("review r2: the merge", () => {
+  const sc = (els: SketchElement[]) => serializeScene({ ...emptyScene(), elements: els });
+  const ids = (json: string) => parseScene(json).elements.map((e) => e.id);
+  const r = (id: string, extra: Partial<SketchElement> = {}) => shapeElement("rectangle", id, 0, 0, 10, 10, extra);
+
+  it("f2: Excalidraw's normalising of an element I didn't touch never overwrites someone else's edit", async () => {
+    const { mergeScenes } = await import("../src/shared/sketch");
+    const box = r("box", { boundElements: null });
+    const label = { ...textElement("box-label", 0, 0, "Old"), containerId: "box" };
+    const base = sc([box, label]);
+    // The agent relabels and moves it meanwhile.
+    const disk = sc([{ ...box, x: 300, version: 2 }, { ...label, text: "New", originalText: "New", version: 2 }]);
+    // My canvas has them as Excalidraw normalised them (untouched by me), plus my own new element.
+    const mine = sc([{ ...box, boundElements: [], index: "a0", version: 1, versionNonce: 99, updated: 5, frameId: null, link: null, customData: undefined } as SketchElement, { ...label, width: 77, height: 30, x: 4, y: 9, index: "a1", baseline: 18 } as SketchElement, r("mine", { y: 100 })]);
+    const out = parseScene(mergeScenes(base, disk, mine)).elements;
+    expect(out.find((e) => e.id === "box")!.x).toBe(300);
+    expect(out.find((e) => e.id === "box-label")!.text).toBe("New");
+    expect(out.some((e) => e.id === "mine")).toBe(true);
+  });
+
+  it("f7: my reordering survives a concurrent save, and their additions stay", async () => {
+    const { mergeScenes } = await import("../src/shared/sketch");
+    const A = r("A");
+    const B = r("B");
+    const C = r("C");
+    expect(ids(mergeScenes(sc([A, B]), sc([A, B, C]), sc([B, A])))).toEqual(["B", "A", "C"]);
+    // Not reordered by me: their order wins (they moved C to the back).
+    expect(ids(mergeScenes(sc([A, B, C]), sc([C, A, B]), sc([A, B, C, r("D")])))).toEqual(["C", "A", "B", "D"]);
+    // Their addition stays above what it was above on disk (A and B).
+    expect(ids(mergeScenes(sc([A, B, C]), sc([A, B, r("X"), C]), sc([C, B, A])))).toEqual(["C", "B", "A", "X"]);
+  });
+
+  it("f3: only the image files the scene's images use are kept", async () => {
+    const { canvasScene } = await import("../src/shared/sketch");
+    const img = { ...r("i"), type: "image", fileId: "f1" };
+    const files = { f1: { id: "f1", dataURL: "data:a" }, f2: { id: "f2", dataURL: "data:b" } };
+    expect(Object.keys(parseScene(canvasScene(serializeScene(emptyScene()), [img], files)).files)).toEqual(["f1"]);
+    expect(parseScene(canvasScene(serializeScene(emptyScene()), [r("x")], files)).files).toEqual({});
+  });
+});

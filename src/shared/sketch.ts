@@ -72,7 +72,6 @@ export function live(elements: readonly SketchElement[]): SketchElement[] {
   return elements.filter((e) => !e.isDeleted);
 }
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
  * A save made from `base` onto a scene that changed meanwhile (`disk`): per element, the last
@@ -85,18 +84,42 @@ export function mergeScenes(base: string, disk: string, mine: string): string {
   const m = parseScene(mine);
   const baseById = new Map(b.elements.map((e) => [e.id, e]));
   const mineIds = new Set(m.elements.map((e) => e.id));
+  // Elements: theirs, minus what I removed since base, with what I changed or added since base.
   const out = d.elements.filter((e) => !(baseById.has(e.id) && !mineIds.has(e.id)));
   const index = new Map(out.map((e, i) => [e.id, i]));
   for (const e of m.elements) {
-    const before = baseById.get(e.id);
-    if (before && same(before, e)) continue;
+    if (sameElement(baseById.get(e.id), e)) continue;
     const at = index.get(e.id);
     if (at === undefined) {
       index.set(e.id, out.length);
       out.push(e);
     } else out[at] = e;
   }
-  return serializeScene({ ...d, appState: m.appState, files: { ...d.files, ...m.files }, elements: out });
+  const elements = reordered(b.elements, m.elements) ? mineOrder(out, d.elements, m.elements) : out;
+  return serializeScene({ ...d, appState: m.appState, files: { ...d.files, ...m.files }, elements });
+}
+
+/** I changed the stacking order since base: the elements we both have aren't in base's relative order any more. */
+function reordered(base: readonly SketchElement[], mine: readonly SketchElement[]): boolean {
+  const inBase = new Map(base.map((e, i) => [e.id, i]));
+  const order = mine.filter((e) => inBase.has(e.id)).map((e) => inBase.get(e.id)!);
+  return order.some((v, i) => i > 0 && v < order[i - 1]!);
+}
+
+/** `out`'s elements in my order; theirs I don't have (added meanwhile) above everything they were above on disk. */
+function mineOrder(out: readonly SketchElement[], disk: readonly SketchElement[], mine: readonly SketchElement[]): SketchElement[] {
+  const byId = new Map(out.map((e) => [e.id, e]));
+  const result: string[] = mine.filter((e) => byId.has(e.id)).map((e) => e.id);
+  const placed = new Set(result);
+  for (const [i, e] of disk.entries()) {
+    if (!byId.has(e.id) || placed.has(e.id)) continue;
+    // Above everything it was above on disk (its stacking kept), else at the bottom.
+    let after = -1;
+    for (let j = i - 1; j >= 0; j--) after = Math.max(after, result.indexOf(disk[j]!.id));
+    result.splice(after + 1, 0, e.id);
+    placed.add(e.id);
+  }
+  return result.map((id) => byId.get(id)!);
 }
 
 // ---------- building elements ----------
@@ -346,7 +369,7 @@ export function sceneClashes(base: string, disk: string, mine: string): string[]
   const b = new Set(parseScene(base).elements.map((e) => e.id));
   const d = new Map(parseScene(disk).elements.map((e) => [e.id, e]));
   return parseScene(mine)
-    .elements.filter((e) => !b.has(e.id) && d.has(e.id) && !same(d.get(e.id), e))
+    .elements.filter((e) => !b.has(e.id) && d.has(e.id) && !sameElement(d.get(e.id), e))
     .map((e) => e.id);
 }
 
@@ -355,38 +378,55 @@ const BOOKKEEPING = new Set(["version", "versionNonce", "updated", "seed", "inde
 /** A bound text's size and position follow its container and the font's measuring. */
 const MEASURED = new Set(["width", "height", "x", "y", "baseline"]);
 
+/** Empty in every spelling Excalidraw uses for "nothing": undefined, null, [], {}, false, "". */
+function empty(v: unknown): boolean {
+  return v === undefined || v === null || v === false || v === "" || (Array.isArray(v) && v.length === 0) || (typeof v === "object" && v !== null && !Array.isArray(v) && Object.keys(v).length === 0);
+}
+
 function canonical(v: unknown): unknown {
   if (typeof v === "number") return Math.round(v * 100) / 100;
   if (Array.isArray(v)) return v.map(canonical);
   if (v && typeof v === "object") {
     const o = v as Record<string, unknown>;
-    return Object.fromEntries(Object.keys(o).sort().map((k) => [k, canonical(o[k])]));
+    return Object.fromEntries(
+      Object.keys(o)
+        .filter((k) => !empty(o[k]))
+        .sort()
+        .map((k) => [k, canonical(o[k])]),
+    );
   }
   return v;
 }
 
 /**
- * What a scene shows, in order — every persistent property of every element, not
- * Excalidraw's bookkeeping (versions, nonces, timestamps, seeds, fractional indexes) nor a
- * bound text's measured size: two scenes with the same signature are the same drawing.
+ * An element as what it shows — the one normaliser for change detection, merging and
+ * clashes: every persistent property, not Excalidraw's bookkeeping (versions, nonces,
+ * timestamps, seeds, fractional indexes), not a bound text's measured size and position,
+ * with "nothing" spelled one way (null, [], missing, false alike) and bound elements sorted.
  */
+export function elementKey(e: SketchElement): string {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(e)) {
+    if (BOOKKEEPING.has(k)) continue;
+    if (e.type === "text" && (k === "width" || k === "height" || k === "baseline" || (e.containerId && MEASURED.has(k)))) continue;
+    out[k] = k === "boundElements" && Array.isArray(v) ? [...v].map((b) => ({ id: b.id, type: b.type })).sort((a, b) => String(a.id).localeCompare(String(b.id))) : v;
+  }
+  return JSON.stringify(canonical(out));
+}
+
+/** What a scene shows, in order: two scenes with the same signature are the same drawing. */
 export function sceneSignature(elements: readonly SketchElement[]): string {
-  return JSON.stringify(
-    elements
-      .filter((e) => !e.isDeleted)
-      .map((e) => {
-        const out: Record<string, unknown> = {};
-        for (const [k, v] of Object.entries(e)) {
-          if (BOOKKEEPING.has(k)) continue;
-          if (e.type === "text" && (k === "width" || k === "height" || k === "baseline" || (e.containerId && MEASURED.has(k)))) continue;
-          out[k] = k === "boundElements" && Array.isArray(v) ? [...v].sort((a, b) => String(a.id).localeCompare(String(b.id))) : v;
-        }
-        return canonical(out);
-      }),
-  );
+  return JSON.stringify(elements.filter((e) => !e.isDeleted).map(elementKey));
+}
+
+/** Two copies of an element show the same thing. */
+export function sameElement(a: SketchElement | undefined, b: SketchElement | undefined): boolean {
+  return !!a && !!b && elementKey(a) === elementKey(b);
 }
 
 /** The canvas's elements and image files as a board's content (the rest of the scene as before). */
 export function canvasScene(base: string, elements: readonly SketchElement[], files: Record<string, unknown>): string {
-  return serializeScene({ ...parseScene(base), elements: elements.map((e) => ({ ...e })), files: { ...files } });
+  // Only the files its images use (the canvas may still hold another board's).
+  const used = new Set(elements.filter((e) => !e.isDeleted && typeof e.fileId === "string").map((e) => e.fileId as string));
+  return serializeScene({ ...parseScene(base), elements: elements.map((e) => ({ ...e })), files: Object.fromEntries(Object.entries(files).filter(([id]) => used.has(id))) });
 }
