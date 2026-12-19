@@ -372,3 +372,38 @@ test("AT-12: read_board gives a sketch as text (ids, labels, positions, sizes, t
   expect(after.text).toBe((await boardsApi(page, "plan")).content);
   expect(after.image).toBe("NO IMAGE");
 });
+
+const editRow = (page: Page, title: string) => page.locator("#changes-list .edit-row").filter({ hasText: title });
+
+// AT-13: rewinding shows a board as it was (Sketch and Notes), live shows it now.
+test("AT-13: rewinding to a board chapter's start shows the board as it was; going live shows it now", async ({ page }) => {
+  await idleSession(page, "boards-at13");
+  await createBoard(page, "s", "sketch");
+  await createBoard(page, "n", "notes");
+  await page.locator("#follow-btn").click();
+  await expect(page.locator("#follow-btn")).toHaveAttribute("aria-pressed", "true");
+  await turn(page, "draw boxes A B C on board s");
+  await turn(page, "draw boxes D E F on board s");
+  await turn(page, "write the plan on board n");
+  await turn(page, "rewrite the plan on board n");
+  await page.locator('.rail-btn[data-pane="changes"]').click();
+  const shapes = async () => (await sketchElements(page)).filter((e) => e.type === "rectangle").length;
+  // The sketch's second chapter, from its start: 3 elements.
+  await editRow(page, "Boxes D E F").click();
+  await expect(page.locator("#behind-chip")).toBeVisible();
+  await expect(page.locator("#fh-path")).toHaveText("board:s");
+  await expect.poll(shapes, { timeout: 15_000 }).toBe(3);
+  // The note's second chapter, from its start: version 1.
+  await editRow(page, "Plan, version two").click();
+  await expect(page.locator("#fh-path")).toHaveText("board:n");
+  await expect.poll(() => editorText(page)).toContain("# Login plan\n");
+  expect(await editorText(page)).not.toContain("v2");
+  await expect(page.getByTestId("pp-notes-preview").locator("li")).toHaveCount(3);
+  // Live: the latest of each.
+  await page.locator("#behind-chip").click();
+  await expect(page.locator("#behind-chip")).toBeHidden();
+  await expect.poll(() => editorText(page)).toContain("# Login plan v2");
+  await openBoards(page);
+  await boardRow(page, "s").locator(".bd-open").click();
+  await expect.poll(shapes, { timeout: 15_000 }).toBe(6);
+});
