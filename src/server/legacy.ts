@@ -1,20 +1,32 @@
 /**
- * Pairspective was called PairPilot: what users already have keeps working — the old
- * PAIRPILOT_* environment variables, and ~/.pairpilot (settings, config, stored sessions).
+ * Kaksin was called Pairspective, and before that PairPilot: what users already have keeps
+ * working — the old PAIRSPECTIVE_* and PAIRPILOT_* environment variables, and ~/.pairspective
+ * and ~/.pairpilot (settings, config, stored sessions).
  */
 import fs from "node:fs/promises";
 import path from "node:path";
 
-const OLD_PREFIX = "PAIRPILOT_";
-const NEW_PREFIX = "PAIRSPECTIVE_";
+/** The old prefixes, newest first (the newer one wins when both are set). */
+const OLD_PREFIXES = ["PAIRSPECTIVE_", "PAIRPILOT_"];
+const NEW_PREFIX = "KAKSIN_";
 
-/** Each PAIRPILOT_X becomes PAIRSPECTIVE_X too, unless that is set. */
+/** Each PAIRSPECTIVE_X (else PAIRPILOT_X) becomes KAKSIN_X too, unless that is set. */
 export function aliasLegacyEnv(env: Record<string, string | undefined> = process.env): void {
-  for (const [key, value] of Object.entries(env)) {
-    if (!key.startsWith(OLD_PREFIX) || value === undefined) continue;
-    const renamed = NEW_PREFIX + key.slice(OLD_PREFIX.length);
-    if (env[renamed] === undefined) env[renamed] = value;
+  for (const old of OLD_PREFIXES) {
+    for (const [key, value] of Object.entries(env)) {
+      if (!key.startsWith(old) || value === undefined) continue;
+      const renamed = NEW_PREFIX + key.slice(old.length);
+      if (env[renamed] === undefined) env[renamed] = value;
+    }
   }
+}
+
+/** The old config folders, newest first. */
+export const LEGACY_CONFIG_DIRS = [".pairspective", ".pairpilot"];
+
+/** {@link migrateLegacyConfig} from each old folder, newest first: what a newer one had isn't replaced by an older one's. */
+export async function migrateLegacyConfigs(newDir: string, oldDirs: readonly string[]): Promise<void> {
+  for (const old of oldDirs) await migrateLegacyConfig(newDir, old);
 }
 
 const exists = (p: string) => fs.stat(p).then(() => true, () => false);

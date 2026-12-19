@@ -25,11 +25,11 @@ afterAll(async () => {
 });
 
 const get = async (p: string) => {
-  const res = await fetch(`${app.url}${p}`, { headers: { "x-pairspective-token": app.token } });
+  const res = await fetch(`${app.url}${p}`, { headers: { "x-kaksin-token": app.token } });
   return { status: res.status, body: (await res.json()) as any };
 };
 const post = async (p: string, body: unknown) => {
-  const res = await fetch(`${app.url}${p}`, { method: "POST", headers: { "x-pairspective-token": app.token, "content-type": "application/json" }, body: JSON.stringify(body) });
+  const res = await fetch(`${app.url}${p}`, { method: "POST", headers: { "x-kaksin-token": app.token, "content-type": "application/json" }, body: JSON.stringify(body) });
   return { status: res.status, body: (await res.json()) as any };
 };
 
@@ -42,7 +42,7 @@ describe("/api/fs", () => {
     const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
     execFileSync("git", ["commit", "-q", "--allow-empty", "-m", "first"], { cwd: path.join(ROOT, "proj"), env });
     const d = await get(`/api/fs/worktree?path=${encodeURIComponent(path.join(ROOT, "proj"))}&task=${encodeURIComponent("Add a test")}`);
-    expect(d.body).toMatchObject({ branch: "pairspective/add-a-test", path: path.join(ROOT, "proj.worktrees", "pairspective-add-a-test") });
+    expect(d.body).toMatchObject({ branch: "kaksin/add-a-test", path: path.join(ROOT, "proj.worktrees", "kaksin-add-a-test") });
   });
 
   it("errors come back as 400 with the reason; no path lists the last used folder's parent, else home", async () => {

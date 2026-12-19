@@ -4,7 +4,7 @@ import { TOOL_DESCRIPTIONS } from "./systemPrompt";
 import { CUSTOM_TOOLS } from "./gating";
 
 /**
- * Pairspective's seven driver tools, described once for every backend: the name, what the
+ * Kaksin's seven driver tools, described once for every backend: the name, what the
  * model is told, the parameters (a zod shape), and the ToolHost call that implements
  * it. Each adapter only wraps these in its SDK's tool type; the handler blocks until
  * the ToolHost returns (pacing, interruptions and the rewind hold live there).
@@ -95,7 +95,7 @@ export const CUSTOM_TOOL_SPECS: readonly CustomToolSpec[] = [
   },
 ];
 
-/** The read-only tools Pairspective implements itself (for SDKs without built-in file tools). */
+/** The read-only tools Kaksin implements itself (for SDKs without built-in file tools). */
 export const READ_TOOL_SPECS = {
   view: {
     description: "Read a workspace file (numbered lines; optionally a line range) or list a directory. Read-only.",

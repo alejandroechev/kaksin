@@ -13,9 +13,9 @@ const WS_ROOT = path.resolve(".test-workspaces/e2e");
 const SHOTS = path.resolve("docs/screenshots");
 
 type View = { behind: boolean; position: number; live: number; paused: boolean; chapters: Array<{ t: number; n: number; card: { title: string } }> };
-type Hooks = { __pairspective: { editorText(): string; view(): View; changes(): Array<{ kind: string; start: number }> } };
-const editorText = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__pairspective.editorText());
-const playerView = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__pairspective.view());
+type Hooks = { __kaksin: { editorText(): string; view(): View; changes(): Array<{ kind: string; start: number }> } };
+const editorText = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__kaksin.editorText());
+const playerView = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__kaksin.view());
 const spoken = (page: Page) => page.evaluate(() => (window as unknown as { __speech: { spoken: string[] } }).__speech.spoken);
 const utterances = (page: Page) => page.evaluate(() => (window as unknown as { __speech: { utterances: Array<{ text: string; voice: string | null; rate: number }> } }).__speech.utterances);
 const readDisk = (file: string) => fs.readFile(file, "utf8").catch(() => null);
@@ -502,7 +502,7 @@ test("voices: Premium and Enhanced first, a voice lab to compare them, and the c
 test("every utterance uses the chosen voice: before the voice list has loaded, live, and replayed after a rewind", async ({ page }) => {
   const ws = await freshWorkspace("voice-replay");
   // The voice was chosen earlier; this browser reports its voices only after a moment.
-  await page.addInitScript(() => localStorage.setItem("pairspective.voice", "Daniel"));
+  await page.addInitScript(() => localStorage.setItem("kaksin.voice", "Daniel"));
   await page.addInitScript(installSpeechMocks, { msPerChar: 8, voicesAfterMs: 1500 });
   await page.goto("/");
   await expect(page.locator("#home:visible, #start-screen:visible").first()).toBeVisible();
@@ -549,7 +549,7 @@ test("the Settings panel is global (live in other tabs, kept by the server); Fol
   await expect(other.locator("#follow-btn")).toHaveAttribute("aria-pressed", "true");
   await expect(other.locator("#follow-scroll-btn")).toHaveAttribute("aria-pressed", "true");
   await expect(other.locator('#change-bar .seg-btn[data-view="marks"]')).toHaveAttribute("aria-pressed", "true");
-  const saved = (await (await page.request.get("/api/settings", { headers: { "x-pairspective-token": E2E_TOKEN } })).json()) as Record<string, unknown>;
+  const saved = (await (await page.request.get("/api/settings", { headers: { "x-kaksin-token": E2E_TOKEN } })).json()) as Record<string, unknown>;
   for (const k of ["followFile", "followScroll", "pane", "changeView", "baseline", "rate"]) expect(saved).not.toHaveProperty(k);
   await other.locator('.rail-btn[data-pane="changes"]').click();
   await expect(page.locator("#pane")).toHaveAttribute("data-pane", "settings");
@@ -799,7 +799,7 @@ test("the command time limit (Settings): saved globally, and a command past it i
   await page.locator("#cmd-timeout").blur();
   // Clamped to the 10 s minimum, and global.
   await expect(page.locator("#cmd-timeout")).toHaveValue("10");
-  await expect.poll(async () => ((await (await request.get("/api/settings", { headers: { "x-pairspective-token": E2E_TOKEN } })).json()) as { commandTimeoutSec?: number }).commandTimeoutSec).toBe(10);
+  await expect.poll(async () => ((await (await request.get("/api/settings", { headers: { "x-kaksin-token": E2E_TOKEN } })).json()) as { commandTimeoutSec?: number }).commandTimeoutSec).toBe(10);
   await send(page, 'run node -e "setTimeout(() => {}, 30000)"');
   await page.locator('.rail-btn[data-pane="tools"]').click();
   await expect(page.locator('.tool-call[data-tool="run_command"]').last()).toHaveAttribute("title", /TIMED OUT after 10 s \(the navigator's command time limit\)/, { timeout: 40_000 });

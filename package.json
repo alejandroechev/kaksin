@@ -1,7 +1,7 @@
 {
-  "name": "pairspective",
+  "name": "kaksin",
   "version": "1.0.0",
-  "description": "Pairspective: pair programming where an AI (any LLM API or local model, GitHub Copilot, the Claude Agent SDK or the OpenAI Agents SDK) drives at human pace, narrating out loud, while you navigate — with a DVR to rewind what you missed.",
+  "description": "Kaksin: pair programming where an AI (any LLM API or local model, GitHub Copilot, the Claude Agent SDK or the OpenAI Agents SDK) drives at human pace, narrating out loud, while you navigate — with a DVR to rewind what you missed.",
   "keywords": [
     "pair-programming",
     "ai",
@@ -71,7 +71,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/alejandroechev/pairspective.git"
+    "url": "https://github.com/alejandroechev/kaksin.git"
   },
-  "homepage": "https://alejandroechev.github.io/pairspective/"
+  "homepage": "https://alejandroechev.github.io/kaksin/"
 }

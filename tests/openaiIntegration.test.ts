@@ -59,7 +59,7 @@ describe.each(providers)("OpenAI Agents SDK against a fake server — $name", ({
     // Parallel tool calls are off; the shared system prompt went out.
     const body = fake.mainRequests()[0]!.body;
     expect(body.parallel_tool_calls).toBe(false);
-    expect(JSON.stringify(body)).toContain("You are Pairspective, the DRIVER");
+    expect(JSON.stringify(body)).toContain("You are Kaksin, the DRIVER");
     expect(h.transcript.some((t) => t.role === "note" && t.text === "Done: add.js adds two numbers.")).toBe(true);
     expect(h.transcript.some((t) => t.role === "tool" && t.text === "🔍 view add.js")).toBe(true);
     await h.session.dispose();

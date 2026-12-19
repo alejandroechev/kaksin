@@ -16,9 +16,9 @@ async function freshWorkspace(name: string): Promise<string> {
   return dir;
 }
 
-type Hooks = { __pairspective: { editorText(): string; view(): { behind: boolean; position: number; live: number; paused: boolean; chapters: Array<{ t: number; n: number }> } } };
-const editorText = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__pairspective.editorText());
-const playerView = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__pairspective.view());
+type Hooks = { __kaksin: { editorText(): string; view(): { behind: boolean; position: number; live: number; paused: boolean; chapters: Array<{ t: number; n: number }> } } };
+const editorText = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__kaksin.editorText());
+const playerView = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__kaksin.view());
 const readDisk = (file: string) => fs.readFile(file, "utf8").catch(() => null);
 const fakeLog = async (page: Page) => (await (await page.request.get("/api/fake/log")).json()) as { received: string[]; log: string[] };
 const spoken = (page: Page) => page.evaluate(() => (window as unknown as { __speech: { spoken: string[] } }).__speech.spoken);

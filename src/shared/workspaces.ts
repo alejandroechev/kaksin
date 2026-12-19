@@ -43,14 +43,14 @@ export function slugify(text: string, max = 40): string {
   return cut || "session";
 }
 
-/** `pairspective/<slug of the task>`, with -2, -3… until `taken` says no. */
+/** `kaksin/<slug of the task>`, with -2, -3… until `taken` says no. */
 export function suggestBranch(task: string, taken: (branch: string) => boolean): string {
-  const base = `pairspective/${slugify(task)}`;
+  const base = `kaksin/${slugify(task)}`;
   if (!taken(base)) return base;
   for (let i = 2; ; i++) if (!taken(`${base}-${i}`)) return `${base}-${i}`;
 }
 
-/** A branch as one folder name: pairspective/x → pairspective-x. */
+/** A branch as one folder name: kaksin/x → kaksin-x. */
 export function branchSlug(branch: string): string {
   return branch.replace(/[\\/]+/g, "-").replace(/^[.-]+/, "") || "worktree";
 }

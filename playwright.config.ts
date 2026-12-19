@@ -33,20 +33,20 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 60_000,
       env: {
-        PAIRSPECTIVE_AGENT: "fake",
-        PAIRSPECTIVE_NO_OPEN: "1",
-        PAIRSPECTIVE_PORT: String(PORT),
-        PAIRSPECTIVE_WORKSPACE_ROOT: ".test-workspaces/e2e-root",
-        // Never the user's ~/.pairspective.
-        PAIRSPECTIVE_CONFIG_DIR: ".test-workspaces/e2e-config",
-        PAIRSPECTIVE_SKIP_COPILOT_DETECT: "1",
-        PAIRSPECTIVE_DETECT_LOCAL: "0",
+        KAKSIN_AGENT: "fake",
+        KAKSIN_NO_OPEN: "1",
+        KAKSIN_PORT: String(PORT),
+        KAKSIN_WORKSPACE_ROOT: ".test-workspaces/e2e-root",
+        // Never the user's ~/.kaksin.
+        KAKSIN_CONFIG_DIR: ".test-workspaces/e2e-config",
+        KAKSIN_SKIP_COPILOT_DETECT: "1",
+        KAKSIN_DETECT_LOCAL: "0",
         // Each test leaves a session behind (some waiting for an answer): don't hit the limit.
-        PAIRSPECTIVE_MAX_RUNNING: "50",
+        KAKSIN_MAX_RUNNING: "50",
         // A driving tab that closes gets the wheel handed back for it after this long.
-        PAIRSPECTIVE_WHEEL_GRACE_MS: "3000",
+        KAKSIN_WHEEL_GRACE_MS: "3000",
         // The specs reset the (global) settings before each test through the local API.
-        PAIRSPECTIVE_TOKEN: E2E_TOKEN,
+        KAKSIN_TOKEN: E2E_TOKEN,
         // The test folders are inside this project's repository: git mustn't look above them.
         GIT_CEILING_DIRECTORIES: `${process.cwd()}/.test-workspaces`,
       },

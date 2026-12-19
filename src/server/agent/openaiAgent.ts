@@ -235,7 +235,7 @@ export function createOpenAIAgentFactory(cfg: OpenAIConfig, deps: { sdk?: Agents
         read("grep", (a) => grepFiles(ws, a)),
       ];
       const agent = new sdk.Agent({
-        name: "Pairspective driver",
+        name: "Kaksin driver",
         instructions: driverSystemPrompt(),
         model: llm,
         tools,

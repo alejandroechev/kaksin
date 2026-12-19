@@ -23,7 +23,7 @@ export interface ClaudeConfig {
 }
 
 /**
- * How long one of Pairspective's tool calls may take before the CLI gives up on it. A call
+ * How long one of Kaksin's tool calls may take before the CLI gives up on it. A call
  * blocks while the navigator is paused, rewound or answering ask_navigator, so the bound
  * is long: 24 hours (the MCP tool timeout, and the hook timeout for gated reads).
  * Past it, the CLI fails the call; a read whose hook times out is not executed.
@@ -84,7 +84,7 @@ export function claudeEnv(cfg: ClaudeConfig, base: Record<string, string | undef
   env.MCP_TOOL_TIMEOUT = String(CLAUDE_TOOL_TIMEOUT_MS);
   env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
   env.DISABLE_AUTOUPDATER = "1";
-  env.CLAUDE_AGENT_SDK_CLIENT_APP = "pairspective/1.0.0";
+  env.CLAUDE_AGENT_SDK_CLIENT_APP = "kaksin/1.0.0";
   return { ...env, ...(cfg.extraEnv ?? {}) };
 }
 
@@ -176,7 +176,7 @@ class ClaudeAgent implements DriverAgent {
       }
     } else if (m.type === "system" && m.subtype === "init") {
       const ours = (m.mcp_servers ?? []).find((s: any) => s.name === CLAUDE_MCP_SERVER);
-      if (ours && ours.status !== "connected" && ours.status !== "pending") this.hooks.onError(`Pairspective's tool server (${CLAUDE_MCP_SERVER}) is ${ours.status}.`);
+      if (ours && ours.status !== "connected" && ours.status !== "pending") this.hooks.onError(`Kaksin's tool server (${CLAUDE_MCP_SERVER}) is ${ours.status}.`);
     } else if (m.type === "result") {
       // A read whose result never came back (denied, timed out) stops holding rewinds.
       this.hooks.tools.endReads();
@@ -312,7 +312,7 @@ export function createClaudeAgentFactory(cfg: ClaudeConfig, deps: { sdk?: Claude
           // Approved at live by the pre-tool-use hook (the shell, web, MCP tools, sub-agents).
           const k = kindOf(toolName);
           if (k === "shell" || k === "external") return { behavior: "allow", updatedInput: input };
-          return { behavior: "deny", message: `${toolName} is not available in a Pairspective session.` };
+          return { behavior: "deny", message: `${toolName} is not available in a Kaksin session.` };
         },
         hooks: {
           // A read starts only at live and holds rewinds until its result is handed back, at live.
@@ -340,7 +340,7 @@ export function createClaudeAgentFactory(cfg: ClaudeConfig, deps: { sdk?: Claude
           PostToolUseFailure: [{ timeout, hooks: [async (input: any) => postTool(input.tool_name, input.tool_use_id, `ERROR: ${input.error ?? "failed"}`)] }],
         },
         env: claudeEnv(cfg),
-        ...(process.env.PAIRSPECTIVE_DEBUG_CLAUDE ? { stderr: (d: string) => process.stderr.write(`[claude] ${d}`) } : {}),
+        ...(process.env.KAKSIN_DEBUG_CLAUDE ? { stderr: (d: string) => process.stderr.write(`[claude] ${d}`) } : {}),
       };
       async function postTool(name: string, id: string, response: unknown): Promise<Record<string, never>> {
         const k = kindOf(name);

@@ -29,7 +29,7 @@ describe("the driver can't change files with run_command", () => {
     expect(backendToolsRule("bash", "edit")).toContain("`git mv`");
   });
 
-  it("only view, glob and grep are built in, beside Pairspective's own tools", () => {
+  it("only view, glob and grep are built in, beside Kaksin's own tools", () => {
     expect([...READ_ONLY_BUILTINS]).toEqual(["view", "glob", "grep"]);
     expect([...CUSTOM_TOOLS].sort()).toEqual(["ask_navigator", "delete_file", "replace_code", "run_command", "say", "show_file", "type_code"]);
   });
@@ -75,7 +75,7 @@ describe("built-in reads wait for live", () => {
     expect(g.calls()).toBe(0);
   });
 
-  it("pre-tool-use: a built-in read waits for the gate; Pairspective's tools pass; others are denied", async () => {
+  it("pre-tool-use: a built-in read waits for the gate; Kaksin's tools pass; others are denied", async () => {
     const yes = gate("approved");
     expect(await preToolUseDecision("view", yes.fn)).toEqual({ permissionDecision: "allow" });
     expect(yes.calls()).toBe(1);

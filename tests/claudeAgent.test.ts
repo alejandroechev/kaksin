@@ -126,7 +126,7 @@ describe("Claude Agent SDK backend: resume", () => {
 });
 
 describe("Claude Agent SDK backend: what the session may use", () => {
-  it("Read/Glob/Grep and the backend's own tools Pairspective routes built in, Pairspective's tools from the in-process MCP server, the rest disallowed", async () => {
+  it("Read/Glob/Grep and the backend's own tools Kaksin routes built in, Kaksin's tools from the in-process MCP server, the rest disallowed", async () => {
     const { options } = await start();
     expect(options.tools).toEqual(["Read", "Glob", "Grep", "Bash", "Edit", "Write", "MultiEdit", "WebFetch", "WebSearch", "Task", "Agent"]);
     expect(options.allowedTools).toEqual(["say", "type_code", "replace_code", "delete_file", "show_file", "run_command", "ask_navigator"].map((t) => `mcp__pairpilot__${t}`));
@@ -137,7 +137,7 @@ describe("Claude Agent SDK backend: what the session may use", () => {
     expect(options.strictMcpConfig).toBe(true);
     expect(options.cwd).toBe(WS);
     expect(options.model).toBe("claude-sonnet-5-5");
-    expect(options.systemPrompt).toContain("You are Pairspective, the DRIVER");
+    expect(options.systemPrompt).toContain("You are Kaksin, the DRIVER");
     expect(options.systemPrompt).toContain("Read, Glob and Grep");
     expect(options.mcpServers.pairpilot.tools.map((t: any) => t.name)).toEqual(["say", "type_code", "replace_code", "delete_file", "show_file", "run_command", "ask_navigator"]);
   });
@@ -239,7 +239,7 @@ describe("Claude Agent SDK backend: turns", () => {
     expect(f.closed()).toBe(true);
   });
 
-  it("reports a Pairspective MCP server that failed to connect", async () => {
+  it("reports a Kaksin MCP server that failed to connect", async () => {
     const { f, agent, log } = await start();
     await agent.send("go");
     f.emit({ type: "system", subtype: "init", mcp_servers: [{ name: "pairpilot", status: "failed" }] });

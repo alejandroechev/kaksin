@@ -140,7 +140,7 @@ test("keyboard only: panes, follow toggles, marks and baseline, mute, chips, foc
   await expect(page.locator("#follow-btn")).toHaveAttribute("aria-pressed", "false");
   await page.keyboard.press("Alt+KeyJ");
   await expect(page.locator("#follow-btn")).toHaveAttribute("title", /\(⌥J\)$/);
-  const saved = (await (await page.request.get("/api/settings", { headers: { "x-pairspective-token": E2E_TOKEN } })).json()) as { shortcuts?: unknown };
+  const saved = (await (await page.request.get("/api/settings", { headers: { "x-kaksin-token": E2E_TOKEN } })).json()) as { shortcuts?: unknown };
   expect(saved.shortcuts).toEqual({ followFile: { code: "KeyJ", alt: true } });
   // A combo in use moves: ⌥L to Follow scroll unbinds Live.
   await page.locator('.sc-row[data-action="followScroll"] .sc-change').click();

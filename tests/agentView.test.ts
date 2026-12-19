@@ -17,7 +17,7 @@ const prov = (id: ProviderStatus["id"], ready: boolean, extra: Partial<ProviderS
 const state = (current: AgentSetupState["current"], firstRun = false): AgentSetupState => ({
   current,
   firstRun,
-  configPath: "~/.pairspective/config.json",
+  configPath: "~/.kaksin/config.json",
   options: [
     { kind: "api", label: "LLM API", ready: true, providers: [prov("anthropic", false), prov("openai", false), prov("ollama", true)] },
     { kind: "copilot", label: "GitHub Copilot", ready: false, providers: [prov("github", false)] },

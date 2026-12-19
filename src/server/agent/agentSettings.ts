@@ -23,7 +23,7 @@ import { providerReadiness, type Detection } from "./detect";
 
 export type ProviderSettings = Partial<Record<ProviderFieldKey, string>>;
 
-/** ~/.pairspective/config.json. `apiKey` is present only for providers whose key the navigator chose to remember. */
+/** ~/.kaksin/config.json. `apiKey` is present only for providers whose key the navigator chose to remember. */
 export interface StoredConfig {
   agent?: AgentKind;
   provider?: ProviderId;
@@ -42,7 +42,7 @@ export interface ResolvedAgent {
 type Env = Record<string, string | undefined>;
 
 export function defaultConfigDir(env: Env = process.env): string {
-  return env.PAIRSPECTIVE_CONFIG_DIR ? path.resolve(env.PAIRSPECTIVE_CONFIG_DIR) : path.join(os.homedir(), ".pairspective");
+  return env.KAKSIN_CONFIG_DIR ? path.resolve(env.KAKSIN_CONFIG_DIR) : path.join(os.homedir(), ".kaksin");
 }
 
 /** The config file: directory 0700, file 0600 (it may hold API keys). */
@@ -101,9 +101,9 @@ export function envValue(provider: ProviderId, key: ProviderFieldKey, env: Env):
     case "azure.apiVersion":
       return pick("OPENAI_API_VERSION", "AZURE_OPENAI_API_VERSION");
     case "compatible.baseUrl":
-      return pick("PAIRSPECTIVE_BASE_URL");
+      return pick("KAKSIN_BASE_URL");
     case "compatible.apiKey":
-      return pick("PAIRSPECTIVE_API_KEY");
+      return pick("KAKSIN_API_KEY");
     case "gemini.apiKey":
       return pick("GEMINI_API_KEY", "GOOGLE_API_KEY");
     case "openrouter.apiKey":
@@ -117,27 +117,27 @@ export function envValue(provider: ProviderId, key: ProviderFieldKey, env: Env):
 
 /** LLM API providers that only need a key, in pre-selection order. */
 const API_KEY_PROVIDERS: ProviderId[] = ["anthropic", "openai", "gemini", "openrouter", "groq", "azure"];
-/** Providers PAIRSPECTIVE_BASE_URL applies to. */
+/** Providers KAKSIN_BASE_URL applies to. */
 const BASE_URL_PROVIDERS = new Set<ProviderId>(["anthropic", "openai", "compatible", "gemini", "ollama", "lmstudio", "openrouter", "groq"]);
 
 /** The provider the environment points at for `agent`. */
 function envProvider(agent: AgentKind, env: Env): ProviderId {
   if (agent === "claude") return env.CLAUDE_CODE_USE_BEDROCK === "1" ? "bedrock" : env.CLAUDE_CODE_USE_VERTEX === "1" ? "vertex" : "anthropic";
-  if (agent === "openai") return env.OPENAI_API_KEY ? "openai" : env.AZURE_OPENAI_ENDPOINT ? "azure" : env.PAIRSPECTIVE_BASE_URL ? "compatible" : "openai";
-  if (agent === "api") return API_KEY_PROVIDERS.find((p) => envValue(p, "apiKey", env)) ?? (env.AZURE_OPENAI_ENDPOINT ? "azure" : env.PAIRSPECTIVE_BASE_URL ? "compatible" : "ollama");
+  if (agent === "openai") return env.OPENAI_API_KEY ? "openai" : env.AZURE_OPENAI_ENDPOINT ? "azure" : env.KAKSIN_BASE_URL ? "compatible" : "openai";
+  if (agent === "api") return API_KEY_PROVIDERS.find((p) => envValue(p, "apiKey", env)) ?? (env.AZURE_OPENAI_ENDPOINT ? "azure" : env.KAKSIN_BASE_URL ? "compatible" : "ollama");
   return AGENT_PROVIDERS[agent][0]!;
 }
 
 /**
  * The driver choice: which SDK, which provider, which model, and each provider's
- * settings. Seeded from the environment (PAIRSPECTIVE_AGENT / _PROVIDER / _MODEL /
+ * settings. Seeded from the environment (KAKSIN_AGENT / _PROVIDER / _MODEL /
  * _BASE_URL override the saved choice at startup), changed from the start screen
- * (taking effect for the next session) and saved to ~/.pairspective/config.json.
+ * (taking effect for the next session) and saved to ~/.kaksin/config.json.
  * Keys come from, in order: one entered this run (memory), a remembered one (file), the env.
  */
 export class AgentSettings {
   private sessionKeys = new Map<ProviderId, string>();
-  /** Startup-only overrides from PAIRSPECTIVE_BASE_URL (not saved). */
+  /** Startup-only overrides from KAKSIN_BASE_URL (not saved). */
   private overrides = new Map<ProviderId, ProviderSettings>();
 
   private constructor(
@@ -151,17 +151,17 @@ export class AgentSettings {
   static async open(store: ConfigStore, env: Env = process.env): Promise<AgentSettings> {
     const stored = (await store.load()) ?? {};
     const hasFile = Object.keys(stored).length > 0;
-    const envAgent = isAgentKind(env.PAIRSPECTIVE_AGENT) ? env.PAIRSPECTIVE_AGENT : undefined;
+    const envAgent = isAgentKind(env.KAKSIN_AGENT) ? env.KAKSIN_AGENT : undefined;
     const agent: AgentKind = envAgent ?? (isAgentKind(stored.agent) ? stored.agent : "copilot");
-    const provider: ProviderId = isProviderFor(agent, env.PAIRSPECTIVE_PROVIDER)
-      ? env.PAIRSPECTIVE_PROVIDER
+    const provider: ProviderId = isProviderFor(agent, env.KAKSIN_PROVIDER)
+      ? env.KAKSIN_PROVIDER
       : agent === stored.agent && isProviderFor(agent, stored.provider)
         ? stored.provider
         : envProvider(agent, env);
-    const model = env.PAIRSPECTIVE_MODEL?.trim() || (agent === stored.agent ? (stored.model ?? "") : "");
+    const model = env.KAKSIN_MODEL?.trim() || (agent === stored.agent ? (stored.model ?? "") : "");
     // The scripted demo is a stand-in: while it's the saved choice, the start screen keeps offering the Agent step.
     const s = new AgentSettings(store, env, stored, { agent, provider, model }, !envAgent && (!hasFile || stored.agent === "fake"));
-    const base = env.PAIRSPECTIVE_BASE_URL?.trim();
+    const base = env.KAKSIN_BASE_URL?.trim();
     if (base && BASE_URL_PROVIDERS.has(provider)) s.overrides.set(provider, { baseUrl: base });
     return s;
   }

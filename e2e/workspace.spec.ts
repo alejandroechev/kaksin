@@ -106,8 +106,8 @@ test("a repository: Work in a new git worktree makes the branch and the worktree
   await page.locator("#workspace-input").fill(repo);
   await expect(page.locator("#ws-worktree")).toBeVisible();
   await page.locator("#ws-worktree-on").check();
-  const branch = "pairspective/build-fizzbuzz-in-javascript-and-run-it";
-  const wt = path.join(root, "app.worktrees", "pairspective-build-fizzbuzz-in-javascript-and-run-it");
+  const branch = "kaksin/build-fizzbuzz-in-javascript-and-run-it";
+  const wt = path.join(root, "app.worktrees", "kaksin-build-fizzbuzz-in-javascript-and-run-it");
   await expect(page.locator("#ws-branch")).toHaveValue(branch);
   await expect(page.locator("#ws-base")).toHaveValue("main");
   await expect(page.locator("#ws-wt-path")).toHaveValue(tilde(wt));
@@ -117,6 +117,6 @@ test("a repository: Work in a new git worktree makes the branch and the worktree
   expect(git(repo, "worktree", "list")).toContain(wt);
   await expect.poll(() => exists(path.join(wt, "fizzbuzz.js")), { timeout: 30_000 }).toBe(true);
   expect(await exists(path.join(repo, "fizzbuzz.js"))).toBe(false);
-  const sessions = (await (await request.get("/api/sessions", { headers: { "x-pairspective-token": E2E_TOKEN } })).json()) as Array<{ workspace: string; branch?: string }>;
+  const sessions = (await (await request.get("/api/sessions", { headers: { "x-kaksin-token": E2E_TOKEN } })).json()) as Array<{ workspace: string; branch?: string }>;
   expect(sessions.find((s) => s.workspace === wt)?.branch).toBe(branch);
 });

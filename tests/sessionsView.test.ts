@@ -5,8 +5,8 @@ import type { SessionSummary } from "../src/shared/sessions";
 const s = (id: string, over: Partial<SessionSummary> = {}): SessionSummary => ({
   id,
   title: `Session ${id}`,
-  workspace: `/home/me/PairspectiveWorkspace/${id}`,
-  workspaceLabel: `~/PairspectiveWorkspace/${id}`,
+  workspace: `/home/me/KaksinWorkspace/${id}`,
+  workspaceLabel: `~/KaksinWorkspace/${id}`,
   agentLabel: "LLM API · Ollama",
   model: "qwen2.5-coder",
   status: "idle",
@@ -29,7 +29,7 @@ describe("the sessions home", () => {
     expect(filterSessions(list, "copilot todo").map((x) => x.id)).toEqual(["b"]);
     expect(filterSessions(list, "BLOG").map((x) => x.id)).toEqual(["c"]);
     expect(filterSessions(list, "gpt-5.5").map((x) => x.id)).toEqual(["b"]);
-    expect(filterSessions([...list, s("d", { branch: "pairspective/add-a-test" })], "add-a-test").map((x) => x.id)).toEqual(["d"]);
+    expect(filterSessions([...list, s("d", { branch: "kaksin/add-a-test" })], "add-a-test").map((x) => x.id)).toEqual(["d"]);
     expect(SEARCH_THRESHOLD).toBe(8);
   });
 
@@ -46,9 +46,9 @@ describe("the sessions home", () => {
 
 describe("in a session", () => {
   it("the browser tab shows the session's title and status, so several tabs are told apart", () => {
-    expect(tabTitle("FizzBuzz", "running")).toBe("FizzBuzz · Running — Pairspective");
-    expect(tabTitle("FizzBuzz", "waiting")).toBe("● FizzBuzz · Waiting for you — Pairspective");
-    expect(tabTitle(undefined, "idle")).toBe("Pairspective");
+    expect(tabTitle("FizzBuzz", "running")).toBe("FizzBuzz · Running — Kaksin");
+    expect(tabTitle("FizzBuzz", "waiting")).toBe("● FizzBuzz · Waiting for you — Kaksin");
+    expect(tabTitle(undefined, "idle")).toBe("Kaksin");
   });
 
   it("only a visible, focused tab speaks", () => {

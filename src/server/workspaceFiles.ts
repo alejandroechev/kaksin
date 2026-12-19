@@ -1,5 +1,5 @@
 /**
- * The workspace's files as Pairspective sees them (the file list, and the before/after
+ * The workspace's files as Kaksin sees them (the file list, and the before/after
  * snapshots that tell what a command changed): never build output or vendored folders
  * (node_modules, .git, dist, build, target, .venv, __pycache__), never what the project's
  * .gitignore ignores. In a git repository git says (`git ls-files -co --exclude-standard`:

@@ -47,12 +47,12 @@ async function serve(env: Record<string, string> = {}) {
 }
 
 const post = (url: string, body: unknown, headers: Record<string, string> = {}) =>
-  fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-pairspective-token": app!.token, ...headers }, body: JSON.stringify(body) });
+  fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-kaksin-token": app!.token, ...headers }, body: JSON.stringify(body) });
 
 describe("the agent API: choose and test the driver from the start screen", () => {
   it("GET /api/agent lists the three SDKs and their providers, first run flagged", async () => {
     await serve();
-    const state = (await (await fetch(`${app!.url}/api/agent`, { headers: { "x-pairspective-token": app!.token } })).json()) as AgentSetupState;
+    const state = (await (await fetch(`${app!.url}/api/agent`, { headers: { "x-kaksin-token": app!.token } })).json()) as AgentSetupState;
     expect(state.firstRun).toBe(true);
     expect(state.options.map((o) => o.kind)).toEqual(["api", "copilot", "claude", "openai", "fake"]);
     expect(state.options[2]!.providers.map((p) => p.id)).toEqual(["anthropic", "bedrock", "vertex"]);
@@ -85,7 +85,7 @@ describe("the agent API: choose and test the driver from the start screen", () =
     const msgs = frames.map((f) => JSON.parse(f));
     expect(msgs.find((m) => m.type === "agent")).toMatchObject({ agentKind: "openai", agentLabel: expect.stringContaining("OpenAI Agents SDK") });
     expect(msgs.filter((m) => m.type === "models").at(-1)).toMatchObject({ defaultModel: "m-two", models: [{ id: "m-one" }, { id: "m-two" }] });
-    const all = [...frames, JSON.stringify(state), await (await fetch(`${app!.url}/api/agent`, { headers: { "x-pairspective-token": app!.token } })).text()].join("\n");
+    const all = [...frames, JSON.stringify(state), await (await fetch(`${app!.url}/api/agent`, { headers: { "x-kaksin-token": app!.token } })).text()].join("\n");
     expect(all).not.toContain(SECRET);
     expect(JSON.stringify(state)).toContain("••••cdef");
     ws.close();
@@ -140,7 +140,7 @@ describe("the agent API: choose and test the driver from the start screen", () =
   it("refuses cross-site or non-JSON POSTs", async () => {
     await serve();
     expect((await post(`${app!.url}/api/agent`, { agent: "fake", provider: "fake" }, { origin: "https://evil.example" })).status).toBe(403);
-    const form = await fetch(`${app!.url}/api/agent`, { method: "POST", headers: { "content-type": "text/plain", "x-pairspective-token": app!.token }, body: '{"agent":"openai","provider":"openai"}' });
+    const form = await fetch(`${app!.url}/api/agent`, { method: "POST", headers: { "content-type": "text/plain", "x-kaksin-token": app!.token }, body: '{"agent":"openai","provider":"openai"}' });
     expect(form.status).toBe(403);
     expect((await post(`${app!.url}/api/agent`, { agent: "claude", provider: "azure" })).status).toBe(400);
   });

@@ -182,14 +182,14 @@ export class PairSession {
     if (outcome === "queued") this.deps.ui.transcript("system", "Queued — the driver will hear this before its next step.");
   }
 
-  /** A prompt from Pairspective itself (the navigator handed back the wheel): starts a turn. */
+  /** A prompt from Kaksin itself (the navigator handed back the wheel): starts a turn. */
   notify(prompt: string): void {
     if (this.disposed || !this.agent) return;
     this.router.turnStarted();
     this.sendToAgent(prompt);
   }
 
-  /** Told to the agent with the navigator's next words (a hand back that couldn't be delivered: Pairspective stopped meanwhile). */
+  /** Told to the agent with the navigator's next words (a hand back that couldn't be delivered: Kaksin stopped meanwhile). */
   addNotice(text: string): void {
     this.preamble = this.preamble ? `${this.preamble}\n\n${text}` : text;
   }

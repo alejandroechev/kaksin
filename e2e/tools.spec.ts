@@ -1,5 +1,5 @@
 /**
- * The backend's own tools, routed through Pairspective (the fake driver plays an SDK's part):
+ * The backend's own tools, routed through Kaksin (the fake driver plays an SDK's part):
  * a web tool as a timeline step, a built-in edit typed in the shared editor, the backend's
  * shell mirrored in the terminal with the files it changed as steps.
  */
@@ -11,9 +11,9 @@ import { resetSettings } from "./settings";
 
 const WS_ROOT = path.resolve(".test-workspaces/e2e");
 type View = { behind: boolean; live: number; chapters: Array<{ t: number; card: { title: string; path: string } }> };
-type Hooks = { __pairspective: { editorText(): string; view(): View } };
-const editorText = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__pairspective.editorText());
-const playerView = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__pairspective.view());
+type Hooks = { __kaksin: { editorText(): string; view(): View } };
+const editorText = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__kaksin.editorText());
+const playerView = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__kaksin.view());
 const fakeLog = async (page: Page) => (await (await page.request.get("/api/fake/log")).json()) as { received: string[] };
 const readDisk = (file: string) => fs.readFile(file, "utf8").catch(() => null);
 const status = (page: Page) => page.locator("#player-status");
@@ -133,7 +133,7 @@ test("show_file: the agent points at lines (outlined), a step, no chapter; a rew
   // Rewound into the explanation, the outline is back.
   await page.locator('.rail-btn[data-pane="tools"]').click();
   await page.keyboard.press("Alt+Space");
-  const v = (await page.evaluate(() => (window as unknown as { __pairspective: { view(): { live: number; markers: Array<{ t: number; kind: string; label: string }> } } }).__pairspective.view()));
+  const v = (await page.evaluate(() => (window as unknown as { __kaksin: { view(): { live: number; markers: Array<{ t: number; kind: string; label: string }> } } }).__kaksin.view()));
   const shownAt = v.markers.filter((m) => m.kind === "tool" && m.label.startsWith("show_file")).at(-1)!.t;
   for (const after of [300, 150, 600, 50, 1000]) {
     // (The "behind" chip appears after the first seek and narrows the timeline: measure each time.)

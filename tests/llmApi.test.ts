@@ -236,7 +236,7 @@ describe("the client: URLs, headers, model lists", () => {
       await createLlmClient({ provider: k.provider, model: "m", settings: k.key ? { apiKey: k.key } : {} }, { fetch: f }).complete({ system: "S", tools: TOOLS, messages: [{ role: "user", text: "hi" }] });
       expect(calls[0]!.url).toBe(k.url);
       expect(header(calls[0]!.init, "authorization")).toBe(k.key ? `Bearer ${k.key}` : null);
-      if (k.provider === "openrouter") expect(header(calls[0]!.init, "x-title")).toBe("Pairspective");
+      if (k.provider === "openrouter") expect(header(calls[0]!.init, "x-title")).toBe("Kaksin");
       const body = JSON.parse(String(calls[0]!.init.body));
       expect("parallel_tool_calls" in body).toBe(k.provider === "openai");
     }

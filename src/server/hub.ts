@@ -19,7 +19,7 @@ export interface HubOptions {
   factory?: AgentFactory;
   /** …the navigator's choice, switchable from the start screen (used when given). */
   agents?: AgentService;
-  /** Parent folder for auto-created workspaces (default ~/PairspectiveWorkspace). */
+  /** Parent folder for auto-created workspaces (default ~/KaksinWorkspace). */
   workspaceRoot?: string;
   commandTimeoutMs?: number;
   /** Where sessions are stored (none: in memory only). */
@@ -63,7 +63,7 @@ export class Hub {
   readonly maxRunning: number;
 
   constructor(private readonly opts: HubOptions) {
-    this.workspaceRoot = path.resolve(opts.workspaceRoot ?? path.join(os.homedir(), "PairspectiveWorkspace"));
+    this.workspaceRoot = path.resolve(opts.workspaceRoot ?? path.join(os.homedir(), "KaksinWorkspace"));
     if (!opts.factory && !opts.agents) throw new Error("Hub needs a factory or an agent service.");
     this.maxRunning = Math.max(1, opts.maxRunning ?? DEFAULT_MAX_RUNNING);
     this.defaultModel = this.factory.defaultModel;
@@ -291,7 +291,7 @@ export class Hub {
     const idle = live.filter((r) => !r.busy).sort((a, b) => Number(a.clients.size > 0) - Number(b.clients.size > 0) || a.updatedAt - b.updatedAt);
     const victim = idle[0];
     if (!victim) {
-      throw new Error(`${this.maxRunning} sessions are already running, the limit (PAIRSPECTIVE_MAX_RUNNING). End one on the sessions home (it can be resumed later), or wait for one to finish.`);
+      throw new Error(`${this.maxRunning} sessions are already running, the limit (KAKSIN_MAX_RUNNING). End one on the sessions home (it can be resumed later), or wait for one to finish.`);
     }
     await victim.end();
   }

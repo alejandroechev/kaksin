@@ -59,12 +59,12 @@ describe("Claude Agent SDK against a fake Anthropic API", () => {
     expect(results[2]).toContain("module.exports = (a, b) => a + b;");
     expect(results[3]).toMatch(/exit code 0/);
     expect(results[3]).toContain("5");
-    // The request offered the read built-ins, the backend's own tools Pairspective routes (this CLI's names: its sub-agent tool is
-    // "Agent", and it has no MultiEdit) and Pairspective's tools, with the shared prompt and the key — nothing else.
+    // The request offered the read built-ins, the backend's own tools Kaksin routes (this CLI's names: its sub-agent tool is
+    // "Agent", and it has no MultiEdit) and Kaksin's tools, with the shared prompt and the key — nothing else.
     const req = fake.mainRequests()[0]!;
     const names: string[] = req.body.tools.map((t: { name: string }) => t.name).filter((n: string) => n !== "DeferredToolPlaceholder");
     expect(names.sort()).toEqual(["Agent", "Bash", "Edit", "Glob", "Grep", "Read", "WebFetch", "WebSearch", "Write", "mcp__pairpilot__ask_navigator", "mcp__pairpilot__delete_file", "mcp__pairpilot__replace_code", "mcp__pairpilot__run_command", "mcp__pairpilot__say", "mcp__pairpilot__show_file", "mcp__pairpilot__type_code"]);
-    expect(JSON.stringify(req.body.system)).toContain("You are Pairspective, the DRIVER");
+    expect(JSON.stringify(req.body.system)).toContain("You are Kaksin, the DRIVER");
     expect(req.headers["x-api-key"]).toBe("sk-ant-test-dummy");
     expect(h.transcript.some((t) => t.role === "note" && t.text === "Done: add.js adds two numbers.")).toBe(true);
     expect(h.transcript.some((t) => t.role === "tool" && t.text === "🔍 Read add.js")).toBe(true);

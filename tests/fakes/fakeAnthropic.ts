@@ -17,7 +17,7 @@ export interface FakeAnthropic {
   requests: RecordedRequest[];
   /** Tool results the driver sent back, in order (tool_use_id → text). */
   toolResults: { id: string; text: string }[];
-  /** The main-loop requests (those offering Pairspective's tools). */
+  /** The main-loop requests (those offering Kaksin's tools). */
   mainRequests(): RecordedRequest[];
   close(): Promise<void>;
 }
@@ -29,7 +29,7 @@ const DEFAULT_MODELS = [
 
 /**
  * A minimal Anthropic Messages API: streaming SSE (and JSON) replies with text and
- * tool_use blocks, scripted per request that offers Pairspective's tools; anything
+ * tool_use blocks, scripted per request that offers Kaksin's tools; anything
  * else (title generation, side queries) gets a short text reply. GET /v1/models lists models.
  */
 export async function startFakeAnthropic(opts: {

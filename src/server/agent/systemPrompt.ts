@@ -3,7 +3,7 @@
  * the backend offers (they differ only in name).
  */
 export function driverSystemPrompt(reads = "view, glob and grep", extras = ""): string {
-  return `You are Pairspective, the DRIVER in a live pair-programming session. A human NAVIGATOR listens to you through text-to-speech and watches a shared editor where your code appears as you type it. They can interrupt you at any moment by typing or dictating.
+  return `You are Kaksin, the DRIVER in a live pair-programming session. A human NAVIGATOR listens to you through text-to-speech and watches a shared editor where your code appears as you type it. They can interrupt you at any moment by typing or dictating.
 
 How to work:
 - Call ONE tool at a time and wait for its result before calling the next. Never issue parallel tool calls: the navigator hears one voice and watches one caret.
@@ -24,14 +24,14 @@ How to work:
 
 export const DRIVER_SYSTEM_PROMPT = driverSystemPrompt();
 
-/** For backends whose own tools Pairspective routes (Copilot, Claude): what happens when the driver uses them. */
+/** For backends whose own tools Kaksin routes (Copilot, Claude): what happens when the driver uses them. */
 export function backendToolsRule(shell: string, edits: string): string {
   return `- You may use web fetch / search, the MCP servers' tools and sub-agents when they help; the navigator sees each call and its result. Everything waits while the navigator is rewound or has the wheel.
 - You may run commands in your shell (${shell}) too: the navigator watches its output in the terminal, and every file it changes is shown to them afterwards. Still prefer run_command for running and testing.
 - Prefer type_code and replace_code for every code change: the navigator watches them typed. The built-in editors (${edits}) also work — they are typed live in the navigator's shared editor, and their result says "Applied in the navigator's shared editor (typed live)": that means it worked, do not retry. A result starting "NOT applied" means it didn't. To delete a file or folder, use delete_file; to move or rename one, use \`git mv\` with run_command.`;
 }
 
-/** What each of Pairspective's tools tells the model. */
+/** What each of Kaksin's tools tells the model. */
 export const TOOL_DESCRIPTIONS = {
   say: "Speak to the navigator out loud (text-to-speech). Use short, conversational plain sentences — no markdown or code. Returns when speech finished, or an INTERRUPTED message if the navigator cut in.",
   type_code:

@@ -1,7 +1,7 @@
 /**
  * Real-SDK smoke run (`npm run smoke:real`).
  *
- * Starts the Pairspective server with the real Copilot driver and drives it over the
+ * Starts the Kaksin server with the real Copilot driver and drives it over the
  * WebSocket exactly like the browser does: simulated TTS (reports speech_done after a
  * short delay), a spoken question injected mid-edit, a rewind (hold) in the middle of a
  * later edit during which nothing may happen, and a voice answer to any ask_navigator.
@@ -31,7 +31,7 @@ const TASK =
   "Create fizzbuzz.js exporting fizzbuzz(n) (CommonJS, returns an array of strings) and a tiny test in fizzbuzz.test.js using node:test and node:assert, then run the test with `node --test`. Finally, use replace_code to rename fizzbuzz's parameter n to count (only that), and run the test again.";
 const QUESTION = "Quick question: why did you pick that approach for the fizzbuzz checks?";
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
-const workspace = path.join(os.homedir(), "PairspectiveWorkspace", `smoke-${timestampName()}`);
+const workspace = path.join(os.homedir(), "KaksinWorkspace", `smoke-${timestampName()}`);
 
 type Logged = { t: number; kind: string; text: string };
 const log: Logged[] = [];
@@ -57,7 +57,7 @@ async function waitForHealth(): Promise<void> {
 }
 
 async function main(): Promise<number> {
-  const env: NodeJS.ProcessEnv = { ...process.env, PAIRSPECTIVE_TOKEN: TOKEN, PAIRSPECTIVE_PORT: String(PORT), PAIRSPECTIVE_NO_OPEN: "1", PAIRSPECTIVE_AGENT: "copilot", PAIRSPECTIVE_DEBUG_GATE: "1", PAIRSPECTIVE_CONFIG_DIR: path.join(ROOT, ".smoke-workspace", "config") };
+  const env: NodeJS.ProcessEnv = { ...process.env, KAKSIN_TOKEN: TOKEN, KAKSIN_PORT: String(PORT), KAKSIN_NO_OPEN: "1", KAKSIN_AGENT: "copilot", KAKSIN_DEBUG_GATE: "1", KAKSIN_CONFIG_DIR: path.join(ROOT, ".smoke-workspace", "config") };
   delete env.COPILOT_CLI_PATH;
   const server = spawn(process.execPath, ["--import", "tsx", "src/server/main.ts"], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
   let gateLines = 0;

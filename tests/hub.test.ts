@@ -261,7 +261,7 @@ describe("Hub: the session list", () => {
     const ws = connect(hub2);
     ws.msg({ type: "start", task: "too many", workspace: path.join(WS_ROOT, "x") });
     await waitFor(() => ws.of("error").length > 0);
-    expect(ws.of("error")[0]!.message).toMatch(/1 sessions are already running.*PAIRSPECTIVE_MAX_RUNNING.*End one on the sessions home/);
+    expect(ws.of("error")[0]!.message).toMatch(/1 sessions are already running.*KAKSIN_MAX_RUNNING.*End one on the sessions home/);
     // Ending the busy one (from the home) frees its slot.
     expect(await hub2.end(hub2.sessions()[0]!.id)).toBe(true);
     ws.msg({ type: "start", task: "now it fits", workspace: path.join(WS_ROOT, "y") });
@@ -323,7 +323,7 @@ describe("tildify", () => {
   it("shows paths under the home folder with ~", async () => {
     const { tildify } = await import("../src/server/hub");
     const os = await import("node:os");
-    expect(tildify(`${os.homedir()}/PairspectiveWorkspace/x`)).toBe("~/PairspectiveWorkspace/x");
+    expect(tildify(`${os.homedir()}/KaksinWorkspace/x`)).toBe("~/KaksinWorkspace/x");
     expect(tildify(os.homedir())).toBe("~");
     expect(tildify("/opt/work")).toBe("/opt/work");
   });
@@ -347,16 +347,16 @@ describe("Hub: choosing the workspace", () => {
 
   it("a new worktree on a new branch: the session runs there, records the branch, and lists it", async () => {
     const r = await repo("app");
-    const wt = path.join(WS_ROOT, "repos", "app.worktrees", "pairspective-add-a-test");
+    const wt = path.join(WS_ROOT, "repos", "app.worktrees", "kaksin-add-a-test");
     const hub = new Hub({ factory: factory([], { busy: true }), workspaceRoot: WS_ROOT });
     const ws = connect(hub);
-    ws.msg({ type: "start", task: "Add a test", workspace: r, worktree: { branch: "pairspective/add-a-test", base: "main", path: wt } });
+    ws.msg({ type: "start", task: "Add a test", workspace: r, worktree: { branch: "kaksin/add-a-test", base: "main", path: wt } });
     await waitFor(() => ws.of("session_started").length > 0, 10_000);
     const info = ws.of("session_started")[0]!.session;
-    expect(info).toMatchObject({ workspace: wt, branch: "pairspective/add-a-test" });
-    expect(run(wt, "rev-parse", "--abbrev-ref", "HEAD")).toBe("pairspective/add-a-test");
-    expect(hub.sessions()[0]).toMatchObject({ workspace: wt, branch: "pairspective/add-a-test" });
-    expect(hub.room(info.id)!.toRecord()).toMatchObject({ workspace: wt, branch: "pairspective/add-a-test" });
+    expect(info).toMatchObject({ workspace: wt, branch: "kaksin/add-a-test" });
+    expect(run(wt, "rev-parse", "--abbrev-ref", "HEAD")).toBe("kaksin/add-a-test");
+    expect(hub.sessions()[0]).toMatchObject({ workspace: wt, branch: "kaksin/add-a-test" });
+    expect(hub.room(info.id)!.toRecord()).toMatchObject({ workspace: wt, branch: "kaksin/add-a-test" });
   });
 
   it("a worktree that can't be made is an error on the start screen, and nothing is started", async () => {

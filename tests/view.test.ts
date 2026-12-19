@@ -327,12 +327,13 @@ describe("the speed control", () => {
 });
 
 describe("readStored: a key saved before the rename", () => {
-  it("reads pairspective.x, else the old pairpilot.x", () => {
-    const store = new Map<string, string>([["pairpilot.pane", "chat"], ["pairpilot.voice", "old"], ["pairspective.voice", "new"]]);
+  it("reads kaksin.x, else the old pairspective.x, else pairpilot.x", () => {
+    const store = new Map<string, string>([["pairpilot.pane", "chat"], ["pairpilot.voice", "old"], ["kaksin.voice", "new"], ["pairpilot.baseline", "a"], ["pairspective.baseline", "b"]]);
     const s = { getItem: (k: string) => store.get(k) ?? null };
-    expect(readStored(s, "pairspective.pane")).toBe("chat");
-    expect(readStored(s, "pairspective.voice")).toBe("new");
-    expect(readStored(s, "pairspective.none")).toBeNull();
+    expect(readStored(s, "kaksin.pane")).toBe("chat");
+    expect(readStored(s, "kaksin.baseline")).toBe("b");
+    expect(readStored(s, "kaksin.voice")).toBe("new");
+    expect(readStored(s, "kaksin.none")).toBeNull();
   });
 });
 

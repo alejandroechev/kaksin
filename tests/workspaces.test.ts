@@ -42,15 +42,15 @@ describe("the pure helpers", () => {
     expect(slugify("¿?")).toBe("session");
   });
 
-  it("suggestBranch: pairspective/<slug>, made unique", () => {
-    expect(suggestBranch("Add a test", () => false)).toBe("pairspective/add-a-test");
-    const taken = new Set(["pairspective/add-a-test", "pairspective/add-a-test-2"]);
-    expect(suggestBranch("Add a test", (b) => taken.has(b))).toBe("pairspective/add-a-test-3");
+  it("suggestBranch: kaksin/<slug>, made unique", () => {
+    expect(suggestBranch("Add a test", () => false)).toBe("kaksin/add-a-test");
+    const taken = new Set(["kaksin/add-a-test", "kaksin/add-a-test-2"]);
+    expect(suggestBranch("Add a test", (b) => taken.has(b))).toBe("kaksin/add-a-test-3");
   });
 
   it("the worktree goes next to the repo: <parent>/<name>.worktrees/<branch slug>", () => {
-    expect(branchSlug("pairspective/add-a-test")).toBe("pairspective-add-a-test");
-    expect(defaultWorktreePath("/code/app", "pairspective/x")).toBe(path.join("/code", "app.worktrees", "pairspective-x"));
+    expect(branchSlug("kaksin/add-a-test")).toBe("kaksin-add-a-test");
+    expect(defaultWorktreePath("/code/app", "kaksin/x")).toBe(path.join("/code", "app.worktrees", "kaksin-x"));
   });
 
   it("folder names: no separators, no . or .., not .git, not empty", () => {
@@ -106,19 +106,19 @@ describe("createFolder", () => {
 });
 
 describe("worktrees", () => {
-  it("defaults: a unique pairspective/<task> branch, the current branch as base, the path next to the repo", async () => {
+  it("defaults: a unique kaksin/<task> branch, the current branch as base, the path next to the repo", async () => {
     const r = await repo("app");
-    git(r, "branch", "pairspective/add-a-test");
-    expect(await worktreeDefaults(r, "Add a test")).toEqual({ repo: r, branch: "pairspective/add-a-test-2", base: "main", path: path.join(dir, "app.worktrees", "pairspective-add-a-test-2") });
+    git(r, "branch", "kaksin/add-a-test");
+    expect(await worktreeDefaults(r, "Add a test")).toEqual({ repo: r, branch: "kaksin/add-a-test-2", base: "main", path: path.join(dir, "app.worktrees", "kaksin-add-a-test-2") });
   });
 
   it("creates the worktree on a new branch from the base", async () => {
     const r = await repo("app");
     const wt = path.join(dir, "app.worktrees", "feature");
-    const out = await createWorktree({ repo: r, branch: "pairspective/feature", base: "main", path: wt });
-    expect(out).toEqual({ path: wt, branch: "pairspective/feature" });
+    const out = await createWorktree({ repo: r, branch: "kaksin/feature", base: "main", path: wt });
+    expect(out).toEqual({ path: wt, branch: "kaksin/feature" });
     expect(await fs.readFile(path.join(wt, "a.txt"), "utf8")).toBe("a\n");
-    expect(git(wt, "rev-parse", "--abbrev-ref", "HEAD")).toBe("pairspective/feature");
+    expect(git(wt, "rev-parse", "--abbrev-ref", "HEAD")).toBe("kaksin/feature");
     expect(git(r, "worktree", "list")).toContain(wt);
   });
 

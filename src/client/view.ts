@@ -328,9 +328,11 @@ export function speedUi(speed: number): { showNormal: boolean; voiceOff: boolean
   return { showNormal: speed !== 1, voiceOff: off, title: "Playback speed — the voice only plays at 1×; at other speeds, subtitles only" };
 }
 
-/** A stored preference, or (saved before the rename) the same one under the old "pairpilot." prefix. */
+/** A stored preference, or (saved before the renames) the same one under the old "pairspective." or "pairpilot." prefix. */
 export function readStored(storage: Pick<Storage, "getItem">, key: string): string | null {
-  return storage.getItem(key) ?? (key.startsWith("pairspective.") ? storage.getItem(`pairpilot.${key.slice("pairspective.".length)}`) : null);
+  if (!key.startsWith("kaksin.")) return storage.getItem(key);
+  const rest = key.slice("kaksin.".length);
+  return storage.getItem(key) ?? storage.getItem(`pairspective.${rest}`) ?? storage.getItem(`pairpilot.${rest}`);
 }
 
 

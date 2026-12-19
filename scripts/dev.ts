@@ -6,7 +6,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 
 // One local token for both: the server checks it, Vite puts it in the page it serves.
-const env: NodeJS.ProcessEnv = { ...process.env, PAIRSPECTIVE_NO_OPEN: "1", PAIRSPECTIVE_TOKEN: process.env.PAIRSPECTIVE_TOKEN || randomBytes(24).toString("hex") };
+const env: NodeJS.ProcessEnv = { ...process.env, KAKSIN_NO_OPEN: "1", KAKSIN_TOKEN: process.env.KAKSIN_TOKEN || randomBytes(24).toString("hex") };
 delete env.COPILOT_CLI_PATH;
 
 const children: ChildProcess[] = [

@@ -1,6 +1,6 @@
 /**
  * Browser-side fakes for the Web Speech API, injected with page.addInitScript.
- * - SpeechRecognition: a tripwire only — Pairspective has no speech input, so `starts` must stay 0
+ * - SpeechRecognition: a tripwire only — Kaksin has no speech input, so `starts` must stay 0
  * - speechSynthesis: "speaks" each utterance for a short time, then fires end (or is
  *   missing: `removeSynthesis`)
  */

@@ -57,13 +57,13 @@ import { DEFAULT_CHANGE_PAUSE_MS, DEFAULT_COMMAND_TIMEOUT_SEC, DEFAULT_EDIT_PAUS
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
-const PANE_KEY = "pairspective.pane";
-const FOLLOW_FILE_KEY = "pairspective.followFile";
-const FOLLOW_SCROLL_KEY = "pairspective.followScroll";
-const VIEW_KEY = "pairspective.changeView";
-const BASELINE_KEY = "pairspective.baseline";
-const GROUP_KEY = "pairspective.changesByFile";
-const VOICE_KEY = "pairspective.voice";
+const PANE_KEY = "kaksin.pane";
+const FOLLOW_FILE_KEY = "kaksin.followFile";
+const FOLLOW_SCROLL_KEY = "kaksin.followScroll";
+const VIEW_KEY = "kaksin.changeView";
+const BASELINE_KEY = "kaksin.baseline";
+const GROUP_KEY = "kaksin.changesByFile";
+const VOICE_KEY = "kaksin.voice";
 const PANE_TITLES: Record<PaneId, string> = { changes: "Changes", files: "Files", chat: "Chat", tools: "Tools", settings: "Settings", shortcuts: "Shortcuts" };
 const PANE_ICONS = { changes: "list-bullet", files: "folder", chat: "chat-bubble-left-right", tools: "command-line", settings: "cog-6-tooth", shortcuts: "keyboard" } as const;
 /** Option is the modifier on a Mac (its labels: ⌥F); Alt elsewhere. */
@@ -168,7 +168,7 @@ function send(msg: ClientMessage): void {
 }
 
 /** The drive's lease (server-issued, per drive), kept for this tab: a reload presents it and keeps driving. */
-const leaseKey = (session: string) => `pairspective.lease.${session}`;
+const leaseKey = (session: string) => `kaksin.lease.${session}`;
 
 function connect(): void {
   const proto = location.protocol === "https:" ? "wss" : "ws";
@@ -192,7 +192,7 @@ function connect(): void {
     // The server released this client's hold with the socket: back to live.
     outbox.length = 0;
     player.goLive();
-    setBanner("Disconnected from the Pairspective server — retrying…", true);
+    setBanner("Disconnected from the Kaksin server — retrying…", true);
     setTimeout(connect, 1000);
   };
 }
@@ -298,7 +298,7 @@ function showLobby(): void {
 function updateTitle(): void {
   const own = state.sessions.find((x) => x.id === state.sessionId);
   if (own) state.title = own.title;
-  document.title = state.sessionActive ? tabTitle(state.title, listStatus(state.status, state.live)) : "Pairspective";
+  document.title = state.sessionActive ? tabTitle(state.title, listStatus(state.status, state.live)) : "Kaksin";
 }
 
 /** Only the tab you're looking at speaks; the others show subtitles. */
@@ -2283,7 +2283,7 @@ function checkSupport(): void {
 state.audible = audibleNow({ visibility: document.visibilityState, focused: document.hasFocus() });
 
 // Test/automation hooks.
-(window as unknown as { __pairspective: unknown }).__pairspective = {
+(window as unknown as { __kaksin: unknown }).__kaksin = {
   editorText: () => editor.text,
   editorPath: () => editor.path,
   status: () => state.status,

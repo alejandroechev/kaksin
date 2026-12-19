@@ -81,7 +81,7 @@ describe.each(Object.keys(fakes))("LLM API mode against a fake server — %s", (
     expect(results[3]).toMatch(/exit code 0/);
     expect(results[3]).toContain("5");
     expect(fake.requests().length).toBe(5);
-    expect(JSON.stringify(fake.requests()[0]!.body)).toContain("You are Pairspective, the DRIVER");
+    expect(JSON.stringify(fake.requests()[0]!.body)).toContain("You are Kaksin, the DRIVER");
     expect(h.transcript.some((t) => t.role === "note" && t.text === "Done: add.js adds two numbers.")).toBe(true);
     expect(h.transcript.some((t) => t.role === "tool" && t.text === "🔍 view add.js")).toBe(true);
     await h.session.dispose();

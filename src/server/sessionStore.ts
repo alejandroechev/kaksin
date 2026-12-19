@@ -6,8 +6,8 @@ import type { Settings, TranscriptEntry, WorkFiles } from "../shared/protocol";
 import { isSessionId, type ListStatus } from "../shared/sessions";
 
 /**
- * One stored pairing session, ~/.pairspective/sessions/<id>.json. Never holds an API key:
- * keys stay in the agent settings (~/.pairspective/config.json, and only when remembered).
+ * One stored pairing session, ~/.kaksin/sessions/<id>.json. Never holds an API key:
+ * keys stay in the agent settings (~/.kaksin/config.json, and only when remembered).
  */
 export interface StoredSession {
   version: 1;
@@ -29,7 +29,7 @@ export interface StoredSession {
   resume?: { kind: AgentKind; handle: unknown };
   /** Files opened by the navigator or worked on by the agent, newest first (the quick switcher's Recent). */
   recentFiles?: string[];
-  /** The navigator was driving when Pairspective stopped: what they changed, told to the agent when it resumes. */
+  /** The navigator was driving when Kaksin stopped: what they changed, told to the agent when it resumes. */
   wheelNotice?: string;
 }
 
@@ -102,7 +102,7 @@ export class SessionStore {
     try {
       const v = JSON.parse(text) as unknown;
       if (looksStored(v)) return v;
-      this.warn(`skipped ${path.basename(file)}: not a Pairspective session`);
+      this.warn(`skipped ${path.basename(file)}: not a Kaksin session`);
     } catch (e) {
       this.warn(`skipped ${path.basename(file)}: ${(e as Error).message}`);
     }

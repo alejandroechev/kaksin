@@ -10,7 +10,7 @@ let n = 0;
 const SECRET = "sk-ant-FAKE-SECRET-abcdefghijklmnop-9z8y";
 
 beforeEach(async () => {
-  dir = path.join(ROOT, `config-${process.pid}-${++n}`, ".pairspective");
+  dir = path.join(ROOT, `config-${process.pid}-${++n}`, ".kaksin");
 });
 afterEach(async () => {
   await fs.rm(path.dirname(dir), { recursive: true, force: true });
@@ -19,7 +19,7 @@ afterEach(async () => {
 const mode = async (p: string) => (await fs.stat(p)).mode & 0o777;
 
 describe("the config store", () => {
-  it("creates ~/.pairspective with mode 0700 and config.json with mode 0600", async () => {
+  it("creates ~/.kaksin with mode 0700 and config.json with mode 0600", async () => {
     const store = new ConfigStore(dir);
     await store.save({ agent: "claude", provider: "anthropic", model: "claude-sonnet-5-5" });
     expect(await mode(dir)).toBe(0o700);
@@ -45,7 +45,7 @@ describe("the config store", () => {
 });
 
 describe("agent settings: env seeds, the navigator chooses", () => {
-  it("first run: nothing saved and no PAIRSPECTIVE_AGENT → Copilot, flagged first run", async () => {
+  it("first run: nothing saved and no KAKSIN_AGENT → Copilot, flagged first run", async () => {
     const s = await AgentSettings.open(new ConfigStore(dir), {});
     expect(s.selection()).toEqual({ agent: "copilot", provider: "github", model: "" });
     expect(s.firstRun).toBe(true);
@@ -60,7 +60,7 @@ describe("agent settings: env seeds, the navigator chooses", () => {
     expect(state.current).toEqual({ agent: "fake", provider: "fake", model: "" });
     await s.choose({ agent: "fake", provider: "fake" });
     expect((await AgentSettings.open(store, {})).firstRun).toBe(true);
-    expect((await AgentSettings.open(store, { PAIRSPECTIVE_AGENT: "fake" })).firstRun).toBe(false);
+    expect((await AgentSettings.open(store, { KAKSIN_AGENT: "fake" })).firstRun).toBe(false);
   });
 
   it("reset() forgets the choice and the keys (back to first run)", async () => {
@@ -74,20 +74,20 @@ describe("agent settings: env seeds, the navigator chooses", () => {
     expect(await store.load()).toBeUndefined();
   });
 
-  it("PAIRSPECTIVE_AGENT / PROVIDER / MODEL / BASE_URL override the saved choice (headless use)", async () => {
+  it("KAKSIN_AGENT / PROVIDER / MODEL / BASE_URL override the saved choice (headless use)", async () => {
     const store = new ConfigStore(dir);
     await store.save({ agent: "claude", provider: "anthropic", model: "claude-opus-5-5" });
-    const s = await AgentSettings.open(store, { PAIRSPECTIVE_AGENT: "openai", PAIRSPECTIVE_PROVIDER: "compatible", PAIRSPECTIVE_MODEL: "llama3.2", PAIRSPECTIVE_BASE_URL: "http://localhost:11434/v1" });
+    const s = await AgentSettings.open(store, { KAKSIN_AGENT: "openai", KAKSIN_PROVIDER: "compatible", KAKSIN_MODEL: "llama3.2", KAKSIN_BASE_URL: "http://localhost:11434/v1" });
     expect(s.selection()).toEqual({ agent: "openai", provider: "compatible", model: "llama3.2" });
     expect(s.firstRun).toBe(false);
     expect(s.resolved().settings.baseUrl).toBe("http://localhost:11434/v1");
   });
 
   it("picks the provider the env points at (Bedrock / Vertex flags, Azure endpoint)", async () => {
-    expect((await AgentSettings.open(new ConfigStore(dir), { PAIRSPECTIVE_AGENT: "claude", CLAUDE_CODE_USE_BEDROCK: "1" })).selection().provider).toBe("bedrock");
-    expect((await AgentSettings.open(new ConfigStore(dir), { PAIRSPECTIVE_AGENT: "claude", CLAUDE_CODE_USE_VERTEX: "1" })).selection().provider).toBe("vertex");
-    expect((await AgentSettings.open(new ConfigStore(dir), { PAIRSPECTIVE_AGENT: "openai", AZURE_OPENAI_ENDPOINT: "https://x.openai.azure.com" })).selection().provider).toBe("azure");
-    expect((await AgentSettings.open(new ConfigStore(dir), { PAIRSPECTIVE_AGENT: "claude" })).selection().provider).toBe("anthropic");
+    expect((await AgentSettings.open(new ConfigStore(dir), { KAKSIN_AGENT: "claude", CLAUDE_CODE_USE_BEDROCK: "1" })).selection().provider).toBe("bedrock");
+    expect((await AgentSettings.open(new ConfigStore(dir), { KAKSIN_AGENT: "claude", CLAUDE_CODE_USE_VERTEX: "1" })).selection().provider).toBe("vertex");
+    expect((await AgentSettings.open(new ConfigStore(dir), { KAKSIN_AGENT: "openai", AZURE_OPENAI_ENDPOINT: "https://x.openai.azure.com" })).selection().provider).toBe("azure");
+    expect((await AgentSettings.open(new ConfigStore(dir), { KAKSIN_AGENT: "claude" })).selection().provider).toBe("anthropic");
   });
 
   it("a key entered without 'Remember key' stays in memory, never in the file", async () => {
@@ -127,7 +127,7 @@ describe("agent settings: env seeds, the navigator chooses", () => {
   });
 
   it("the env key is used when nothing else is set, and reported as env", async () => {
-    const s = await AgentSettings.open(new ConfigStore(dir), { PAIRSPECTIVE_AGENT: "openai", OPENAI_API_KEY: SECRET });
+    const s = await AgentSettings.open(new ConfigStore(dir), { KAKSIN_AGENT: "openai", OPENAI_API_KEY: SECRET });
     expect(s.resolved().settings.apiKey).toBe(SECRET);
     expect(s.keySource("openai")).toBe("env");
   });
@@ -149,14 +149,14 @@ describe("agent settings: env seeds, the navigator chooses", () => {
 describe("the LLM API mode: env, presets and pre-selection", () => {
   const det = (over: Partial<import("../src/server/agent/detect").Detection> = {}) => ({ copilot: { ok: false, error: "no" }, local: [], awsCredentials: false, gcpCredentials: false, ...over });
 
-  it("PAIRSPECTIVE_AGENT=api picks the provider whose key is set, and takes Gemini, OpenRouter and Groq keys from their env vars", async () => {
-    const open = (env: Record<string, string>) => AgentSettings.open(new ConfigStore(dir), { PAIRSPECTIVE_AGENT: "api", ...env });
+  it("KAKSIN_AGENT=api picks the provider whose key is set, and takes Gemini, OpenRouter and Groq keys from their env vars", async () => {
+    const open = (env: Record<string, string>) => AgentSettings.open(new ConfigStore(dir), { KAKSIN_AGENT: "api", ...env });
     expect((await open({ GEMINI_API_KEY: "g" })).selection()).toEqual({ agent: "api", provider: "gemini", model: "" });
     expect((await open({ GOOGLE_API_KEY: "g2" })).resolved().settings.apiKey).toBe("g2");
     expect((await open({ OPENROUTER_API_KEY: "o" })).selection().provider).toBe("openrouter");
     expect((await open({ GROQ_API_KEY: "q" })).resolved().settings.apiKey).toBe("q");
     expect((await open({})).selection().provider).toBe("ollama");
-    const s = await open({ PAIRSPECTIVE_PROVIDER: "lmstudio", PAIRSPECTIVE_MODEL: "qwen", PAIRSPECTIVE_BASE_URL: "http://box:1234/v1" });
+    const s = await open({ KAKSIN_PROVIDER: "lmstudio", KAKSIN_MODEL: "qwen", KAKSIN_BASE_URL: "http://box:1234/v1" });
     expect(s.selection()).toEqual({ agent: "api", provider: "lmstudio", model: "qwen" });
     expect(s.resolved().settings.baseUrl).toBe("http://box:1234/v1");
   });
