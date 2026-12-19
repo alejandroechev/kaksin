@@ -5,7 +5,7 @@
  * label; arrows come after both of their ends. Also: a scene described as text (read_board)
  * and the changes between two scenes (the hand back, a chapter's +/−).
  */
-import { arrowBetween, boundText, boundsOf, bump, centre, frameElement, freeId, labelOf, lineElement, live, measureText, shapeElement, textElement, upsert, type Box, type Scene, type SketchElement } from "./sketch";
+import { arrowBetween, boundText, boundsOf, bump, centre, frameElement, freeId, labelOf, lineElement, live, measureText, setText, shapeElement, textElement, upsert, type Box, type Scene, type SketchElement } from "./sketch";
 
 export const KIT = ["button", "text_input", "checkbox", "toggle", "select", "card", "list", "table", "navbar", "sidebar", "tabs", "modal", "image", "text_block"] as const;
 export type KitName = (typeof KIT)[number];
@@ -530,4 +530,164 @@ export function sceneChanges(before: Scene, after: Scene): SceneChanges {
     }
   }
   return out;
+}
+
+// ---------- changing what's there (by id) ----------
+
+export interface ElementChange {
+  id: string;
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  /** New label (a shape's text, a text element's text, an arrow's label, a frame's name). */
+  label?: string;
+  stroke_color?: string;
+  background_color?: string;
+}
+
+/** How many frames a move or resize animates in. */
+export const MOVE_FRAMES = 4;
+
+const unknownId = (id: string) => `ERROR: no element with id "${id}" on the board (read_board lists the ids). Nothing was changed.`;
+
+/** Arrows bound to `id` redrawn between their ends (as they are in `byId`). */
+function reroute(byId: Map<string, SketchElement>, id: string): SketchElement[] {
+  const out: SketchElement[] = [];
+  for (const a of byId.values()) {
+    if (a.type !== "arrow" || a.isDeleted) continue;
+    const s = a.startBinding?.elementId;
+    const e = a.endBinding?.elementId;
+    if (s !== id && e !== id) continue;
+    const from = s ? byId.get(s) : undefined;
+    const to = e ? byId.get(e) : undefined;
+    if (!from || !to) continue;
+    const fresh = arrowBetween(a.id, from, to);
+    const next = bump(a, { x: fresh.x, y: fresh.y, width: fresh.width, height: fresh.height, points: fresh.points });
+    byId.set(a.id, next);
+    out.push(next);
+    const label = (next.boundElements ?? []).find((b) => b.type === "text");
+    const t = label ? byId.get(label.id) : undefined;
+    if (t) {
+      const p = next.points![next.points!.length - 1]!;
+      const moved = bump(t, { x: Math.round(next.x + p[0]! / 2 - t.width / 2), y: Math.round(next.y + p[1]! / 2 - t.height / 2) });
+      byId.set(t.id, moved);
+      out.push(moved);
+    }
+  }
+  return out;
+}
+
+/** The label element of `el`: itself (a text), or its bound text. */
+function labelElement(el: SketchElement, byId: Map<string, SketchElement>): SketchElement | undefined {
+  if (el.type === "text") return el;
+  const b = (el.boundElements ?? []).find((x) => x.type === "text");
+  return b ? byId.get(b.id) : [...byId.values()].find((t) => t.containerId === el.id && !t.isDeleted);
+}
+
+/**
+ * Moves, resizes, relabels and restyles elements by id, as steps: a move or resize glides
+ * in a few frames (a label stays centred, arrows follow), a relabel erases and types. An
+ * unknown id is an ERROR and nothing is planned.
+ */
+export function planUpdate(scene: Scene, changes: readonly ElementChange[]): DrawPlan | string {
+  if (!Array.isArray(changes) || changes.length === 0) return "ERROR: give the changes (each with an element id).";
+  const byId = new Map(live(scene.elements).map((e) => [e.id, e]));
+  for (const c of changes) if (!byId.has(String(c?.id ?? ""))) return unknownId(String(c?.id ?? ""));
+  const taken = new Set(scene.elements.map((e) => e.id));
+  const steps: DrawStep[] = [];
+  const created: DrawPlan["created"] = [];
+  for (const c of changes) {
+    const id = String(c.id);
+    const start = byId.get(id)!;
+    const what: string[] = [];
+    const target = { x: num(c.x) ?? start.x, y: num(c.y) ?? start.y, width: Math.max(1, num(c.width) ?? start.width), height: Math.max(1, num(c.height) ?? start.height) };
+    const geometry = target.x !== start.x || target.y !== start.y || target.width !== start.width || target.height !== start.height;
+    if (geometry && start.type !== "arrow" && start.type !== "line") {
+      for (let f = 1; f <= MOVE_FRAMES; f++) {
+        const k = f / MOVE_FRAMES;
+        const lerp = (a: number, b: number) => Math.round(a + (b - a) * k);
+        const el = bump(byId.get(id)!, { x: lerp(start.x, target.x), y: lerp(start.y, target.y), width: lerp(start.width, target.width), height: lerp(start.height, target.height) });
+        byId.set(id, el);
+        const put = [el];
+        const label = el.type !== "text" ? labelElement(el, byId) : undefined;
+        if (label) {
+          const centred = centre(bump(label, {}), el);
+          byId.set(label.id, centred);
+          put.push(centred);
+        }
+        put.push(...reroute(byId, id));
+        steps.push({ put, focus: [id] });
+      }
+      if (target.x !== start.x || target.y !== start.y) what.push(`moved to (${Math.round(target.x)}, ${Math.round(target.y)})`);
+      if (target.width !== start.width || target.height !== start.height) what.push(`resized ${Math.round(start.width)}×${Math.round(start.height)} → ${Math.round(target.width)}×${Math.round(target.height)}`);
+    }
+    if (c.stroke_color !== undefined || c.background_color !== undefined) {
+      const el = bump(byId.get(id)!, { ...(c.stroke_color ? { strokeColor: String(c.stroke_color) } : {}), ...(c.background_color ? { backgroundColor: String(c.background_color) } : {}) });
+      byId.set(id, el);
+      steps.push({ put: [el], focus: [id] });
+      what.push("restyled");
+    }
+    if (typeof c.label === "string") {
+      const el = byId.get(id)!;
+      const next = c.label;
+      if (el.type === "frame") {
+        const f = bump(el, { name: next });
+        byId.set(id, f);
+        steps.push({ put: [f], focus: [id] });
+      } else {
+        let label = labelElement(el, byId);
+        const old = String(label?.text ?? "");
+        const put: SketchElement[] = [];
+        if (!label) {
+          // A shape with no label yet gets one.
+          const tid = freeId(`${id}-label`, taken);
+          taken.add(tid);
+          const container = bump(el, { boundElements: [...(el.boundElements ?? []), { id: tid, type: "text" }] });
+          byId.set(id, container);
+          put.push(container);
+          label = el.type === "arrow" ? textElement(tid, el.x, el.y, "", { fontSize: 16, containerId: id }) : boundText(container, tid, "");
+        }
+        const container = label.containerId ? byId.get(label.containerId) : undefined;
+        const empty = setText(label, "", container && container.type !== "arrow" ? container : undefined);
+        byId.set(label.id, { ...empty, text: next, originalText: next });
+        put.push(empty);
+        steps.push({ put, label: { id: label.id, text: next }, focus: [id] });
+        what.push(`label "${old}" → "${next}"`);
+      }
+    }
+    created.push({ id, type: start.type, label: what.join(", ") || "unchanged" });
+  }
+  return { steps, created };
+}
+
+/** Erases elements by id, one at a time (each with its label; arrows to it come loose). An unknown id is an ERROR. */
+export function planErase(scene: Scene, ids: readonly string[]): DrawPlan | string {
+  if (!Array.isArray(ids) || ids.length === 0) return "ERROR: give the ids of the elements to erase.";
+  const byId = new Map(live(scene.elements).map((e) => [e.id, e]));
+  for (const id of ids) if (!byId.has(String(id))) return unknownId(String(id));
+  const steps: DrawStep[] = [];
+  const created: DrawPlan["created"] = [];
+  const all = live(scene.elements);
+  for (const raw of ids) {
+    const id = String(raw);
+    const el = byId.get(id);
+    if (!el) continue;
+    const put: SketchElement[] = [bump(el, { isDeleted: true })];
+    const label = el.type !== "text" ? labelElement(el, byId) : undefined;
+    if (label) put.push(bump(label, { isDeleted: true }));
+    for (const a of byId.values()) {
+      if (a.type !== "arrow" || a.id === id) continue;
+      const s = a.startBinding?.elementId === id;
+      const e = a.endBinding?.elementId === id;
+      if (!s && !e) continue;
+      const loose = bump(a, { ...(s ? { startBinding: null } : {}), ...(e ? { endBinding: null } : {}) });
+      byId.set(a.id, loose);
+      put.push(loose);
+    }
+    for (const p of put) if (p.isDeleted) byId.delete(p.id);
+    steps.push({ put, focus: [id] });
+    created.push({ id, type: el.type, label: labelOf(el, all) });
+  }
+  return { steps, created };
 }

@@ -55,6 +55,8 @@ export class Island {
   private resolveReady!: () => void;
   private readonly outlineEl: HTMLElement;
   private readonly canvasEl: HTMLElement;
+  /** When I last used the canvas (a change without that is Excalidraw's own: fonts measured, elements normalised). */
+  private lastInput = -Infinity;
 
   constructor(private readonly host: HTMLElement, private readonly cb: IslandCallbacks) {
     this.ready = new Promise((r) => (this.resolveReady = r));
@@ -65,6 +67,7 @@ export class Island {
     this.outlineEl.dataset.testid = "pp-board-outline";
     this.outlineEl.hidden = true;
     host.append(this.canvasEl, this.outlineEl);
+    for (const ev of ["pointerdown", "pointerup", "keydown", "paste", "drop", "input"]) host.addEventListener(ev, () => (this.lastInput = performance.now()), { capture: true });
     this.root = createRoot(this.canvasEl);
   }
 
@@ -133,6 +136,8 @@ export class Island {
     }
     if (!this.opts?.editable) return;
     if (key(elements) === this.appliedKey) return;
+    // Not mine (no input lately): Excalidraw adjusting what it was given.
+    if (performance.now() - this.lastInput > 3000) return;
     // Not mine while a pointer is still down (a shape being dragged out): the change ends with it.
     this.dirty = true;
     window.clearTimeout(this.timer);

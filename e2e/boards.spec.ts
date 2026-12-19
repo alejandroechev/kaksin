@@ -58,6 +58,13 @@ async function send(page: Page, text: string) {
   await ask(page).press("Enter");
 }
 
+/** Sends a message and waits for the driver's turn to start and end. */
+async function turn(page: Page, text: string, timeout = 60_000) {
+  await send(page, text);
+  await expect(status(page)).not.toHaveText("1× · Idle", { timeout: 10_000 });
+  await expect(status(page)).toHaveText("1× · Idle", { timeout });
+}
+
 async function openBoards(page: Page) {
   if (!(await page.locator("#pane-boards").isVisible())) await page.locator('.rail-btn[data-pane="boards"]').click();
   await expect(page.locator("#pane-boards")).toBeVisible();
@@ -160,7 +167,7 @@ test("AT-4: the agent types a plan into a Notes board gradually; it comes forwar
   expect(await listing(ws)).toEqual(before);
 });
 
-type SketchHooks = { __kaksin: { sketchElements(): Array<{ id: string; type: string; text?: string; containerId?: string | null; x: number; y: number; width: number; height: number }>; sketchLoaded(): boolean } };
+type SketchHooks = { __kaksin: { sketchElements(): Array<{ id: string; type: string; text?: string; containerId?: string | null; x: number; y: number; width: number; height: number; groupIds?: string[] }>; sketchLoaded(): boolean } };
 const sketchElements = (page: Page) => page.evaluate(() => (window as unknown as SketchHooks).__kaksin.sketchElements());
 
 /** Draws a rectangle (Excalidraw's R tool) and types `label` into it. */
@@ -253,8 +260,7 @@ test("AT-8: the agent draws a Mermaid flow element by element after narrating it
 test("AT-9: the agent sketches a login screen with the wireframe kit: labelled components, each a group of plain shapes, none overlapping", async ({ page }) => {
   await idleSession(page, "boards-at9");
   await createBoard(page, "login", "sketch");
-  await send(page, "sketch a login screen on board login");
-  await expect(status(page)).toHaveText("1× · Idle", { timeout: 60_000 });
+  await turn(page, "sketch a login screen on board login");
   await expect.poll(async () => (await sketchElements(page)).filter((e) => e.type === "text").map((e) => e.text), { timeout: 20_000 }).toEqual(expect.arrayContaining(["Email", "Password", "Remember me", "Sign in"]));
   const els = (await sketchElements(page)) as Array<{ id: string; type: string; groupIds?: string[]; x: number; y: number; width: number; height: number }>;
   expect(new Set(els.map((e) => e.type))).toEqual(new Set(["rectangle", "text"]));
@@ -290,6 +296,7 @@ test("AT-10: nothing is drawn while paused; drawing at 2× takes clearly less ti
   }
   expect(new Set(held).size).toBe(1);
   await page.locator("#pp-play").click();
+  await expect.poll(async () => (await sketchElements(page)).filter((e) => e.type === "rectangle").length, { timeout: 60_000 }).toBe(10);
   await expect(status(page)).toHaveText("1× · Idle", { timeout: 60_000 });
   const timed = async (board: string) => {
     await send(page, `draw boxes ${ten} on board ${board}`);
@@ -308,4 +315,33 @@ test("AT-10: nothing is drawn while paused; drawing at 2× takes clearly less ti
   await createBoard(page, "two", "sketch");
   const two = await timed("two");
   expect(two).toBeLessThanOrEqual(one * 0.7);
+});
+
+const fakeLog = async (page: Page) => (await (await page.request.get("/api/fake/log")).json()) as { received: string[]; log: string[] };
+
+// AT-11: the agent changes elements by id (paced and narrated); an unknown id changes nothing.
+test("AT-11: the agent resizes, relabels and erases by id, each narrated; an unknown id is an error and changes nothing", async ({ page }) => {
+  await idleSession(page, "boards-at11");
+  await createBoard(page, "ui", "sketch");
+  await turn(page, "draw a sidebar and a button on board ui");
+  await send(page, "make the sidebar narrower on board ui");
+  // The relabel is typed: "Save" appears a few letters at a time.
+  await expect.poll(async () => (await sketchElements(page)).find((e) => e.containerId === "btn")?.text, { timeout: 30_000 }).toBe("Save");
+  await expect(status(page)).toHaveText("1× · Idle", { timeout: 60_000 });
+  await turn(page, "erase the third box on board ui");
+  const scene = JSON.parse((await boardsApi(page, "ui")).content) as { elements: Array<{ id: string; width: number; isDeleted?: boolean; containerId?: string; text?: string }> };
+  const live = scene.elements.filter((e) => !e.isDeleted);
+  expect(live.find((e) => e.id === "sidebar")!.width).toBe(200);
+  expect(live.find((e) => e.containerId === "btn")!.text).toBe("Save");
+  expect(live.some((e) => e.id === "third")).toBe(false);
+  expect((await sketchElements(page)).some((e) => e.id === "third")).toBe(false);
+  // Each change was narrated.
+  await page.locator('.rail-btn[data-pane="chat"]').click();
+  await expect(page.locator("#transcript")).toContainText("Making the sidebar narrower and renaming the button to Save.");
+  await expect(page.locator("#transcript")).toContainText("Erasing the extra box.");
+  const before = (await boardsApi(page, "ui")).content;
+  await send(page, "change a missing element on board ui");
+  await expect.poll(async () => (await fakeLog(page)).received.some((r) => r.startsWith('ERROR: no element with id "no-such-element"')), { timeout: 30_000 }).toBe(true);
+  await expect(status(page)).toHaveText("1× · Idle", { timeout: 60_000 });
+  expect((await boardsApi(page, "ui")).content).toBe(before);
 });

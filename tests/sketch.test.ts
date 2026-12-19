@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { emptyScene, labelOf, parseScene, serializeScene, shapeElement, boundText, textElement, upsert, boundsOf, overlaps, type Scene, type SketchElement } from "../src/shared/sketch";
+import { emptyScene, labelOf, live, parseScene, serializeScene, shapeElement, boundText, textElement, upsert, boundsOf, overlaps, type Scene, type SketchElement } from "../src/shared/sketch";
 import { applyStep, describeScene, planDraw, planElements, sceneChanges, type DrawPlan } from "../src/shared/sketchDraw";
 
 /** The scene after every step, the labels typed in full. */
@@ -152,5 +152,45 @@ describe("scene files", () => {
     expect(parseScene(serializeScene(s)).elements[0]!.id).toBe("a");
     expect(JSON.parse(serializeScene(s)).type).toBe("excalidraw");
     expect(parseScene("not json").elements).toEqual([]);
+  });
+});
+
+describe("planUpdate / planErase (by id)", () => {
+  const seeded = () => {
+    const plan = planDraw(emptyScene(), { elements: [{ type: "rectangle", id: "sidebar", label: "Sidebar", x: 0, y: 0, width: 300, height: 400 }, { type: "rectangle", id: "btn", label: "Old", x: 400, y: 0, width: 120, height: 40 }, { type: "rectangle", id: "third", x: 400, y: 100, width: 50, height: 50 }, { type: "arrow", id: "a1", from: "sidebar", to: "btn" }] });
+    return { ...emptyScene(), elements: drawAll(emptyScene(), ok(plan)) };
+  };
+
+  it("resizes in a few frames (its label stays centred, its arrows follow), relabels by typing, restyles", async () => {
+    const { planUpdate } = await import("../src/shared/sketchDraw");
+    const scene = seeded();
+    const plan = ok(planUpdate(scene, [{ id: "sidebar", width: 200 }, { id: "btn", label: "Save" }, { id: "third", background_color: "#ffc9c9" }]));
+    expect(plan.steps.filter((s) => s.put.some((e) => e.id === "sidebar")).length).toBeGreaterThanOrEqual(3);
+    const els = drawAll(scene, plan);
+    const sidebar = els.find((e) => e.id === "sidebar")!;
+    expect(sidebar.width).toBe(200);
+    const label = els.find((e) => e.id === "sidebar-label")!;
+    expect(label.x + label.width / 2).toBeCloseTo(100, -1);
+    const arrow = els.find((e) => e.id === "a1")!;
+    expect(arrow.x).toBeLessThanOrEqual(210);
+    expect(labelOf(els.find((e) => e.id === "btn")!, els)).toBe("Save");
+    expect(plan.steps.some((s) => s.label?.text === "Save")).toBe(true);
+    expect(els.find((e) => e.id === "third")!.backgroundColor).toBe("#ffc9c9");
+    expect(plan.created.map((c) => c.id)).toEqual(["sidebar", "btn", "third"]);
+  });
+
+  it("an unknown id changes nothing", async () => {
+    const { planUpdate, planErase } = await import("../src/shared/sketchDraw");
+    expect(planUpdate(seeded(), [{ id: "nope", width: 1 }, { id: "btn", label: "x" }])).toBe('ERROR: no element with id "nope" on the board (read_board lists the ids). Nothing was changed.');
+    expect(planErase(seeded(), ["third", "ghost"])).toBe('ERROR: no element with id "ghost" on the board (read_board lists the ids). Nothing was changed.');
+  });
+
+  it("erases elements one at a time (with their labels; arrows to them come loose)", async () => {
+    const { planErase } = await import("../src/shared/sketchDraw");
+    const scene = seeded();
+    const plan = ok(planErase(scene, ["btn"]));
+    const els = drawAll(scene, plan);
+    expect(live(els).map((e) => e.id).sort()).toEqual(["a1", "sidebar", "sidebar-label", "third"]);
+    expect(els.find((e) => e.id === "a1")!.endBinding).toBeNull();
   });
 });

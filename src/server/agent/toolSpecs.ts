@@ -14,7 +14,7 @@ export interface CustomToolSpec {
   name: (typeof CUSTOM_TOOLS)[number];
   description: string;
   shape: z.ZodRawShape;
-  invoke(host: Pick<ToolHost, "say" | "typeCode" | "replaceCode" | "deleteFile" | "showFile" | "runCommand" | "askNavigator" | "drawOnBoard">, args: any): Promise<string>;
+  invoke(host: Pick<ToolHost, "say" | "typeCode" | "replaceCode" | "deleteFile" | "showFile" | "runCommand" | "askNavigator" | "drawOnBoard" | "updateBoardElements" | "deleteBoardElements">, args: any): Promise<string>;
   /** Its parameters nest objects with optional fields: backends with a strict schema mode get it non-strict. */
   loose?: true;
 }
@@ -50,6 +50,16 @@ const COMPONENT = z.object({
   checked: z.boolean().optional().describe("A checkbox or toggle that's on."),
 });
 const BOARD_ARG = z.string().describe("The board's name (board:<name> works too).");
+const CHANGE = z.object({
+  id: z.string().describe("The element's id (read_board lists them)."),
+  x: num.describe("Move: the new left."),
+  y: num.describe("Move: the new top."),
+  width: num.describe("Resize: the new width."),
+  height: num.describe("Resize: the new height."),
+  label: z.string().optional().describe("Relabel: its new text (a shape's label, a text's text, an arrow's label, a frame's name)."),
+  stroke_color: z.string().optional().describe("Restyle: the stroke colour."),
+  background_color: z.string().optional().describe("Restyle: the fill colour."),
+});
 
 const TITLE_HINT = "A short chapter title for this edit, 2–6 words (e.g. 'Handle 15 first'). Shown on the edit's card and in the timeline.";
 const titleArg = (args: { title?: unknown }) => (typeof args.title === "string" && args.title.trim() ? { title: args.title.trim() } : {});
@@ -134,6 +144,29 @@ export const CUSTOM_TOOL_SPECS: readonly CustomToolSpec[] = [
         ...(Array.isArray(args.elements) ? { elements: args.elements } : {}),
         ...(Array.isArray(args.components) ? { components: args.components } : {}),
       }),
+  },
+  {
+    name: "update_board_elements",
+    description: TOOL_DESCRIPTIONS.update_board_elements,
+    loose: true,
+    shape: {
+      board: BOARD_ARG,
+      explanation: z.string().describe("One or two spoken sentences: what you're changing and why (spoken first)."),
+      title: z.string().optional().describe(TITLE_HINT),
+      changes: z.array(CHANGE).describe("One entry per element: its id and what changes."),
+    },
+    invoke: (host, args) => host.updateBoardElements({ board: String(args.board ?? ""), explanation: String(args.explanation ?? ""), ...titleArg(args), changes: Array.isArray(args.changes) ? args.changes : [] }),
+  },
+  {
+    name: "delete_board_elements",
+    description: TOOL_DESCRIPTIONS.delete_board_elements,
+    shape: {
+      board: BOARD_ARG,
+      explanation: z.string().describe("One spoken sentence: what you're erasing and why (spoken first)."),
+      title: z.string().optional().describe(TITLE_HINT),
+      ids: z.array(z.string()).describe("The ids of the elements to erase (read_board lists them)."),
+    },
+    invoke: (host, args) => host.deleteBoardElements({ board: String(args.board ?? ""), explanation: String(args.explanation ?? ""), ...titleArg(args), ids: Array.isArray(args.ids) ? args.ids.map(String) : [] }),
   },
   {
     name: "run_command",

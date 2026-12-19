@@ -236,3 +236,40 @@ describe("draw_on_board", () => {
     expect(saved.length).toBeGreaterThan(0);
   });
 });
+
+describe("update_board_elements / delete_board_elements", () => {
+  const els = (content: string) => (JSON.parse(content).elements as Array<{ id: string; type: string; width: number; text?: string; isDeleted?: boolean; containerId?: string }>).filter((e) => !e.isDeleted);
+  async function seed() {
+    await boards.create("s", "sketch");
+    const t = setup({ speed: 0 });
+    await t.run(t.host.drawOnBoard({ board: "s", explanation: "", elements: [{ type: "rectangle", id: "sidebar", label: "Sidebar", x: 0, y: 0, width: 300, height: 400 }, { type: "rectangle", id: "btn", label: "Old", x: 400, y: 0, width: 120, height: 40 }, { type: "rectangle", id: "third", x: 400, y: 100, width: 50, height: 50 }] }));
+  }
+
+  it("resizes and relabels by id, paced and narrated, a chapter; deletes by id", async () => {
+    await seed();
+    const t = setup();
+    const r1 = await t.run(t.host.updateBoardElements({ board: "s", explanation: "Making the sidebar narrower and renaming the button.", title: "Narrower sidebar", changes: [{ id: "sidebar", width: 200 }, { id: "btn", label: "Save" }] }));
+    expect(r1).toBe('changed 2 elements on board:s: sidebar (resized 300×400 → 200×400), btn (label "Old" → "Save")');
+    expect(t.ui.of("sentence_start")[0]!.text).toBe("Making the sidebar narrower and renaming the button.");
+    expect(t.ui.of("edit_card")[0]!.card).toMatchObject({ op: "change", title: "Narrower sidebar" });
+    expect(t.ui.of("editor_scene").length).toBeGreaterThanOrEqual(4);
+    expect(t.ui.of("editor_label").map((l) => l.text)).toContain("Sa");
+    const r2 = await t.run(t.host.deleteBoardElements({ board: "s", explanation: "Removing the extra box.", ids: ["third"] }));
+    expect(r2).toBe("erased 1 element from board:s: third (rectangle)");
+    expect(t.ui.of("edit_card")[1]!.card).toMatchObject({ op: "erase", removed: 1 });
+    const now = els((await boards.read("s"))!.content);
+    expect(now.find((e) => e.id === "sidebar")!.width).toBe(200);
+    expect(now.find((e) => e.containerId === "btn")!.text).toBe("Save");
+    expect(now.some((e) => e.id === "third")).toBe(false);
+  });
+
+  it("an unknown id is an ERROR and changes nothing", async () => {
+    await seed();
+    const before = (await boards.read("s"))!.content;
+    const t = setup({ speed: 0 });
+    expect(await t.run(t.host.updateBoardElements({ board: "s", explanation: "", changes: [{ id: "btn", label: "X" }, { id: "nope", width: 1 }] }))).toMatch(/^ERROR: no element with id "nope"/);
+    expect(await t.run(t.host.deleteBoardElements({ board: "s", explanation: "", ids: ["ghost"] }))).toMatch(/^ERROR: no element with id "ghost"/);
+    expect((await boards.read("s"))!.content).toBe(before);
+    expect(t.ui.of("edit_card")).toEqual([]);
+  });
+});

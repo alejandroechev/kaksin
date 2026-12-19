@@ -2,7 +2,7 @@ import { SKIP_DIRS } from "../workspaceFiles";
 import type { WorkspaceBoards } from "../boards";
 import { boardNameOf, boardNameProblem, isBoardPath } from "../../shared/boards";
 import { parseScene, serializeScene, setLabelInScene } from "../../shared/sketch";
-import { applyStep, planDraw, planElements, type ComponentSpec, type DrawPlan, type DrawStep, type PrimitiveSpec } from "../../shared/sketchDraw";
+import { applyStep, planDraw, planElements, planErase, planUpdate, type ComponentSpec, type DrawPlan, type DrawStep, type ElementChange, type PrimitiveSpec } from "../../shared/sketchDraw";
 import type { PreviewLine } from "../../shared/editScript";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -111,6 +111,20 @@ export interface DrawOnBoardArgs {
   mermaid?: string;
   elements?: PrimitiveSpec[];
   components?: ComponentSpec[];
+}
+
+export interface UpdateBoardArgs {
+  board: string;
+  explanation?: string;
+  title?: string;
+  changes: ElementChange[];
+}
+
+export interface DeleteBoardElementsArgs {
+  board: string;
+  explanation?: string;
+  title?: string;
+  ids: string[];
 }
 
 /** How long an element's pop-in lingers before the next (at 1×). */
@@ -629,6 +643,12 @@ export class ToolHost {
   }
   drawOnBoard(args: DrawOnBoardArgs): Promise<string> {
     return this.serialized("draw_on_board", () => this.drawOnBoardImpl(args), `board:${String(args.board ?? "").replace(/^board:/, "")}`);
+  }
+  updateBoardElements(args: UpdateBoardArgs): Promise<string> {
+    return this.serialized("update_board_elements", () => this.changeBoardImpl(args, "change"), `board:${String(args.board ?? "").replace(/^board:/, "")}`);
+  }
+  deleteBoardElements(args: DeleteBoardElementsArgs): Promise<string> {
+    return this.serialized("delete_board_elements", () => this.changeBoardImpl(args, "erase"), `board:${String(args.board ?? "").replace(/^board:/, "")}`);
   }
   askNavigator(args: { question: string }): Promise<string> {
     return this.serialized("ask_navigator", () => this.askNavigatorImpl(args));
@@ -1342,6 +1362,41 @@ export class ToolHost {
               ? { result: "partly drawn", progress: `The drawing on ${rel} was PARTLY done and saved: ${yes.length} of ${n} elements were drawn (${list(yes) || "none"}). NOT drawn yet: ${list(no)}. To finish, call draw_on_board again with just the rest.` }
               : { result: `drew ${n} element${n === 1 ? "" : "s"} on ${rel}: ${list(items)}`, progress: `The drawing on ${rel} was fully done and saved.` };
           },
+          (text) => (progress = text),
+        );
+      },
+    );
+  }
+
+  /** update_board_elements / delete_board_elements: by id, paced like a drawing (an unknown id changes nothing). */
+  private async changeBoardImpl(args: UpdateBoardArgs | DeleteBoardElementsArgs, op: "change" | "erase"): Promise<string> {
+    const target = await this.sketchBoard(args.board, false);
+    if (typeof target === "string") return target;
+    const { name, rel } = target;
+    const boards = this.deps.boards!;
+    let progress: string | undefined;
+    return this.paced(
+      (u) => (progress ? interruptedPartialEdit(u, progress) : interruptedEdit(u, rel)),
+      async (run) => {
+        const board = await boards.read(name);
+        if (!board) return `ERROR: there's no board named "${name}".`;
+        const before = board.content;
+        const scene = parseScene(before);
+        const plan = op === "change" ? planUpdate(scene, (args as UpdateBoardArgs).changes) : planErase(scene, (args as DeleteBoardElementsArgs).ids);
+        if (typeof plan === "string") return plan;
+        if (run.signal.aborted) return "not started";
+        const items = plan.created;
+        const n = items.length;
+        const preview: PreviewLine[] = items.slice(0, 8).map((c) => ({ k: op === "erase" ? "-" : "+", text: `${c.id}${c.label ? ` (${c.label})` : ""}` }));
+        const card = sketchCard(rel, args, op, op === "change" ? n : 0, op === "erase" ? n : 0, preview);
+        const what = (c: (typeof items)[number]) => (op === "change" ? `${c.id} (${c.label})` : `${c.id} (${c.type}${c.label ? ` "${c.label}"` : ""})`);
+        return this.sceneEdit(
+          run,
+          { name, rel, before, created: false, card, explanation: String(args.explanation ?? ""), note: `✎ ${op === "change" ? "changing" : "erasing"} on ${rel}`, steps: plan.steps },
+          (_drawn, interrupted) =>
+            interrupted
+              ? { result: "partly done", progress: `The ${op === "change" ? "changes" : "erasing"} on ${rel} were PARTLY done and saved. Read the board again (read_board) to see what's there, then finish what's left.` }
+              : { result: op === "change" ? `changed ${n} element${n === 1 ? "" : "s"} on ${rel}: ${items.map(what).join(", ")}` : `erased ${n} element${n === 1 ? "" : "s"} from ${rel}: ${items.map(what).join(", ")}`, progress: `The ${op === "change" ? "changes" : "erasing"} on ${rel} were fully done and saved.` },
           (text) => (progress = text),
         );
       },

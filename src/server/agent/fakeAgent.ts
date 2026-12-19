@@ -415,6 +415,41 @@ export class FakeAgent implements DriverAgent {
       );
       return;
     }
+    // Changing a sketch by id: "draw a sidebar and a button on board X", then "make the sidebar narrower on board X",
+    // "erase the third box on board X", "change a missing element on board X".
+    const seedUi = /^draw a sidebar and a button on board (.+)$/i.exec(words.trim());
+    if (seedUi) {
+      await this.step("draw_on_board", () =>
+        this.tools.drawOnBoard({
+          board: seedUi[1]!.trim(),
+          explanation: "A sidebar, a button and a box.",
+          title: "Sidebar and button",
+          elements: [
+            { type: "rectangle", id: "sidebar", label: "Sidebar", x: 0, y: 0, width: 300, height: 400 },
+            { type: "rectangle", id: "btn", label: "Old", x: 360, y: 0, width: 140, height: 48 },
+            { type: "rectangle", id: "third", label: "Extra", x: 360, y: 120, width: 140, height: 60 },
+          ],
+        }),
+      );
+      return;
+    }
+    const narrower = /^make the sidebar narrower on board (.+)$/i.exec(words.trim());
+    if (narrower) {
+      await this.step("update_board_elements", () => this.tools.updateBoardElements({ board: narrower[1]!.trim(), explanation: "Making the sidebar narrower and renaming the button to Save.", title: "Narrower sidebar", changes: [{ id: "sidebar", width: 200 }, { id: "btn", label: "Save" }] }));
+      return;
+    }
+    const erase = /^erase the third box on board (.+)$/i.exec(words.trim());
+    if (erase) {
+      await this.step("delete_board_elements", () => this.tools.deleteBoardElements({ board: erase[1]!.trim(), explanation: "Erasing the extra box.", title: "Erase the extra box", ids: ["third"] }));
+      return;
+    }
+    const missing = /^change a missing element on board (.+)$/i.exec(words.trim());
+    if (missing) {
+      const result = await this.step("update_board_elements", () => this.tools.updateBoardElements({ board: missing[1]!.trim(), explanation: "Changing an element.", changes: [{ id: "no-such-element", width: 10 }] }));
+      if (result === false) return;
+      await this.step("say", () => this.tools.say({ text: result.startsWith("ERROR") ? "That element isn't on the board, so nothing changed." : "Changed it." }));
+      return;
+    }
     // "run <command>" runs it, so tests can exercise run_command's guard and file check.
     const run = /^run (.+)$/i.exec(words.trim());
     if (run) {
