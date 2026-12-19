@@ -593,3 +593,24 @@ test("AT-18: I export a note as .md and a sketch as .excalidraw, .svg and .png i
   expect((await fakeLog(page)).received).toContain("exported board:login to design/login.excalidraw");
   expect(JSON.parse(await fs.readFile(path.join(ws, "design/login.excalidraw"), "utf8")).type).toBe("excalidraw");
 });
+
+// AT-14: Follow file follows the agent onto boards, or not.
+test("AT-14: with Follow file on, the agent's board comes forward; with it off, my file stays shown", async ({ page }) => {
+  await idleSession(page, "boards-at14");
+  await createBoard(page, "flow", "sketch");
+  await page.locator("#follow-btn").click();
+  await expect(page.locator("#follow-btn")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#fh-path")).toHaveText("fizzbuzz.js");
+  await send(page, "draw boxes A on board flow");
+  await expect(page.locator("#fh-path")).toHaveText("board:flow", { timeout: 20_000 });
+  await expect(page.getByTestId("pp-sketch")).toBeVisible();
+  await expect(status(page)).toHaveText("1× · Idle", { timeout: 60_000 });
+  // Follow file off: I open the code file; the agent draws again; my file stays.
+  await page.locator('.rail-btn[data-pane="files"]').click();
+  await page.locator('.fx-row[data-path="fizzbuzz.js"]').last().click();
+  await expect(page.locator("#fh-path")).toHaveText("fizzbuzz.js");
+  await expect(page.locator("#follow-btn")).toHaveAttribute("aria-pressed", "false");
+  await turn(page, "draw boxes B on board flow");
+  await expect(page.locator("#fh-path")).toHaveText("fizzbuzz.js");
+  await expect(page.getByTestId("pp-sketch")).toBeHidden();
+});

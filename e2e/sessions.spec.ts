@@ -240,3 +240,102 @@ test("a server restart: both sessions still listed (Ended) and resumable — tra
   await expect(page.locator("#home")).toBeVisible();
   await expect(page).toHaveURL(`${BASE}/`);
 });
+
+// ---- design boards: per workspace folder, kept by Kaksin, surviving a restart (AT-1, AT-2, AT-3) ----
+
+async function startIn(page: Page, task: string, folder: string): Promise<string> {
+  await page.goto(BASE);
+  await expect(page.locator("#home:visible, #start-screen:visible").first()).toBeVisible();
+  if (await page.locator("#home").isVisible()) await page.locator("#home-new").click();
+  await expect(page.locator("#start-screen")).toBeVisible();
+  await page.locator("#task").fill(task);
+  await page.locator("#workspace-input").fill(folder);
+  await page.locator("#start-btn").click();
+  await expect(page).toHaveURL(/\/s\/[\w-]+$/);
+  await expect(page.locator("#subtitle")).toHaveAttribute("data-role", "question", { timeout: 40_000 });
+  return idOf(page);
+}
+
+const boardNames = (page: Page) => page.locator("#bd-list .bd-row").evaluateAll((rows) => rows.map((r) => `${(r as HTMLElement).dataset.name}:${(r as HTMLElement).dataset.type}`));
+async function boardsPane(page: Page) {
+  if (!(await page.locator("#pane-boards").isVisible())) await page.locator('.rail-btn[data-pane="boards"]').click();
+}
+async function newBoard(page: Page, name: string, type: "notes" | "sketch") {
+  await boardsPane(page);
+  await page.getByTestId("pp-board-new").click();
+  await page.locator(`[data-board-type="${type}"]`).click();
+  await page.locator("#bd-name").fill(name);
+  await page.locator("#bd-create").click();
+  await expect(page.locator(`#bd-list .bd-row[data-name="${name}"]`)).toBeVisible();
+}
+async function listing(dir: string): Promise<string[]> {
+  const out: string[] = [];
+  async function walk(d: string, rel: string) {
+    for (const e of await fs.readdir(d, { withFileTypes: true }).catch(() => [])) {
+      out.push(`${rel}${e.name}`);
+      if (e.isDirectory()) await walk(path.join(d, e.name), `${rel}${e.name}/`);
+    }
+  }
+  await walk(dir, "");
+  return out.sort();
+}
+
+test("AT-1/AT-2/AT-3: boards belong to the workspace folder (shared by its sessions, not another folder's), stay out of the repo, and survive a restart; rename and delete too", async ({ context }) => {
+  await freshServer();
+  const folderA = path.join(HOME, "proj-a");
+  const folderB = path.join(HOME, "proj-b");
+  for (const f of [folderA, folderB]) {
+    await fs.mkdir(f, { recursive: true });
+    await fs.writeFile(path.join(f, "package.json"), '{ "type": "commonjs" }\n');
+  }
+  const one = await newPage(context);
+  const id1 = await startIn(one, "Boards one", folderA);
+  await one.locator("#ask-input").fill("no runner");
+  await one.locator("#ask-input").press("Enter");
+  await expect(one.locator("#player-status")).toHaveText("1× · Idle", { timeout: 40_000 });
+  const before = await listing(folderA);
+  await newBoard(one, "plan", "notes");
+  await newBoard(one, "login", "sketch");
+  expect(await boardNames(one)).toEqual(["login:sketch", "plan:notes"]);
+  // Kept under the config dir, nothing new in the workspace.
+  const stored = await listing(path.join(HOME, ".kaksin", "boards"));
+  expect(stored.filter((f) => f.endsWith(".json") && !f.endsWith("workspace.json")).length).toBe(2);
+  expect(await listing(folderA)).toEqual(before);
+
+  // Another session on folder A sees them; one on folder B sees none.
+  const two = await newPage(context);
+  await startIn(two, "Boards two", folderA);
+  await boardsPane(two);
+  await expect.poll(() => boardNames(two)).toEqual(["login:sketch", "plan:notes"]);
+  const three = await newPage(context);
+  await startIn(three, "Boards three", folderB);
+  await boardsPane(three);
+  await expect(three.locator("#bd-list .bd-row")).toHaveCount(0);
+  await expect(three.locator("#bd-list")).toContainText("No boards yet");
+  await two.close();
+  await three.close();
+
+  // A restart: still there, each opens with its view.
+  await stopServer();
+  await startServer();
+  await one.goto(`${BASE}/s/${id1}`);
+  await boardsPane(one);
+  await expect.poll(() => boardNames(one), { timeout: 20_000 }).toEqual(["login:sketch", "plan:notes"]);
+  await one.locator('#bd-list .bd-row[data-name="plan"] .bd-open').click();
+  await expect(one.getByTestId("pp-notes-preview")).toBeVisible();
+  await one.locator('#bd-list .bd-row[data-name="login"] .bd-open').click();
+  await expect(one.locator("#sketch-host canvas.interactive")).toBeVisible({ timeout: 20_000 });
+
+  // Rename and delete: gone after a restart too.
+  one.once("dialog", (d) => void d.accept("roadmap"));
+  await one.locator('#bd-list .bd-row[data-name="plan"] .bd-rename').click();
+  await expect.poll(() => boardNames(one)).toEqual(["login:sketch", "roadmap:notes"]);
+  one.once("dialog", (d) => void d.accept());
+  await one.locator('#bd-list .bd-row[data-name="roadmap"] .bd-delete').click();
+  await expect.poll(() => boardNames(one)).toEqual(["login:sketch"]);
+  await stopServer();
+  await startServer();
+  await one.goto(`${BASE}/s/${id1}`);
+  await boardsPane(one);
+  await expect.poll(() => boardNames(one), { timeout: 20_000 }).toEqual(["login:sketch"]);
+});
