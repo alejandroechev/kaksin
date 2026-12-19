@@ -246,6 +246,8 @@ export type ServerMessage =
   | { type: "editor_scene"; path: string; content: string; focus?: string[] }
   /** A label being typed on a Sketch board: element `id`'s text now. */
   | { type: "editor_label"; path: string; id: string; text: string }
+  /** show_board: elements (or a region) of a Sketch board pointed at — the view glides there and outlines them, like show_file. */
+  | { type: "board_show"; path: string; ids?: string[]; region?: { x: number; y: number; width: number; height: number } }
   /** delete_file removed it: from here on the file is gone. */
   | { type: "editor_removed"; path: string }
   | { type: "files"; files: string[] }

@@ -14,7 +14,7 @@ export interface CustomToolSpec {
   name: (typeof CUSTOM_TOOLS)[number];
   description: string;
   shape: z.ZodRawShape;
-  invoke(host: Pick<ToolHost, "say" | "typeCode" | "replaceCode" | "deleteFile" | "showFile" | "runCommand" | "askNavigator" | "drawOnBoard" | "updateBoardElements" | "deleteBoardElements" | "readBoard" | "createBoard" | "listBoards">, args: any): Promise<string>;
+  invoke(host: Pick<ToolHost, "say" | "typeCode" | "replaceCode" | "deleteFile" | "showFile" | "runCommand" | "askNavigator" | "drawOnBoard" | "updateBoardElements" | "deleteBoardElements" | "readBoard" | "createBoard" | "listBoards" | "showBoard">, args: any): Promise<string>;
   /** For backends that take images (the Copilot SDK): the text and a picture. */
   invokeRich?(host: Pick<ToolHost, "readBoardRich">, args: any): Promise<{ text: string; image?: { data: string; mimeType: string } }>;
   /** Its parameters nest objects with optional fields: backends with a strict schema mode get it non-strict. */
@@ -169,6 +169,24 @@ export const CUSTOM_TOOL_SPECS: readonly CustomToolSpec[] = [
     shape: { board: BOARD_ARG },
     invoke: (host, args) => host.readBoard({ board: String(args.board ?? "") }),
     invokeRich: (host, args) => host.readBoardRich({ board: String(args.board ?? "") }),
+  },
+  {
+    name: "show_board",
+    description: TOOL_DESCRIPTIONS.show_board,
+    loose: true,
+    shape: {
+      board: BOARD_ARG,
+      ids: z.array(z.string()).optional().describe("The elements to point at (read_board lists the ids)."),
+      region: z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }).optional().describe("Or a region of the board."),
+      explanation: z.string().optional().describe("One or two spoken sentences on what they're looking at."),
+    },
+    invoke: (host, args) =>
+      host.showBoard({
+        board: String(args.board ?? ""),
+        ...(Array.isArray(args.ids) ? { ids: args.ids.map(String) } : {}),
+        ...(args.region && typeof args.region === "object" ? { region: args.region } : {}),
+        ...(typeof args.explanation === "string" ? { explanation: args.explanation } : {}),
+      }),
   },
   {
     name: "update_board_elements",

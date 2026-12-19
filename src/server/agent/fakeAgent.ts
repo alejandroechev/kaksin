@@ -464,6 +464,30 @@ export class FakeAgent implements DriverAgent {
       await this.step("say", () => this.tools.say({ text: "I've listed the boards." }));
       return;
     }
+    // "draw far boxes on board X" (two far apart, off-screen), "point at the far boxes on board X" (show_board).
+    const far = /^draw far boxes on board (.+)$/i.exec(words.trim());
+    if (far) {
+      await this.step("draw_on_board", () =>
+        this.tools.drawOnBoard({
+          board: far[1]!.trim(),
+          explanation: "Three boxes, two of them far away.",
+          title: "Far boxes",
+          elements: [
+            { type: "rectangle", id: "near", label: "Near", x: 0, y: 0, width: 160, height: 60 },
+            { type: "rectangle", id: "far-1", label: "Far one", x: 3200, y: 2200, width: 160, height: 60 },
+            { type: "rectangle", id: "far-2", label: "Far two", x: 3600, y: 2600, width: 160, height: 60 },
+          ],
+        }),
+      );
+      return;
+    }
+    const point = /^point at the far boxes on board (.+)$/i.exec(words.trim());
+    if (point) {
+      const r = await this.step("show_board", () => this.tools.showBoard({ board: point[1]!.trim(), ids: ["far-1", "far-2"], explanation: "These two boxes, over here, are the ones I mean." }));
+      if (r === false) return;
+      await this.step("say", () => this.tools.say({ text: "That's where they are." }));
+      return;
+    }
     // "read board X" reads it as the Copilot backend would (text and a snapshot); the E2E checks what was received.
     const read = /^read board (.+)$/i.exec(words.trim());
     if (read) {

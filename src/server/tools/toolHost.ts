@@ -113,6 +113,13 @@ export interface DrawOnBoardArgs {
   components?: ComponentSpec[];
 }
 
+export interface ShowBoardArgs {
+  board: string;
+  ids?: string[];
+  region?: { x: number; y: number; width: number; height: number };
+  explanation?: string;
+}
+
 export interface UpdateBoardArgs {
   board: string;
   explanation?: string;
@@ -645,6 +652,9 @@ export class ToolHost {
   }
   drawOnBoard(args: DrawOnBoardArgs): Promise<string> {
     return this.serialized("draw_on_board", () => this.drawOnBoardImpl(args), `board:${String(args.board ?? "").replace(/^board:/, "")}`);
+  }
+  showBoard(args: ShowBoardArgs): Promise<string> {
+    return this.serialized("show_board", () => this.showBoardImpl(args), `board:${String(args.board ?? "").replace(/^board:/, "")}`);
   }
   createBoard(args: { name: string; type: BoardType; explanation?: string }): Promise<string> {
     return this.serialized("create_board", () => this.createBoardImpl(args), `board:${String(args.name ?? "")}`);
@@ -1384,6 +1394,47 @@ export class ToolHost {
         );
       },
     );
+  }
+
+  /**
+   * show_board: the Sketch board opened, the view gliding to elements (or a region) and
+   * outlining them while the explanation is spoken; a step, never a chapter or a change.
+   */
+  private async showBoardImpl(args: ShowBoardArgs): Promise<string> {
+    this.afterEdit = false;
+    const target = await this.sketchBoard(args.board, false);
+    if (typeof target === "string") return target;
+    const { name, rel } = target;
+    const board = await this.deps.boards!.read(name);
+    if (!board) return `ERROR: there's no board named "${name}".`;
+    const ids = Array.isArray(args.ids) ? args.ids.map(String).filter(Boolean) : [];
+    const r = args.region;
+    const region = r && [r.x, r.y, r.width, r.height].every((v) => typeof v === "number" && Number.isFinite(v)) ? { x: r.x, y: r.y, width: Math.max(1, r.width), height: Math.max(1, r.height) } : undefined;
+    if (!ids.length && !region) return "ERROR: give ids or a region to show.";
+    const there = new Set(parseScene(board.content).elements.filter((e) => !e.isDeleted).map((e) => e.id));
+    const missing = ids.find((id) => !there.has(id));
+    if (missing !== undefined) return `ERROR: no element with id "${missing}" on the board (read_board lists the ids).`;
+    const what = ids.length ? `${ids.length} element${ids.length === 1 ? "" : "s"}` : "a region";
+    const result = `showing ${what} on ${rel}`.replace("showing a region on", "showing a region of");
+    const explanation = String(args.explanation ?? "").trim();
+    return this.paced(interruptedSay, async (run) => {
+      const { ui } = this.deps;
+      const shown = await this.atLive("step", run.signal, () => {
+        const id = `show-board-${++this.termSeq}-${Date.now().toString(36)}`;
+        ui.broadcast({ type: "tool_step", id, phase: "start", tool: "show_board", label: `Showed \`${rel}\` · ${what}`, args: JSON.stringify({ board: name, ...(ids.length ? { ids } : {}), ...(region ? { region } : {}) }) });
+        ui.broadcast({ type: "tool_step", id, phase: "end", result });
+        ui.broadcast({ type: "editor_open", path: rel, content: board.content });
+        ui.broadcast({ type: "board_show", path: rel, ...(ids.length ? { ids } : {}), ...(region ? { region } : {}) });
+        this.known.set(rel, board.content);
+      });
+      if (!shown) return "aborted";
+      if (explanation) {
+        ui.transcript("agent", explanation);
+        ui.setStatus("speaking");
+        await this.speak(explanation, run.signal);
+      }
+      return result;
+    });
   }
 
   /** create_board: a new Notes or Sketch board, opened (Follow file shows it); the explanation is spoken first. */

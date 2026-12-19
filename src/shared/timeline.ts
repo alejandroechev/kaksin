@@ -22,6 +22,8 @@ export type TimelineInput =
   | { kind: "saved" | "rollback"; path: string; content: string }
   /** show_file: lines outlined in `path` (not an editor change), until the next editor step, edit, command, tool step or question. */
   | { kind: "show"; path: string; fromLine: number; toLine: number }
+  /** show_board: elements (or a region) of a Sketch board pointed at, with the same lifetime as show_file's outline. */
+  | { kind: "point"; path: string; ids?: string[]; region?: { x: number; y: number; width: number; height: number } }
   /** The agent deleted the file (delete_file). */
   | { kind: "removed"; path: string }
   | { kind: "insert"; path: string; at: number; text: string }
@@ -51,8 +53,8 @@ export type TimelineInput =
 
 export type TimelineEvent = TimelineInput & { t: number };
 
-type EditorEvent = Exclude<Extract<TimelineEvent, { path: string }>, { kind: "show" }>;
-export type EditorInput = Exclude<Extract<TimelineInput, { path: string }>, { kind: "show" }>;
+type EditorEvent = Exclude<Extract<TimelineEvent, { path: string }>, { kind: "show" | "point" }>;
+export type EditorInput = Exclude<Extract<TimelineInput, { path: string }>, { kind: "show" | "point" }>;
 
 export interface TimelineDoc {
   path: string;
@@ -326,7 +328,17 @@ export class Timeline {
     for (let i = upTo(this.all, t) - 1; i >= 0; i--) {
       const e = this.all[i]!;
       if (e.kind === "show") return { path: e.path, fromLine: e.fromLine, toLine: e.toLine };
-      if (SHOW_ENDS.has(e.kind)) return null;
+      if (e.kind === "point" || SHOW_ENDS.has(e.kind)) return null;
+    }
+    return null;
+  }
+
+  /** show_board's outline at `t` (null: none). */
+  pointAt(t: number): { path: string; ids?: string[]; region?: { x: number; y: number; width: number; height: number } } | null {
+    for (let i = upTo(this.all, t) - 1; i >= 0; i--) {
+      const e = this.all[i]!;
+      if (e.kind === "point") return { path: e.path, ...(e.ids ? { ids: e.ids } : {}), ...(e.region ? { region: e.region } : {}) };
+      if (e.kind === "show" || SHOW_ENDS.has(e.kind)) return null;
     }
     return null;
   }

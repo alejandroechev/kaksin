@@ -19,10 +19,19 @@ export interface IslandOptions {
   scene: string;
   /** I may change it (at live, and allowed to). */
   editable: boolean;
-  /** Elements to bring into view (the one being drawn, or show_board's). */
-  follow: string[] | null;
-  /** Elements to outline (show_board). */
-  outline: string[] | null;
+  /** Elements (or a region) to bring into view: the one being drawn, or show_board's (fitted in view). */
+  follow: string[] | Region | null;
+  /** Elements (or a region) to outline (show_board). */
+  outline: string[] | Region | null;
+  /** Fit what's followed in view (show_board), rather than just scrolling to it. */
+  fit?: boolean;
+}
+
+export interface Region {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 export interface IslandCallbacks {
@@ -191,33 +200,52 @@ export class Island {
   }
 
   private camera(opts: IslandOptions): void {
-    const ids = opts.follow ?? [];
-    const k = ids.join(",");
-    if (!ids.length || k === this.lastFollow || !this.api) {
-      if (!ids.length) this.lastFollow = "";
+    const target = opts.follow;
+    const k = JSON.stringify(target ?? null) + String(opts.fit);
+    if (!target || (Array.isArray(target) && !target.length) || k === this.lastFollow || !this.api) {
+      if (!target) this.lastFollow = "";
       return;
     }
     this.lastFollow = k;
-    const els = (this.api.getSceneElements() as SketchElement[]).filter((e) => ids.includes(e.id));
-    if (els.length) this.api.scrollToContent(els, { fitToViewport: false, animate: true, duration: 300 });
+    if (!Array.isArray(target)) {
+      // A region: centred (and zoomed out to fit when it's bigger than the view).
+      const s = this.api.getAppState();
+      const zoom = Math.min(s.zoom.value, (s.width * 0.85) / target.width, (s.height * 0.85) / target.height);
+      const z = Math.max(0.1, Math.min(zoom, 2));
+      this.api.updateScene({ appState: { zoom: { value: z }, scrollX: s.width / (2 * z) - (target.x + target.width / 2), scrollY: s.height / (2 * z) - (target.y + target.height / 2) }, captureUpdate: "NEVER" });
+      return;
+    }
+    const els = (this.api.getSceneElements() as SketchElement[]).filter((e) => target.includes(e.id));
+    if (els.length) this.api.scrollToContent(els, opts.fit ? { fitToViewport: true, viewportZoomFactor: 0.7, animate: true, duration: 400 } : { fitToViewport: false, animate: true, duration: 300 });
   }
 
   private drawOutline(): void {
-    const ids = this.opts?.outline ?? null;
+    const target = this.opts?.outline ?? null;
     const api = this.api;
-    if (!ids?.length || !api) {
+    if (!target || (Array.isArray(target) && !target.length) || !api) {
       this.outlineEl.hidden = true;
       return;
     }
-    const els = (api.getSceneElements() as SketchElement[]).filter((e) => ids.includes(e.id));
-    if (!els.length) {
-      this.outlineEl.hidden = true;
-      return;
+    let x1: number;
+    let y1: number;
+    let x2: number;
+    let y2: number;
+    if (Array.isArray(target)) {
+      const els = (api.getSceneElements() as SketchElement[]).filter((e) => target.includes(e.id));
+      if (!els.length) {
+        this.outlineEl.hidden = true;
+        return;
+      }
+      x1 = Math.min(...els.map((e) => Math.min(e.x, e.x + e.width)));
+      y1 = Math.min(...els.map((e) => Math.min(e.y, e.y + e.height)));
+      x2 = Math.max(...els.map((e) => Math.max(e.x, e.x + e.width)));
+      y2 = Math.max(...els.map((e) => Math.max(e.y, e.y + e.height)));
+    } else {
+      x1 = target.x;
+      y1 = target.y;
+      x2 = target.x + target.width;
+      y2 = target.y + target.height;
     }
-    const x1 = Math.min(...els.map((e) => Math.min(e.x, e.x + e.width)));
-    const y1 = Math.min(...els.map((e) => Math.min(e.y, e.y + e.height)));
-    const x2 = Math.max(...els.map((e) => Math.max(e.x, e.x + e.width)));
-    const y2 = Math.max(...els.map((e) => Math.max(e.y, e.y + e.height)));
     const state = api.getAppState();
     const a = sceneCoordsToViewportCoords({ sceneX: x1, sceneY: y1 }, state);
     const b = sceneCoordsToViewportCoords({ sceneX: x2, sceneY: y2 }, state);

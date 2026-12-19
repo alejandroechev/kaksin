@@ -61,6 +61,8 @@ export interface PlayerView {
   tool: ToolStepState | null;
   /** show_file's outline at the playhead. */
   show: { path: string; fromLine: number; toLine: number } | null;
+  /** show_board's outline at the playhead. */
+  point: { path: string; ids?: string[]; region?: { x: number; y: number; width: number; height: number } } | null;
   /** The edits as chapters, and the one at the playhead (-1: before the first). */
   chapters: readonly Chapter[];
   chapter: number;
@@ -217,6 +219,9 @@ export class Player {
       case "editor_show":
         tl.record({ kind: "show", path: msg.path, fromLine: msg.fromLine, toLine: msg.toLine });
         break;
+      case "board_show":
+        tl.record({ kind: "point", path: msg.path, ...(msg.ids ? { ids: msg.ids } : {}), ...(msg.region ? { region: msg.region } : {}) });
+        break;
       case "waiting_for_navigator":
         tl.record({ kind: "question", text: msg.question });
         break;
@@ -289,6 +294,7 @@ export class Player {
       command: this.timeline.commandAt(at),
       tool: this.timeline.toolAt(at),
       show: this.timeline.showAt(at),
+      point: this.timeline.pointAt(at),
       wheel: this.wheel,
       driving: this.driving,
       chapters: this.timeline.chapters(),

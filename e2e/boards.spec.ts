@@ -518,3 +518,38 @@ test("AT-16: selected sketch elements and selected note lines become chips; thei
   expect(p2).toContain("They selected board:n lines 3–4:");
   expect(p2).toContain("<<<SELECTION board:n:3–4\n- Email field\n-");
 });
+
+type ViewHooks = { __kaksin: { sketchViewport(): { x: number; y: number; width: number; height: number }; sketchOutline(): { x: number; y: number; width: number; height: number } | null; view(): { chapters: unknown[] } } };
+const inView = (page: Page, ids: string[]) =>
+  page.evaluate((ids) => {
+    const h = (window as unknown as ViewHooks & SketchHooks).__kaksin;
+    const vp = h.sketchViewport();
+    return h.sketchElements().filter((e) => ids.includes(e.id)).every((e) => e.x >= vp.x && e.y >= vp.y && e.x + e.width <= vp.x + vp.width && e.y + e.height <= vp.y + vp.height);
+  }, ids);
+const outline = (page: Page) => page.evaluate(() => (window as unknown as ViewHooks).__kaksin.sketchOutline());
+
+// AT-17: show_board points at elements without changing anything; the outline replays on rewind.
+test("AT-17: show_board glides to off-screen elements and outlines them; nothing changes, no chapter; the outline is there again on rewind", async ({ page }) => {
+  await idleSession(page, "boards-at17");
+  await createBoard(page, "far", "sketch");
+  await turn(page, "draw far boxes on board far");
+  // Scroll far away from the targets.
+  const canvas = page.locator("#sketch-host canvas.interactive");
+  await canvas.hover();
+  for (let i = 0; i < 8; i++) await page.mouse.wheel(-1500, -1500);
+  await expect.poll(() => inView(page, ["far-1", "far-2"])).toBe(false);
+  const before = (await boardsApi(page, "far")).content;
+  const chapters = (await page.evaluate(() => (window as unknown as ViewHooks).__kaksin.view().chapters.length)) as number;
+  await turn(page, "point at the far boxes on board far");
+  await expect.poll(() => inView(page, ["far-1", "far-2"]), { timeout: 10_000 }).toBe(true);
+  expect(await outline(page)).not.toBeNull();
+  expect((await boardsApi(page, "far")).content).toBe(before);
+  expect(await page.evaluate(() => (window as unknown as ViewHooks).__kaksin.view().chapters.length)).toBe(chapters);
+  // Back before it (no outline), then to it again.
+  await page.locator('.rail-btn[data-pane="changes"]').click();
+  await editRow(page, "Far boxes").click();
+  await expect.poll(() => outline(page)).toBeNull();
+  await page.locator('.tl-marker[data-kind="tool"]').last().click();
+  await expect.poll(() => outline(page), { timeout: 10_000 }).not.toBeNull();
+  await expect.poll(() => inView(page, ["far-1", "far-2"]), { timeout: 10_000 }).toBe(true);
+});

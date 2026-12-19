@@ -322,3 +322,23 @@ describe("create_board / list_boards", () => {
     expect(await empty.run(empty.host.listBoards())).toBe("No boards yet (create_board makes one).");
   });
 });
+
+describe("show_board", () => {
+  it("points at elements (the board opens, an outline, the explanation spoken); no chapter, nothing changed", async () => {
+    await boards.create("s", "sketch");
+    const t0 = setup({ speed: 0 });
+    await t0.run(t0.host.drawOnBoard({ board: "s", explanation: "", elements: [{ type: "rectangle", id: "a", x: 0, y: 0, width: 50, height: 50 }, { type: "rectangle", id: "b", x: 3000, y: 2000, width: 50, height: 50 }] }));
+    const before = (await boards.read("s"))!.content;
+    const t = setup({ speed: 0 });
+    expect(await t.run(t.host.showBoard({ board: "s", ids: ["a", "b"], explanation: "These two." }))).toBe("showing 2 elements on board:s");
+    expect(t.ui.of("board_show")[0]).toEqual({ type: "board_show", path: "board:s", ids: ["a", "b"] });
+    expect(t.ui.of("editor_open").at(-1)).toMatchObject({ path: "board:s" });
+    expect(t.ui.of("sentence_start")[0]!.text).toBe("These two.");
+    expect(t.ui.of("edit_card")).toEqual([]);
+    expect(t.ui.of("tool_step")[0]).toMatchObject({ phase: "start", tool: "show_board", label: "Showed `board:s` · 2 elements" });
+    expect((await boards.read("s"))!.content).toBe(before);
+    expect(await t.run(t.host.showBoard({ board: "s", region: { x: 0, y: 0, width: 100, height: 100 } }))).toBe("showing a region of board:s");
+    expect(await t.run(t.host.showBoard({ board: "s", ids: ["zz"] }))).toMatch(/^ERROR: no element with id "zz"/);
+    expect(await t.run(t.host.showBoard({ board: "s" }))).toMatch(/^ERROR: give ids or a region/);
+  });
+});

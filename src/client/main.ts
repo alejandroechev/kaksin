@@ -612,7 +612,9 @@ function render(): void {
     const editable = !v.behind && (drive.on ? drive.path === s.path && !drive.handing : drive.state !== "navigator");
     // Follow scroll: the view follows what the agent draws.
     const follow = state.followScroll && !drive.on && v.doc?.path === s.path && v.doc.focus?.length ? v.doc.focus : null;
-    sketchView.show(s.path, { scene: s.raw || emptySceneJson(), editable, follow, outline: null });
+    // show_board: the view glides to what the agent points at, outlined.
+    const point = !drive.on && v.point && v.point.path === s.path ? (v.point.ids ?? v.point.region ?? null) : null;
+    sketchView.show(s.path, { scene: s.raw || emptySceneJson(), editable, follow: point ?? follow, outline: point, fit: point !== null });
   } else sketchView.hide();
   $("editor-area").classList.toggle("notes-board", notesShown);
   $("board-preview").hidden = !notesShown;
@@ -2612,6 +2614,10 @@ state.audible = audibleNow({ visibility: document.visibilityState, focused: docu
   sketchElements: () => sketchView.elements(),
   sketchLoaded: () => sketchView.loaded,
   sketchViewport: () => sketchView.viewport(),
+  sketchOutline: () => {
+    const r = sketchView.outlineBox();
+    return r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null;
+  },
   changes: () => state.hunks,
   speed: () => player.speed,
 };

@@ -528,3 +528,19 @@ describe("Timeline: Sketch boards", () => {
     expect(at(350).focus).toEqual(["a"]);
   });
 });
+
+describe("Timeline: show_board's outline", () => {
+  it("lasts through speech and ends at the agent's next editor step, like show_file's", async () => {
+    const clock = new ManualClock();
+    const tl = new Timeline(clock);
+    tl.record({ kind: "point", path: "board:s", ids: ["a", "b"] });
+    await clock.advance(10);
+    tl.record({ kind: "sentence", text: "Here." });
+    await clock.advance(10);
+    expect(tl.pointAt(tl.now())).toEqual({ path: "board:s", ids: ["a", "b"] });
+    tl.record({ kind: "scene", path: "board:s", content: "{}" });
+    await clock.advance(10);
+    expect(tl.pointAt(tl.now())).toBeNull();
+    expect(tl.pointAt(15)).toEqual({ path: "board:s", ids: ["a", "b"] });
+  });
+});

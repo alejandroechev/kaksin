@@ -36,7 +36,7 @@ export class SketchView {
   /** Shows `path`'s scene; a call with the same options does nothing. */
   show(path: string, opts: IslandOptions): void {
     this.host.hidden = false;
-    const same = this.last && this.path === path && this.last.scene === opts.scene && this.last.editable === opts.editable && String(this.last.follow) === String(opts.follow) && String(this.last.outline) === String(opts.outline);
+    const same = this.last && this.path === path && this.last.scene === opts.scene && this.last.editable === opts.editable && JSON.stringify(this.last.follow) === JSON.stringify(opts.follow) && JSON.stringify(this.last.outline) === JSON.stringify(opts.outline) && this.last.fit === opts.fit;
     if (same) return;
     this.path = path;
     this.last = opts;
@@ -68,6 +68,12 @@ export class SketchView {
 
   viewport(): { x: number; y: number; width: number; height: number } | null {
     return this.island?.viewport() ?? null;
+  }
+
+  /** The outline drawn (show_board), on screen; null: none. */
+  outlineBox(): DOMRect | null {
+    const el = this.host.querySelector<HTMLElement>(".sketch-outline");
+    return el && !el.hidden ? el.getBoundingClientRect() : null;
   }
 }
 
