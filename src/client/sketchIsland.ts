@@ -1,0 +1,248 @@
+// @test-skip: the Excalidraw React island is exercised end to end (e2e/boards.spec.ts); its pure parts live in shared/sketch.ts.
+/**
+ * The Sketch board's Excalidraw canvas: a React island, loaded (with React and Excalidraw)
+ * only when a Sketch board is shown. The scene comes from the server (the board's content,
+ * or its version at the playhead); my changes go back through `onLocalChange`. Also renders
+ * what only a browser can: a scene as PNG / SVG, Mermaid as Excalidraw elements.
+ */
+import { createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { Excalidraw, convertToExcalidrawElements, exportToBlob, exportToSvg, restoreElements, sceneCoordsToViewportCoords } from "@excalidraw/excalidraw";
+import "@excalidraw/excalidraw/index.css";
+import { mergeScenes, parseScene, serializeScene, type SketchElement } from "../shared/sketch";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Api = any;
+
+export interface IslandOptions {
+  /** The scene to show (a board's content). */
+  scene: string;
+  /** I may change it (at live, and allowed to). */
+  editable: boolean;
+  /** Elements to bring into view (the one being drawn, or show_board's). */
+  follow: string[] | null;
+  /** Elements to outline (show_board). */
+  outline: string[] | null;
+}
+
+export interface IslandCallbacks {
+  /** I changed the scene (debounced): its content. */
+  onLocalChange(scene: string): void;
+  /** The elements I selected (ids). */
+  onSelection(ids: string[]): void;
+}
+
+const key = (els: readonly SketchElement[]) =>
+  els
+    .filter((e) => !e.isDeleted)
+    .map((e) => `${e.id}:${e.version ?? 0}`)
+    .join(",");
+
+export class Island {
+  private api: Api | null = null;
+  private readonly root: Root;
+  private opts: IslandOptions | null = null;
+  /** The scene last applied from outside (what my changes are relative to). */
+  private applied = "";
+  private appliedKey = "";
+  /** My changes not yet handed over. */
+  private dirty = false;
+  private timer = 0;
+  private selTimer = 0;
+  private lastSel = "";
+  private lastFollow = "";
+  private ready: Promise<void>;
+  private resolveReady!: () => void;
+  private readonly outlineEl: HTMLElement;
+  private readonly canvasEl: HTMLElement;
+
+  constructor(private readonly host: HTMLElement, private readonly cb: IslandCallbacks) {
+    this.ready = new Promise((r) => (this.resolveReady = r));
+    this.canvasEl = document.createElement("div");
+    this.canvasEl.className = "sketch-canvas";
+    this.outlineEl = document.createElement("div");
+    this.outlineEl.className = "sketch-outline";
+    this.outlineEl.dataset.testid = "pp-board-outline";
+    this.outlineEl.hidden = true;
+    host.append(this.canvasEl, this.outlineEl);
+    this.root = createRoot(this.canvasEl);
+  }
+
+  private renderReact(editable: boolean, initial: string): void {
+    const scene = parseScene(initial);
+    this.root.render(
+      createElement(Excalidraw as any, {
+        excalidrawAPI: (api: Api) => {
+          if (this.api) return;
+          this.api = api;
+          this.resolveReady();
+        },
+        initialData: { elements: restoreElements(scene.elements as any, null, { refreshDimensions: false, repairBindings: true }), appState: { viewBackgroundColor: "#ffffff", theme: "dark" }, scrollToContent: true },
+        viewModeEnabled: !editable,
+        theme: "dark",
+        UIOptions: { canvasActions: { loadScene: false, saveToActiveFile: false, export: false, saveAsImage: false, toggleTheme: false } },
+        onChange: (elements: readonly SketchElement[], appState: any) => this.changed(elements, appState),
+      }),
+    );
+  }
+
+  /** Shows the scene (a new one, or the same one moved on). */
+  async update(opts: IslandOptions): Promise<void> {
+    const first = this.opts === null;
+    const editableChanged = this.opts?.editable !== opts.editable;
+    this.opts = opts;
+    if (first || editableChanged) this.renderReact(opts.editable, first ? opts.scene : this.applied);
+    if (first) {
+      this.applied = opts.scene;
+      this.appliedKey = key(parseScene(opts.scene).elements);
+    }
+    await this.ready;
+    if (this.opts !== opts) return;
+    if (opts.scene !== this.applied) this.apply(opts.scene);
+    this.camera(opts);
+    this.drawOutline();
+  }
+
+  private apply(scene: string): void {
+    const api = this.api;
+    if (!api) return;
+    let next = scene;
+    // My changes not handed over yet stay over the incoming scene (per element).
+    if (this.dirty) next = mergeScenes(this.applied, scene, this.current());
+    this.applied = scene;
+    const els = parseScene(next).elements;
+    this.appliedKey = key(parseScene(scene).elements);
+    api.updateScene({ elements: restoreElements(els as any, null, { refreshDimensions: false, repairBindings: true }), captureUpdate: "NEVER" });
+  }
+
+  private current(): string {
+    const api = this.api;
+    if (!api) return this.applied;
+    const base = parseScene(this.applied);
+    return serializeScene({ ...base, elements: (api.getSceneElementsIncludingDeleted() as SketchElement[]).filter((e) => !e.isDeleted).map((e) => ({ ...e })) });
+  }
+
+  private changed(elements: readonly SketchElement[], appState: any): void {
+    this.drawOutline();
+    const ids = Object.keys(appState?.selectedElementIds ?? {}).filter((id) => appState.selectedElementIds[id]);
+    const sel = ids.sort().join(",");
+    if (sel !== this.lastSel) {
+      this.lastSel = sel;
+      window.clearTimeout(this.selTimer);
+      this.selTimer = window.setTimeout(() => this.cb.onSelection(ids), 250);
+    }
+    if (!this.opts?.editable) return;
+    if (key(elements) === this.appliedKey) return;
+    // Not mine while a pointer is still down (a shape being dragged out): the change ends with it.
+    this.dirty = true;
+    window.clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => this.flush(), 400);
+  }
+
+  private flush(): void {
+    if (!this.dirty || !this.api) return;
+    const state = this.api.getAppState();
+    if (state.newElement || state.editingTextElement || state.resizingElement || state.selectedLinearElement?.isDragging) {
+      this.timer = window.setTimeout(() => this.flush(), 300);
+      return;
+    }
+    const scene = this.current();
+    this.dirty = false;
+    this.applied = scene;
+    this.appliedKey = key(parseScene(scene).elements);
+    this.cb.onLocalChange(scene);
+  }
+
+  /** My changes not handed over yet, now (a save before something else happens). */
+  flushNow(): void {
+    window.clearTimeout(this.timer);
+    this.flush();
+  }
+
+  private camera(opts: IslandOptions): void {
+    const ids = opts.follow ?? [];
+    const k = ids.join(",");
+    if (!ids.length || k === this.lastFollow || !this.api) {
+      if (!ids.length) this.lastFollow = "";
+      return;
+    }
+    this.lastFollow = k;
+    const els = (this.api.getSceneElements() as SketchElement[]).filter((e) => ids.includes(e.id));
+    if (els.length) this.api.scrollToContent(els, { fitToViewport: false, animate: true, duration: 300 });
+  }
+
+  private drawOutline(): void {
+    const ids = this.opts?.outline ?? null;
+    const api = this.api;
+    if (!ids?.length || !api) {
+      this.outlineEl.hidden = true;
+      return;
+    }
+    const els = (api.getSceneElements() as SketchElement[]).filter((e) => ids.includes(e.id));
+    if (!els.length) {
+      this.outlineEl.hidden = true;
+      return;
+    }
+    const x1 = Math.min(...els.map((e) => Math.min(e.x, e.x + e.width)));
+    const y1 = Math.min(...els.map((e) => Math.min(e.y, e.y + e.height)));
+    const x2 = Math.max(...els.map((e) => Math.max(e.x, e.x + e.width)));
+    const y2 = Math.max(...els.map((e) => Math.max(e.y, e.y + e.height)));
+    const state = api.getAppState();
+    const a = sceneCoordsToViewportCoords({ sceneX: x1, sceneY: y1 }, state);
+    const b = sceneCoordsToViewportCoords({ sceneX: x2, sceneY: y2 }, state);
+    const box = this.host.getBoundingClientRect();
+    const pad = 8;
+    Object.assign(this.outlineEl.style, { left: `${a.x - box.left - pad}px`, top: `${a.y - box.top - pad}px`, width: `${b.x - a.x + pad * 2}px`, height: `${b.y - a.y + pad * 2}px` });
+    this.outlineEl.hidden = false;
+  }
+
+  /** The elements on the canvas now (tests, chips). */
+  elements(): SketchElement[] {
+    return this.api ? (this.api.getSceneElements() as SketchElement[]).map((e) => ({ ...e })) : [];
+  }
+
+  /** The elements I selected. */
+  selected(): SketchElement[] {
+    if (!this.api) return [];
+    const ids = this.api.getAppState().selectedElementIds ?? {};
+    return (this.api.getSceneElements() as SketchElement[]).filter((e) => ids[e.id]);
+  }
+
+  /** Visible on screen: the viewport in scene coordinates. */
+  viewport(): { x: number; y: number; width: number; height: number } | null {
+    if (!this.api) return null;
+    const s = this.api.getAppState();
+    return { x: -s.scrollX, y: -s.scrollY, width: s.width / s.zoom.value, height: s.height / s.zoom.value };
+  }
+
+  unmount(): void {
+    window.clearTimeout(this.timer);
+    window.clearTimeout(this.selTimer);
+    this.root.unmount();
+    this.host.replaceChildren();
+  }
+}
+
+/** A scene as a PNG (base64) or SVG markup. */
+export async function renderScene(scene: string, kind: "png" | "svg"): Promise<string> {
+  const s = parseScene(scene);
+  const elements = restoreElements(s.elements as any, null, { refreshDimensions: false, repairBindings: true }).filter((e: any) => !e.isDeleted);
+  const appState = { exportBackground: true, viewBackgroundColor: "#ffffff", exportWithDarkMode: false };
+  if (kind === "svg") {
+    const svg = await exportToSvg({ elements, appState, files: (s.files ?? {}) as any });
+    return svg.outerHTML;
+  }
+  const blob = await exportToBlob({ elements, appState, files: (s.files ?? {}) as any, mimeType: "image/png" });
+  const buf = new Uint8Array(await blob.arrayBuffer());
+  let bin = "";
+  for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/** Mermaid as Excalidraw elements (JSON), converted the way Excalidraw's own dialog does. */
+export async function mermaidElements(source: string): Promise<string> {
+  const { parseMermaidToExcalidraw } = await import("@excalidraw/mermaid-to-excalidraw");
+  const { elements, files } = await parseMermaidToExcalidraw(source, { themeVariables: { fontSize: "16px" } } as any);
+  const out = convertToExcalidrawElements(elements as any, { regenerateIds: true });
+  return JSON.stringify({ elements: out, files: files ?? {} });
+}

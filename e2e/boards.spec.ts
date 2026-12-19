@@ -159,3 +159,48 @@ test("AT-4: the agent types a plan into a Notes board gradually; it comes forwar
   expect((await boardsApi(page, "plan")).content).toContain("flowchart TD");
   expect(await listing(ws)).toEqual(before);
 });
+
+type SketchHooks = { __kaksin: { sketchElements(): Array<{ id: string; type: string; text?: string; containerId?: string | null; x: number; y: number; width: number; height: number }>; sketchLoaded(): boolean } };
+const sketchElements = (page: Page) => page.evaluate(() => (window as unknown as SketchHooks).__kaksin.sketchElements());
+
+/** Draws a rectangle (Excalidraw's R tool) and types `label` into it. */
+async function drawLabelledBox(page: Page, label: string, at = { x: 300, y: 250 }) {
+  const canvas = page.locator("#sketch-host canvas.interactive");
+  await expect(canvas).toBeVisible({ timeout: 20_000 });
+  const box = (await canvas.boundingBox())!;
+  await page.keyboard.press("Escape");
+  await canvas.click({ position: { x: box.width - 120, y: box.height - 160 } });
+  await page.keyboard.press("r");
+  await page.mouse.move(box.x + at.x, box.y + at.y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + at.x + 160, box.y + at.y + 70, { steps: 8 });
+  await page.mouse.up();
+  // Enter on a selected shape edits its label.
+  await page.keyboard.press("Enter");
+  await page.keyboard.type(label);
+  await page.keyboard.press("Escape");
+}
+
+// AT-6 (I draw; it persists in Excalidraw format) and AT-7 (Excalidraw loads only with a Sketch board).
+test("AT-6/AT-7: Excalidraw loads only when a Sketch board opens; I draw a labelled box and it's there after a reload", async ({ page }) => {
+  const requests: string[] = [];
+  page.on("request", (r) => requests.push(r.url()));
+  await idleSession(page, "boards-sketch");
+  await page.waitForTimeout(500);
+  const codeOnly = requests.length;
+  expect(requests.some((u) => /sketchIsland|excalidraw/i.test(u))).toBe(false);
+  expect(await page.evaluate(() => (window as unknown as SketchHooks).__kaksin.sketchLoaded())).toBe(false);
+  await createBoard(page, "login", "sketch");
+  await expect.poll(() => requests.slice(codeOnly).some((u) => /sketchIsland/.test(u)), { timeout: 20_000 }).toBe(true);
+  await drawLabelledBox(page, "Sign in");
+  await expect.poll(async () => JSON.parse((await boardsApi(page, "login")).content).elements.some((e: { type: string; text?: string }) => e.type === "text" && e.text === "Sign in"), { timeout: 15_000 }).toBe(true);
+  // Nothing came from outside this server (Excalidraw's fonts included).
+  expect(requests.filter((u) => !u.startsWith("http://localhost:4318/") && !u.startsWith("data:") && !u.startsWith("blob:"))).toEqual([]);
+  await page.reload();
+  await openBoards(page);
+  await boardRow(page, "login").locator(".bd-open").click();
+  await expect.poll(async () => (await sketchElements(page)).map((e) => e.type).sort(), { timeout: 20_000 }).toEqual(["rectangle", "text"]);
+  expect((await sketchElements(page)).find((e) => e.type === "text")!.text).toBe("Sign in");
+  const scene = JSON.parse((await boardsApi(page, "login")).content);
+  expect(scene.type).toBe("excalidraw");
+});

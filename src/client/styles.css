@@ -2466,3 +2466,32 @@ input[type="range"] {
   opacity: 0.7;
   border-left: 2px solid #f9e2af;
 }
+.sketch-host {
+  position: absolute;
+  inset: 0 0 var(--sub-h) 0;
+  z-index: 1;
+  background: #121212;
+}
+.sketch-host[hidden] {
+  display: none;
+}
+.sketch-canvas {
+  position: absolute;
+  inset: 0;
+}
+.editor-area.sketch-board #editor,
+.editor-area.sketch-board .ruler {
+  visibility: hidden;
+}
+.sketch-outline {
+  position: absolute;
+  pointer-events: none;
+  border: 2px solid #f9e2af;
+  border-radius: 8px;
+  box-shadow: 0 0 0 4px rgba(249, 226, 175, 0.18);
+  z-index: 3;
+  transition: left 0.25s, top 0.25s, width 0.25s, height 0.25s;
+}
+.sketch-outline[hidden] {
+  display: none;
+}

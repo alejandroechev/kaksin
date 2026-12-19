@@ -56,7 +56,8 @@ import { formatClock, formatSpeed, type TimelineMarker } from "../shared/timelin
 import { lfOffset, rawSlice, toLf } from "../shared/eol";
 import { WorkspacePicker } from "./workspacePicker";
 import { NotesPreview } from "./notesPreview";
-import { boardNameOf, boardPath, isBoardPath, sameBoardName, type BoardMeta, type BoardType } from "../shared/boards";
+import { SketchView, renderInPage } from "./sketchView";
+import { boardNameOf, boardPath, emptySceneJson, isBoardPath, sameBoardName, type BoardMeta, type BoardType } from "../shared/boards";
 import { DEFAULT_CHANGE_PAUSE_MS, DEFAULT_COMMAND_TIMEOUT_SEC, DEFAULT_EDIT_PAUSE_MS, MAX_COMMAND_TIMEOUT_SEC, MIN_COMMAND_TIMEOUT_SEC, type AgentStatus, type ClientMessage, type ModelInfo, type ServerMessage, type Settings, type TranscriptEntry } from "../shared/protocol";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -211,6 +212,10 @@ function connect(): void {
 // ---------- components ----------
 const editor = new CodeEditor($("editor"));
 const notesPreview = new NotesPreview($("board-preview"));
+const sketchView = new SketchView($("sketch-host"), {
+  onLocalChange: (scene) => sketchChanged(scene),
+  onSelection: () => {},
+});
 const askInput = $<HTMLTextAreaElement>("ask-input");
 const transcriptEl = $("transcript");
 const terminalEl = $("terminal");
@@ -535,10 +540,13 @@ function render(): void {
   const highlight = s.highlight ? { from: lfOffset(s.raw, s.highlight.from), to: lfOffset(s.raw, s.highlight.to) } : null;
   // Only while Follow scroll is on and the player plays does anything scroll the editor (never a paused seek).
   const auto = !drive.on && autoScrolls({ followScroll: state.followScroll, paused: v.paused, pending: v.pending !== null });
-  editor.render(s.path, toLf(s.raw), drive.on ? null : caret, drive.on ? null : highlight, auto);
-  const ownBoard = ownBoardEditable(s.path, v);
+  const sketchShown = boardHeader(s.path, state.boards)?.type === "sketch";
+  if (sketchShown) editor.render(s.path, "", null, null, false);
+  else editor.render(s.path, toLf(s.raw), drive.on ? null : caret, drive.on ? null : highlight, auto);
+  // Editable once its content is here (a board just opened is read first).
+  const ownBoard = ownBoardEditable(s.path, v) && (s.historical || state.disk.has(s.path!) || ownEdits.drafts.has(s.path!));
   syncOwnEdits(ownBoard ? s.path : null, s.raw);
-  editor.setEditable(drive.on ? !drive.handing && !!drive.path && drive.drafts.has(drive.path) : ownBoard && boardHeader(s.path, state.boards)?.type === "notes");
+  editor.setEditable(!sketchShown && (drive.on ? !drive.handing && !!drive.path && drive.drafts.has(drive.path) : ownBoard));
   const target = carding && overlay.kind === "card" ? overlay.chapter.card.target : null;
   // show_file: the agent points at lines of the file shown (an outline, the camera on them).
   const pointed = !carding && v.show && v.show.path === s.path && !drive.on ? v.show : null;
@@ -549,7 +557,7 @@ function render(): void {
 
   // The agent's changes: marks (or the inline diff), the ruler, and the counts.
   // Marks off: no diff at all.
-  const hunks = state.changeView === "off" ? [] : currentHunks(v, s);
+  const hunks = state.changeView === "off" || sketchShown ? [] : currentHunks(v, s);
   state.hunks = hunks;
   editor.setChanges(hunks, state.changeView, typingLine(toLf(s.raw), caret, state.status, carding));
   const counts = changeCounts(hunks);
@@ -577,6 +585,12 @@ function render(): void {
   const board = boardHeader(s.path, state.boards);
   // A Notes board: the editor and its live preview side by side.
   const notesShown = board?.type === "notes" && !s.absent;
+  // A Sketch board: the Excalidraw canvas instead of the editor.
+  $("editor-area").classList.toggle("sketch-board", sketchShown && !s.absent);
+  if (sketchShown && !s.absent && s.path) {
+    const editable = (drive.on ? drive.path === s.path && !drive.handing && drive.drafts.has(s.path) : ownBoard) && !v.behind;
+    sketchView.show(s.path, { scene: s.raw || emptySceneJson(), editable, follow: null, outline: null });
+  } else sketchView.hide();
   $("editor-area").classList.toggle("notes-board", notesShown);
   $("board-preview").hidden = !notesShown;
   if (notesShown) notesPreview.show(toLf(s.raw));
@@ -1093,6 +1107,17 @@ function wireBoards(): void {
 let pendingBoard: string | null = null;
 
 // ---------- my own board edits (the agent idle) ----------
+
+/** I changed the Sketch board shown (Excalidraw, debounced): at the wheel or (the agent idle) my own edit. */
+function sketchChanged(scene: string): void {
+  const path = shown().path;
+  if (!path || !isBoardPath(path)) return;
+  if (drive.on) {
+    if (drive.path === path && drive.drafts.has(path)) onDriverEdit(scene);
+    return;
+  }
+  if (ownEdits.drafts.has(path)) ownEdit(path, scene);
+}
 
 /** A board I may edit myself: shown at live, the agent idle and nobody at the wheel. */
 function ownBoardEditable(path: string | null, v: PlayerView): boolean {
@@ -2506,6 +2531,9 @@ state.audible = audibleNow({ visibility: document.visibilityState, focused: docu
   status: () => state.status,
   view: () => player.view(),
   chips: () => state.chips,
+  sketchElements: () => sketchView.elements(),
+  sketchLoaded: () => sketchView.loaded,
+  sketchViewport: () => sketchView.viewport(),
   changes: () => state.hunks,
   speed: () => player.speed,
 };
