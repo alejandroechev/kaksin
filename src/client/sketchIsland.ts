@@ -66,6 +66,7 @@ export class Island {
   private readonly outlineEl: HTMLElement;
   private readonly canvasEl: HTMLElement;
   private pointerDown = false;
+  private lastFlush = -Infinity;
   /** When I last used the canvas (a change without that is Excalidraw's own: fonts measured, elements normalised). */
   private lastInput = -Infinity;
 
@@ -146,7 +147,11 @@ export class Island {
     if (sel !== this.lastSel) {
       this.lastSel = sel;
       window.clearTimeout(this.selTimer);
-      this.selTimer = window.setTimeout(() => this.cb.onSelection(ids), 250);
+      // Selecting to point (a chip), not the selection drawing leaves behind.
+      this.selTimer = window.setTimeout(() => {
+        if (this.dirty || performance.now() - this.lastFlush < 600) return;
+        this.cb.onSelection(ids);
+      }, 250);
     }
     if (!this.opts?.editable) return;
     if (key(elements) === this.appliedKey) return;
@@ -169,6 +174,7 @@ export class Island {
     }
     const scene = this.current();
     this.dirty = false;
+    this.lastFlush = performance.now();
     this.applied = scene;
     this.appliedKey = key(parseScene(scene).elements);
     this.cb.onLocalChange(scene);

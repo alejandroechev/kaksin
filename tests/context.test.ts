@@ -70,3 +70,20 @@ describe("lines by the editor's newline rules (CRLF, CR)", () => {
     expect(lineCount("a\r\nb")).toBe(2);
   });
 });
+
+describe("element chips (Sketch boards)", () => {
+  const els = [
+    { id: "box-email", type: "rectangle", label: "Email" },
+    { id: "box-password", type: "rectangle", label: "Password" },
+  ];
+  const chip: SelectionChip = { id: 1, path: "board:login", startLine: 0, endLine: 0, text: "", agoMs: 0, elements: els };
+  it("names the count and the board", () => {
+    expect(chipLabel(chip)).toBe("2 elements · login");
+    expect(chipLabel({ ...chip, elements: [els[0]!] })).toBe("1 element · login");
+  });
+  it("carries the selected ids and labels in the message", () => {
+    expect(withContext("make these wider", { selections: [chip] })).toBe(
+      'make these wider\n\n[Navigator context]\nThey selected 2 elements on board:login:\n- box-email: rectangle "Email"\n- box-password: rectangle "Password"',
+    );
+  });
+});

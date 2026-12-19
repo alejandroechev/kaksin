@@ -56,6 +56,7 @@ import { formatClock, formatSpeed, type TimelineMarker } from "../shared/timelin
 import { lfOffset, rawSlice, toLf } from "../shared/eol";
 import { WorkspacePicker } from "./workspacePicker";
 import { NotesPreview } from "./notesPreview";
+import { labelOf } from "../shared/sketch";
 import { SketchView, renderInPage } from "./sketchView";
 import { boardNameOf, boardPath, emptySceneJson, isBoardPath, sameBoardName, type BoardMeta, type BoardType } from "../shared/boards";
 import { DEFAULT_CHANGE_PAUSE_MS, DEFAULT_COMMAND_TIMEOUT_SEC, DEFAULT_EDIT_PAUSE_MS, MAX_COMMAND_TIMEOUT_SEC, MIN_COMMAND_TIMEOUT_SEC, type AgentStatus, type ClientMessage, type ModelInfo, type ServerMessage, type Settings, type TranscriptEntry } from "../shared/protocol";
@@ -214,7 +215,7 @@ const editor = new CodeEditor($("editor"));
 const notesPreview = new NotesPreview($("board-preview"));
 const sketchView = new SketchView($("sketch-host"), {
   onLocalChange: (scene) => sketchChanged(scene),
-  onSelection: () => {},
+  onSelection: (ids) => sketchSelected(ids),
 });
 const askInput = $<HTMLTextAreaElement>("ask-input");
 const transcriptEl = $("transcript");
@@ -410,12 +411,31 @@ function onSelect(sel: EditorSelection): void {
   state.pendingSelTimer = window.setTimeout(flushSelection, SELECTION_SETTLE_MS);
 }
 
+/** Elements I selected on a Sketch board: a chip once the selection settles (pointing, not at the wheel). */
+function sketchSelected(ids: string[]): void {
+  if (drive.on) return;
+  const s = shown();
+  if (!s.path || !isBoardPath(s.path) || s.absent) return;
+  window.clearTimeout(state.pendingSelTimer);
+  if (!ids.length) {
+    state.pendingSel = null;
+    return;
+  }
+  const all = sketchView.elements();
+  const elements = all.filter((e) => ids.includes(e.id)).map((e) => ({ id: e.id, type: e.type, label: labelOf(e, all) }));
+  if (!elements.length) return;
+  state.pendingSel = { ...player.chip(s.path, 0, 0, "", !s.historical), elements };
+  state.pendingSelTimer = window.setTimeout(flushSelection, SELECTION_SETTLE_MS);
+}
+
 function flushSelection(): void {
   window.clearTimeout(state.pendingSelTimer);
   const chip = state.pendingSel;
   state.pendingSel = null;
   if (!chip || drive.on) return;
-  state.chips = [...state.chips, chip];
+  // A board's element selection is one chip: selecting more (Shift+click) updates it.
+  const kept = chip.elements ? state.chips.filter((c) => !(c.elements && c.path === chip.path)) : state.chips;
+  state.chips = [...kept, chip];
   renderChips();
 }
 
@@ -425,7 +445,7 @@ function renderChips(): void {
       const el = document.createElement("span");
       el.className = "sel-chip";
       el.dataset.id = String(c.id);
-      el.title = c.text;
+      el.title = c.elements ? c.elements.map((e) => `${e.id}${e.label ? ` "${e.label}"` : ""}`).join("\n") : c.text;
       const label = document.createElement("span");
       label.textContent = chipLabel(c);
       const x = document.createElement("button");

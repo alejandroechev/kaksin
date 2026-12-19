@@ -467,3 +467,54 @@ test("AT-15: drawing on a sketch while the agent works takes the wheel; the hand
   expect(notice).toMatch(/rectangle "Header" \(box-header\): moved from/);
   expect(notice).toMatch(/Their note: "add search"|Note: add search\./);
 });
+
+async function clickElement(page: Page, id: string, modifiers: Array<"Shift"> = []) {
+  const el = (await sketchElements(page)).find((e) => e.id === id)!;
+  // Its label, in the middle (a transparent shape's inside isn't clickable).
+  const at = await sceneToScreen(page, el.x + el.width / 2, el.y + el.height / 2);
+  for (const m of modifiers) await page.keyboard.down(m);
+  await page.mouse.click(at.x, at.y);
+  for (const m of modifiers) await page.keyboard.up(m);
+}
+const lastPrompt = async (page: Page, words: string) => (await fakeLog(page)).received.findLast((r) => r.startsWith(`The navigator says: "${words}`)) ?? "";
+
+// AT-16: selections on boards travel as chips; a removed chip doesn't.
+test("AT-16: selected sketch elements and selected note lines become chips; their ids/labels or lines go with my message; a removed chip doesn't", async ({ page }) => {
+  await idleSession(page, "boards-at16");
+  await createBoard(page, "login", "sketch");
+  await turn(page, "draw boxes Email Password Submit on board login");
+  await page.keyboard.press("Escape");
+  await clickElement(page, "box-email");
+  await clickElement(page, "box-password", ["Shift"]);
+  await expect(page.locator(".sel-chip")).toHaveCount(1);
+  await expect(page.locator(".sel-chip")).toContainText("2 elements · login");
+  await turn(page, "make these wider");
+  const p1 = await lastPrompt(page, "make these wider");
+  expect(p1).toContain("They selected 2 elements on board:login:");
+  expect(p1).toContain('- box-email: rectangle "Email"');
+  expect(p1).toContain('- box-password: rectangle "Password"');
+  // A chip removed before sending isn't sent.
+  await page.keyboard.press("Escape");
+  await clickElement(page, "box-submit");
+  await expect(page.locator(".sel-chip")).toContainText("1 element · login");
+  await page.locator(".sel-chip .chip-x").click();
+  await expect(page.locator(".sel-chip")).toHaveCount(0);
+  await turn(page, "never mind");
+  expect(await lastPrompt(page, "never mind")).not.toContain("box-submit");
+  // Lines of a note.
+  await createBoard(page, "n", "notes");
+  await turn(page, "write the plan on board n");
+  await page.locator('.rail-btn[data-pane="boards"]').click();
+  await page.locator('.rail-btn[data-pane="boards"]').click();
+  const l3 = (await page.locator("#editor .cm-line").nth(2).boundingBox())!;
+  const l4 = (await page.locator("#editor .cm-line").nth(3).locator("span, :scope").last().boundingBox())!;
+  await page.mouse.click(l3.x + 1, l3.y + l3.height / 2);
+  await page.keyboard.down("Shift");
+  await page.mouse.click(l4.x + l4.width - 1, l4.y + l4.height / 2);
+  await page.keyboard.up("Shift");
+  await expect(page.locator(".sel-chip")).toContainText("board:n:3–4");
+  await turn(page, "shorten");
+  const p2 = await lastPrompt(page, "shorten");
+  expect(p2).toContain("They selected board:n lines 3–4:");
+  expect(p2).toContain("<<<SELECTION board:n:3–4\n- Email field\n-");
+});
