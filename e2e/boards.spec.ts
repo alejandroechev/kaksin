@@ -126,3 +126,36 @@ test("a Notes board: I write Markdown while the agent is idle; the preview shows
   await expect(page.locator("#changes-list")).toContainText("You edited board:plan");
   expect(await listing(ws)).toEqual(before);
 });
+
+type Hooks = { __kaksin: { editorText(): string } };
+const editorText = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__kaksin.editorText());
+
+// AT-4: the agent types a plan into a Notes board at human pace, with marks and a live preview; Follow file brings it forward.
+test("AT-4: the agent types a plan into a Notes board gradually; it comes forward, with marks, and the preview renders the list and the diagram", async ({ page }) => {
+  const ws = await idleSession(page, "boards-at4");
+  const before = await listing(ws);
+  await createBoard(page, "plan", "notes");
+  // Back to following the driver (opening the board turned it off): its file shows again.
+  await page.locator("#follow-btn").click();
+  await expect(page.locator("#follow-btn")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#fh-path")).toHaveText("fizzbuzz.js");
+  await send(page, "write the plan on board plan");
+  await expect(page.locator("#fh-path")).toHaveText("board:plan", { timeout: 20_000 });
+  const samples: number[] = [];
+  let marks = false;
+  for (let i = 0; i < 60 && samples.length < 12; i++) {
+    const len = (await editorText(page)).length;
+    if (len > 0 && len !== samples.at(-1)) samples.push(len);
+    if (!marks) marks = (await page.locator(".pp-gutter-mark").count()) > 0;
+    await page.waitForTimeout(120);
+  }
+  expect(samples.length).toBeGreaterThanOrEqual(3);
+  expect(samples.every((n, i) => i === 0 || n > samples[i - 1]!)).toBe(true);
+  expect(marks).toBe(true);
+  await expect(status(page)).toHaveText("1× · Idle", { timeout: 40_000 });
+  const preview = page.getByTestId("pp-notes-preview");
+  await expect(preview.locator("li")).toHaveText(["Email field", "Password field", "Sign in button"]);
+  await expect(preview.locator(".mermaid-block svg")).toBeVisible({ timeout: 20_000 });
+  expect((await boardsApi(page, "plan")).content).toContain("flowchart TD");
+  expect(await listing(ws)).toEqual(before);
+});

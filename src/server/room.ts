@@ -113,6 +113,7 @@ export class Room implements UiPort {
       commandTimeoutMs: deps.commandTimeoutMs,
       onStepEnd: () => this.wheel.stepEnded(),
       onQuestionWaiting: () => this.wheel.questionWaiting(),
+      ...(deps.boards ? { boards: deps.boards } : {}),
     });
     this.wheel = new WheelController({
       workspace: deps.info.workspace,

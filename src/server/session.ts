@@ -3,7 +3,7 @@ import { DEFAULT_COMMAND_TIMEOUT_SEC } from "../shared/protocol";
 import { InterruptRouter } from "./core/router";
 import { realClock, type Clock, type PauseGate } from "./core/clock";
 import { SpeechCoordinator } from "./tools/speech";
-import { ToolHost, playRate, type UiPort } from "./tools/toolHost";
+import { ToolHost, playRate, type ToolHostDeps, type UiPort } from "./tools/toolHost";
 import { ResumeUnavailable, type AgentFactory, type AgentHooks, type DriverAgent } from "./agent/types";
 import { voiceAt, type ServerMessage, type SessionInfo, type Settings, type TranscriptEntry } from "../shared/protocol";
 import { AGENT_LABELS } from "../shared/agents";
@@ -21,6 +21,10 @@ export interface PairSessionDeps {
   onStepEnd?: () => void;
   /** The agent's question now waits for the navigator's answer (a pending handover happens there). */
   onQuestionWaiting?: () => void;
+  /** This workspace's design boards. */
+  boards?: ToolHostDeps["boards"];
+  /** A connected page renders what only a browser can (Mermaid, PNG / SVG snapshots). */
+  render?: ToolHostDeps["render"];
 }
 
 export function navigatorPrompt(text: string): string {
@@ -85,6 +89,8 @@ export class PairSession {
       commandTimeoutMs: deps.commandTimeoutMs,
       onStepEnd: () => deps.onStepEnd?.(),
       onQuestionWaiting: () => deps.onQuestionWaiting?.(),
+      ...(deps.boards ? { boards: deps.boards } : {}),
+      ...(deps.render ? { render: deps.render } : {}),
     });
   }
 

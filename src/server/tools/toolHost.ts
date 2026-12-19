@@ -1,4 +1,6 @@
 import { SKIP_DIRS } from "../workspaceFiles";
+import type { WorkspaceBoards } from "../boards";
+import { boardNameOf, boardNameProblem, isBoardPath } from "../../shared/boards";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { backspaceOut, typeOut, type Rng } from "../core/pacing";
@@ -49,6 +51,22 @@ export interface ToolHostDeps {
   onQuestionWaiting?: () => void;
   /** How long an approved built-in read may hold rewinds without its post-tool hook (default {@link READ_HOLD_MS}). */
   readHoldMs?: number;
+  /** This workspace's design boards (the text tools on board:<name>, the board tools). */
+  boards?: WorkspaceBoards;
+  /** Asks a connected page to render (Mermaid to Excalidraw elements, a scene to PNG or SVG). */
+  render?: (req: RenderRequest, timeoutMs: number) => Promise<RenderReply>;
+}
+
+/** What only a page can render: Mermaid as Excalidraw elements (JSON), a scene as PNG (base64) or SVG. */
+export type RenderRequest = { kind: "mermaid"; source: string } | { kind: "png" | "svg"; scene: string };
+export type RenderReply = { ok: true; data: string } | { ok: false; error: string };
+
+/** Where a text tool reads and writes: a workspace file, or a Notes board. */
+interface TextTarget {
+  rel: string;
+  board: boolean;
+  read(): Promise<string | null>;
+  write(content: string, before: string | null): Promise<{ ok: true } | { ok: false; reason: "conflict" | "refused"; message: string }>;
 }
 
 export interface TypeCodeArgs {
@@ -728,6 +746,11 @@ export class ToolHost {
    */
   private async showFileImpl(args: ShowFileArgs): Promise<string> {
     this.afterEdit = false;
+    if (isBoardPath(args.path)) {
+      const target = await this.textTarget(args.path, false);
+      if (typeof target === "string") return target.replace("draw on it with draw_on_board and change it with update_board_elements (type_code and replace_code are for Notes boards)", "point at its elements with show_board");
+      return this.showText(target.rel, (await target.read()) ?? "", args);
+    }
     let abs: string;
     let rel: string;
     try {
@@ -743,7 +766,11 @@ export class ToolHost {
     const st = await fs.stat(abs).catch(() => null);
     if (!st) return `ERROR: ${rel} does not exist.`;
     if (st.isDirectory()) return `ERROR: ${rel} is a folder, not a file.`;
-    const content = (await readOrNull(abs)) ?? "";
+    return this.showText(rel, (await readOrNull(abs)) ?? "", args);
+  }
+
+  /** show_file's step: the file opened at lines A–B, outlined, while the explanation is spoken. */
+  private async showText(rel: string, content: string, args: ShowFileArgs): Promise<string> {
     const lines = Math.max(1, content.split("\n").length - (content.endsWith("\n") ? 1 : 0));
     const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v) : undefined);
     const given = num(args.start_line);
@@ -950,23 +977,69 @@ export class ToolHost {
     }
   }
 
-  private async typeCodeImpl(args: TypeCodeArgs): Promise<string> {
+  /**
+   * Where type_code / replace_code / show_file read and write: a workspace file (confined:
+   * no symbolic links, never outside), or a Notes board for `board:<name>` (type_code
+   * creates a missing one). An ERROR string when it can't be used.
+   */
+  private async textTarget(p: string, createNotes: boolean): Promise<TextTarget | string> {
+    if (isBoardPath(p)) {
+      const name = boardNameOf(p)!;
+      const problem = boardNameProblem(name);
+      if (problem) return `ERROR: ${problem}`;
+      const boards = this.deps.boards;
+      if (!boards) return "ERROR: boards aren't available in this session.";
+      const board = await boards.read(name);
+      if (board?.type === "sketch") return `ERROR: board:${board.name} is a Sketch board: draw on it with draw_on_board and change it with update_board_elements (type_code and replace_code are for Notes boards).`;
+      if (!board && !createNotes) return `ERROR: there's no board named "${name}" (list_boards lists them; type_code creates a Notes board).`;
+      const rel = `board:${board?.name ?? name.trim()}`;
+      return {
+        rel,
+        board: true,
+        read: async () => {
+          const now = await boards.read(name);
+          if (now) return now.type === "notes" ? now.content : null;
+          if (!createNotes) return null;
+          await boards.create(name, "notes");
+          return null;
+        },
+        write: async (content, before) => {
+          const out = await boards.write(name, content, before ?? "");
+          return out.ok ? { ok: true } : out.reason === "conflict" ? { ok: false, reason: "conflict", message: out.message } : { ok: false, reason: "refused", message: out.message };
+        },
+      };
+    }
     let abs: string;
     try {
-      abs = resolveInWorkspace(this.deps.workspace, args.path);
+      abs = resolveInWorkspace(this.deps.workspace, p);
       // No symbolic link on the way, nor as the file: the agent can't write (or read) outside the workspace.
-      await checkWritePath(this.deps.workspace, args.path);
+      await checkWritePath(this.deps.workspace, p);
     } catch (e) {
       return `ERROR: ${(e as Error).message}`;
     }
-    const rel = normalizeRel(args.path);
+    const rel = normalizeRel(p);
+    return {
+      rel,
+      board: false,
+      read: () => readOrNull(abs),
+      write: async (content, before) => {
+        const out = await conditionalWrite(this.deps.workspace, rel, content, before);
+        return out.ok ? { ok: true } : out.reason === "conflict" ? { ok: false, reason: "conflict", message: out.message } : { ok: false, reason: "refused", message: out.message };
+      },
+    };
+  }
+
+  private async typeCodeImpl(args: TypeCodeArgs): Promise<string> {
+    const target = await this.textTarget(args.path, true);
+    if (typeof target === "string") return target;
+    const rel = target.rel;
     const mode = args.mode === "append" ? "append" : "overwrite";
     const code = String(args.code ?? "");
     let progress: string | undefined;
     return this.paced(
       (u) => (progress ? interruptedPartialEdit(u, progress) : interruptedEdit(u, rel)),
       async (run) => {
-        const before = await readOrNull(abs);
+        const before = await target.read();
         const original = before ?? "";
         // Overwriting a file that has content types only what differs; a new (or empty) file, or an append, types it all.
         const diffing = mode === "overwrite" && original.length > 0;
@@ -993,7 +1066,7 @@ export class ToolHost {
             this.setWork(null);
             return "rolled back";
           }
-          const outcome = await this.commit(run, abs, rel, live, before, () => this.setWork(null, rel, !p.complete));
+          const outcome = await this.commit(run, target, live, before, () => this.setWork(null, rel, !p.complete));
           if (outcome === "refused") {
             if (interrupted) progress = `The edit was NOT saved: ${run.refused}`;
             return interrupted ? "not saved" : `ERROR: ${run.refused}`;
@@ -1016,22 +1089,16 @@ export class ToolHost {
   }
 
   private async replaceCodeImpl(args: ReplaceCodeArgs): Promise<string> {
-    let abs: string;
-    try {
-      abs = resolveInWorkspace(this.deps.workspace, args.path);
-      // No symbolic link on the way, nor as the file: the agent can't write (or read) outside the workspace.
-      await checkWritePath(this.deps.workspace, args.path);
-    } catch (e) {
-      return `ERROR: ${(e as Error).message}`;
-    }
-    const rel = normalizeRel(args.path);
+    const target = await this.textTarget(args.path, false);
+    if (typeof target === "string") return target;
+    const rel = target.rel;
     const find = String(args.find ?? "");
     const replace = String(args.replace ?? "");
     let progress: string | undefined;
     return this.paced(
       (u) => (progress ? interruptedPartialEdit(u, progress) : interruptedEdit(u, rel)),
       async (run) => {
-        const before = await readOrNull(abs);
+        const before = await target.read();
         if (run.signal.aborted) return "not started";
         if (before === null) return `ERROR: ${rel} does not exist. Use type_code to create it.`;
         const original = before;
@@ -1068,7 +1135,7 @@ export class ToolHost {
               return "rolled back";
             }
           }
-          const outcome = await this.commit(run, abs, rel, live, before, () => this.setWork(null, rel, !p.complete));
+          const outcome = await this.commit(run, target, live, before, () => this.setWork(null, rel, !p.complete));
           if (outcome === "refused") {
             if (interrupted) progress = `The edit was NOT saved: ${run.refused}`;
             return interrupted ? "not saved" : `ERROR: ${run.refused}`;
@@ -1093,8 +1160,9 @@ export class ToolHost {
    * with the check and holds a "write" token (a rewind waits) until it and its frames
    * are done. An interruption waits for live; a Stop never authorises the write.
    */
-  private async commit(run: ToolRun, abs: string, rel: string, live: LiveEdit, before: string | null, onCommitted: () => void): Promise<CommitOutcome> {
+  private async commit(run: ToolRun, target: TextTarget, live: LiveEdit, before: string | null, onCommitted: () => void): Promise<CommitOutcome> {
     const { ui } = this.deps;
+    const rel = target.rel;
     const rollback = (content: string) => {
       ui.broadcast({ type: "editor_rollback", path: rel, content });
       this.setWork(null);
@@ -1103,7 +1171,7 @@ export class ToolHost {
       (async (): Promise<CommitOutcome> => {
         if (run.cancelReason !== undefined) return "cancelled";
         // Confined (no symbolic links), conditional on `before`, atomic; a new file never replaces one.
-        const out = await conditionalWrite(this.deps.workspace, rel, live.current, before);
+        const out = await target.write(live.current, before);
         if (out.ok) return "committed";
         if (out.reason === "conflict") return "conflict";
         run.refused = out.message;
@@ -1117,7 +1185,7 @@ export class ToolHost {
           onCommitted();
           ui.filesChanged();
         } else if (outcome === "cancelled" || outcome === "refused") rollback(live.rollback());
-        else rollback((await readOrNull(abs)) ?? "");
+        else rollback((await target.read()) ?? "");
         return outcome;
       }),
     );
@@ -1140,6 +1208,7 @@ export class ToolHost {
     let abs: string;
     let kind: "file" | "dir" | "missing";
     let rel: string;
+    if (isBoardPath(args.path)) return "ERROR: boards aren't files: only the navigator renames or deletes a board (in the Boards pane).";
     try {
       abs = resolveInWorkspace(ws, args.path);
       rel = toRelative(ws, abs);

@@ -35,6 +35,26 @@ test("15 is FizzBuzz", () => {
 });
 `;
 
+/** The plan the fake driver types on a Notes board. */
+export const FAKE_PLAN = `# Login plan
+
+- Email field
+- Password field
+- Sign in button
+
+\`\`\`mermaid
+flowchart TD
+  A[Login form] --> B{Valid?}
+  B -->|yes| C[Home]
+  B -->|no| A
+\`\`\`
+`;
+export const FAKE_PLAN_V2 = `# Login plan v2
+
+- Email field
+- Sign in button
+`;
+
 /** A long file (for scrolling): 140 numbered constants. */
 export const FAKE_LONG = Array.from({ length: 140 }, (_, i) => `const line${i + 1} = ${i + 1};`).join("\n") + "\n";
 
@@ -341,6 +361,18 @@ export class FakeAgent implements DriverAgent {
       const result = await this.step("delete_file", () => this.tools.deleteFile({ path: del[1]!.trim(), explanation: "Deleting that, as you asked." }));
       if (result === false) return;
       await this.step("say", () => this.tools.say({ text: result.startsWith("deleted") ? "Done, it's deleted." : "I couldn't delete that." }));
+      return;
+    }
+    // Design boards: "write the plan on board <name>" types Markdown (a list and a Mermaid flowchart) into a Notes board.
+    const plan = /^write the plan on board (.+)$/i.exec(words.trim());
+    if (plan) {
+      await this.step("type_code", () => this.tools.typeCode({ path: `board:${plan[1]!.trim()}`, code: FAKE_PLAN, explanation: "I'm writing the plan on the board, with a little flowchart.", title: "The login plan" }));
+      return;
+    }
+    // "rewrite the plan on board <name>": a second version (a second chapter).
+    const plan2 = /^rewrite the plan on board (.+)$/i.exec(words.trim());
+    if (plan2) {
+      await this.step("type_code", () => this.tools.typeCode({ path: `board:${plan2[1]!.trim()}`, code: FAKE_PLAN_V2, explanation: "A second version of the plan.", title: "Plan, version two" }));
       return;
     }
     // "run <command>" runs it, so tests can exercise run_command's guard and file check.
