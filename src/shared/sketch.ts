@@ -349,3 +349,44 @@ export function sceneClashes(base: string, disk: string, mine: string): string[]
     .elements.filter((e) => !b.has(e.id) && d.has(e.id) && !same(d.get(e.id), e))
     .map((e) => e.id);
 }
+
+/** Excalidraw's own bookkeeping: changes to these alone aren't anyone's edit. */
+const BOOKKEEPING = new Set(["version", "versionNonce", "updated", "seed", "index"]);
+/** A bound text's size and position follow its container and the font's measuring. */
+const MEASURED = new Set(["width", "height", "x", "y", "baseline"]);
+
+function canonical(v: unknown): unknown {
+  if (typeof v === "number") return Math.round(v * 100) / 100;
+  if (Array.isArray(v)) return v.map(canonical);
+  if (v && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    return Object.fromEntries(Object.keys(o).sort().map((k) => [k, canonical(o[k])]));
+  }
+  return v;
+}
+
+/**
+ * What a scene shows, in order — every persistent property of every element, not
+ * Excalidraw's bookkeeping (versions, nonces, timestamps, seeds, fractional indexes) nor a
+ * bound text's measured size: two scenes with the same signature are the same drawing.
+ */
+export function sceneSignature(elements: readonly SketchElement[]): string {
+  return JSON.stringify(
+    elements
+      .filter((e) => !e.isDeleted)
+      .map((e) => {
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(e)) {
+          if (BOOKKEEPING.has(k)) continue;
+          if (e.type === "text" && (k === "width" || k === "height" || k === "baseline" || (e.containerId && MEASURED.has(k)))) continue;
+          out[k] = k === "boundElements" && Array.isArray(v) ? [...v].sort((a, b) => String(a.id).localeCompare(String(b.id))) : v;
+        }
+        return canonical(out);
+      }),
+  );
+}
+
+/** The canvas's elements and image files as a board's content (the rest of the scene as before). */
+export function canvasScene(base: string, elements: readonly SketchElement[], files: Record<string, unknown>): string {
+  return serializeScene({ ...parseScene(base), elements: elements.map((e) => ({ ...e })), files: { ...files } });
+}

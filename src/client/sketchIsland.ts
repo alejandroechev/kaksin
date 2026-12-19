@@ -9,12 +9,14 @@ import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Excalidraw, convertToExcalidrawElements, exportToBlob, exportToSvg, restoreElements, sceneCoordsToViewportCoords } from "@excalidraw/excalidraw";
 import "@excalidraw/excalidraw/index.css";
-import { mergeScenes, parseScene, serializeScene, type SketchElement } from "../shared/sketch";
+import { canvasScene, mergeScenes, parseScene, sceneSignature, type SketchElement } from "../shared/sketch";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Api = any;
 
 export interface IslandOptions {
+  /** The board shown (my changes are that board's, whatever is shown when they're handed over). */
+  path: string;
   /** The scene to show (a board's content). */
   scene: string;
   /** I may change it (at live, and allowed to). */
@@ -35,27 +37,13 @@ export interface Region {
 }
 
 export interface IslandCallbacks {
-  /** I changed the scene (debounced): its content. */
-  onLocalChange(scene: string): void;
+  /** I changed a board's scene (debounced): the board, its content now, and what it was when I started (`base`). */
+  onLocalChange(edit: { path: string; scene: string; base: string }): void;
   /** The elements I selected (ids). */
   onSelection(ids: string[]): void;
 }
 
-/**
- * What a scene shows, for telling my changes from Excalidraw's own adjustments (versions
- * bumped, text measured, bindings repaired): ids, positions, sizes, texts, colours.
- */
-const r = (n: unknown) => Math.round(Number(n) || 0);
-const key = (els: readonly SketchElement[]) =>
-  els
-    .filter((e) => !e.isDeleted)
-    .map((e) => {
-      if (e.type === "text") return e.containerId ? `${e.id}|${e.containerId}|${e.text ?? ""}` : `${e.id}|${r(e.x)}|${r(e.y)}|${e.text ?? ""}`;
-      const pts = Array.isArray(e.points) ? e.points.map((p) => `${r(p[0])},${r(p[1])}`).join(";") : "";
-      return `${e.id}|${e.type}|${r(e.x)}|${r(e.y)}|${r(e.width)}|${r(e.height)}|${e.strokeColor ?? ""}|${e.backgroundColor ?? ""}|${pts}`;
-    })
-    .sort()
-    .join(",");
+const key = (els: readonly SketchElement[]) => sceneSignature(els);
 
 export class Island {
   private api: Api | null = null;
@@ -64,8 +52,10 @@ export class Island {
   /** The scene last applied from outside (what my changes are relative to). */
   private applied = "";
   private appliedKey = "";
-  /** My changes not yet handed over. */
+  /** My changes not yet handed over: on which board, and what it was when they started. */
   private dirty = false;
+  private dirtyPath = "";
+  private dirtyBase = "";
   private timer = 0;
   private selTimer = 0;
   private lastSel = "";
@@ -104,7 +94,7 @@ export class Island {
           this.api = api;
           this.resolveReady();
         },
-        initialData: { elements: restoreElements(scene.elements as any, null, { refreshDimensions: false, repairBindings: true }), appState: { viewBackgroundColor: "#ffffff", theme: "dark" }, scrollToContent: true },
+        initialData: { elements: restoreElements(scene.elements as any, null, { refreshDimensions: false, repairBindings: true }), files: scene.files, appState: { viewBackgroundColor: "#ffffff", theme: "dark" }, scrollToContent: true },
         viewModeEnabled: !editable,
         theme: "dark",
         UIOptions: { canvasActions: { loadScene: false, saveToActiveFile: false, export: false, saveAsImage: false, toggleTheme: false } },
@@ -115,38 +105,44 @@ export class Island {
 
   /** Shows the scene (a new one, or the same one moved on). */
   async update(opts: IslandOptions): Promise<void> {
+    // Another board: my changes to this one are handed over first (as this one's).
+    if (this.opts && this.opts.path !== opts.path && this.dirty) this.flushNow();
+    const switched = this.opts !== null && this.opts.path !== opts.path;
     const first = this.opts === null;
     const editableChanged = this.opts?.editable !== opts.editable;
     this.opts = opts;
     if (first || editableChanged) this.renderReact(opts.editable, first ? opts.scene : this.applied);
-    if (first) {
-      this.applied = opts.scene;
-      this.appliedKey = key(parseScene(opts.scene).elements);
-    }
+    if (first) this.applied = opts.scene;
     await this.ready;
+    if (first && this.api) this.appliedKey = key(this.api.getSceneElements());
     if (this.opts !== opts) return;
-    if (opts.scene !== this.applied) this.apply(opts.scene);
+    if (opts.scene !== this.applied || switched) this.apply(opts.scene, switched);
     this.camera(opts);
     this.drawOutline();
   }
 
-  private apply(scene: string): void {
+  private apply(scene: string, switched = false): void {
     const api = this.api;
     if (!api) return;
     let next = scene;
-    // My changes not handed over yet stay over the incoming scene (per element).
-    if (this.dirty) next = mergeScenes(this.applied, scene, this.current());
+    // My changes not handed over yet stay over the incoming scene of the same board (per element).
+    const merging = this.dirty && !switched;
+    if (merging) next = mergeScenes(this.applied, scene, this.current());
     this.applied = scene;
-    const els = parseScene(next).elements;
-    this.appliedKey = key(parseScene(scene).elements);
-    api.updateScene({ elements: restoreElements(els as any, null, { refreshDimensions: false, repairBindings: true }), captureUpdate: "NEVER" });
+    const parsed = parseScene(next);
+    // Image files first, so their elements show.
+    const files = Object.values(parsed.files ?? {});
+    if (files.length) api.addFiles(files);
+    api.updateScene({ elements: restoreElements(parsed.elements as any, null, { refreshDimensions: false, repairBindings: true }), captureUpdate: "NEVER" });
+    // What's shown now, as Excalidraw has it (its normalising isn't a change of mine).
+    this.appliedKey = merging ? key(parseScene(scene).elements) : key(api.getSceneElements());
   }
 
+  /** The canvas now: its elements (in order) and its image files. */
   private current(): string {
     const api = this.api;
     if (!api) return this.applied;
-    const base = parseScene(this.applied);
-    return serializeScene({ ...base, elements: (api.getSceneElementsIncludingDeleted() as SketchElement[]).filter((e) => !e.isDeleted).map((e) => ({ ...e })) });
+    return canvasScene(this.applied, (api.getSceneElementsIncludingDeleted() as SketchElement[]).filter((e) => !e.isDeleted), (api.getFiles() ?? {}) as Record<string, unknown>);
   }
 
   private changed(elements: readonly SketchElement[], appState: any): void {
@@ -168,6 +164,10 @@ export class Island {
     if (performance.now() - this.lastInput > 3000) return;
 
     // Not mine while a pointer is still down (a shape being dragged out): the change ends with it.
+    if (!this.dirty) {
+      this.dirtyPath = this.opts.path;
+      this.dirtyBase = this.applied;
+    }
     this.dirty = true;
     // At most every 400 ms (Excalidraw reports changes all the time while I drag).
     if (!this.timer) this.timer = window.setTimeout(() => this.flush(), 400);
@@ -185,8 +185,12 @@ export class Island {
     this.dirty = false;
     this.lastFlush = performance.now();
     this.applied = scene;
-    this.appliedKey = key(parseScene(scene).elements);
-    this.cb.onLocalChange(scene);
+    this.appliedKey = key(this.api.getSceneElements());
+    this.cb.onLocalChange({ path: this.dirtyPath, scene, base: this.dirtyBase });
+  }
+
+  get pending(): boolean {
+    return this.dirty;
   }
 
   /** My changes not handed over yet, now (a save before something else happens). */

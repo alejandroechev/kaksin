@@ -467,9 +467,12 @@ export function boardRows(boards: readonly BoardMeta[], shownPath: string | null
 }
 
 /** The shown board's name and type (null: not a board; type null: no such board any more). */
-export function boardHeader(path: string | null, boards: readonly BoardMeta[]): { name: string; type: BoardType | null; label: string } | null {
+export function boardHeader(path: string | null, boards: readonly BoardMeta[], historical?: BoardType): { name: string; type: BoardType | null; label: string } | null {
   const name = boardNameOf(path);
   if (name === null) return null;
   const b = boards.find((x) => sameBoardName(x.name, name));
-  return { name, type: b?.type ?? null, label: b ? (b.type === "notes" ? "Notes board" : "Sketch board") : "Board (deleted)" };
+  if (b) return { name, type: b.type, label: b.type === "notes" ? "Notes board" : "Sketch board" };
+  // Not listed any more (renamed or deleted): as its history had it.
+  if (historical) return { name, type: historical, label: `${historical === "notes" ? "Notes" : "Sketch"} board (renamed or deleted)` };
+  return { name, type: null, label: "Board (deleted)" };
 }

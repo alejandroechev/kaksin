@@ -18,7 +18,7 @@ export function loadIsland(): Promise<IslandModule> {
 export class SketchView {
   private island: Island | null = null;
   private mounting: Promise<Island> | null = null;
-  private last: IslandOptions | null = null;
+  private last: Omit<IslandOptions, "path"> | null = null;
   private path: string | null = null;
 
   constructor(private readonly host: HTMLElement, private readonly cb: IslandCallbacks) {}
@@ -34,14 +34,16 @@ export class SketchView {
   }
 
   /** Shows `path`'s scene; a call with the same options does nothing. */
-  show(path: string, opts: IslandOptions): void {
+  show(path: string, opts: Omit<IslandOptions, "path">): void {
     this.host.hidden = false;
     const same = this.last && this.path === path && this.last.scene === opts.scene && this.last.editable === opts.editable && JSON.stringify(this.last.follow) === JSON.stringify(opts.follow) && JSON.stringify(this.last.outline) === JSON.stringify(opts.outline) && this.last.fit === opts.fit;
     if (same) return;
+    // Another board: my changes to the one shown are handed over first, as that board's.
+    if (this.path !== null && this.path !== path) this.island?.flushNow();
     this.path = path;
     this.last = opts;
     void this.mount().then((island) => {
-      if (this.last === opts) void island.update(opts);
+      if (this.last === opts) void island.update({ ...opts, path });
     });
   }
 
@@ -51,6 +53,11 @@ export class SketchView {
     this.host.hidden = true;
     this.last = null;
     this.path = null;
+  }
+
+  /** I changed the canvas and it isn't handed over yet. */
+  get pending(): boolean {
+    return this.island?.pending ?? false;
   }
 
   /** My pending changes, now (before handing over or leaving). */

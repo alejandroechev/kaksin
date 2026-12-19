@@ -57,6 +57,7 @@ import { lfOffset, rawSlice, toLf } from "../shared/eol";
 import { WorkspacePicker } from "./workspacePicker";
 import { NotesPreview } from "./notesPreview";
 import { labelOf } from "../shared/sketch";
+import { applyKeyEdit, keyEditFor, sketchEditRoute, takeoverScene, type KeyEdit } from "./boardEdits";
 import { SketchView, renderInPage } from "./sketchView";
 import { boardNameOf, boardPath, emptySceneJson, isBoardPath, sameBoardName, type BoardMeta, type BoardType } from "../shared/boards";
 import { DEFAULT_CHANGE_PAUSE_MS, DEFAULT_COMMAND_TIMEOUT_SEC, DEFAULT_EDIT_PAUSE_MS, MAX_COMMAND_TIMEOUT_SEC, MIN_COMMAND_TIMEOUT_SEC, type AgentStatus, type ClientMessage, type ModelInfo, type ServerMessage, type Settings, type TranscriptEntry } from "../shared/protocol";
@@ -214,7 +215,7 @@ function connect(): void {
 const editor = new CodeEditor($("editor"));
 const notesPreview = new NotesPreview($("board-preview"));
 const sketchView = new SketchView($("sketch-host"), {
-  onLocalChange: (scene) => sketchChanged(scene),
+  onLocalChange: (edit) => sketchChanged(edit),
   onSelection: (ids) => sketchSelected(ids),
 });
 const askInput = $<HTMLTextAreaElement>("ask-input");
@@ -348,7 +349,8 @@ interface Shown {
 function shown(): Shown {
   const s = shownBase();
   // My own edit to a board while the agent is idle: my working copy.
-  const own = s.path && !player.view().behind ? ownEdits.drafts.doc(s.path) : undefined;
+  // Only while I may edit it myself: the agent working on it shows its own typing.
+  const own = s.path && !player.view().behind && !drive.on && state.status === "idle" && drive.state === "agent" ? ownEdits.drafts.doc(s.path) : undefined;
   return own === undefined ? s : { ...s, raw: own, historical: true, absent: false, note: null };
 }
 
@@ -374,6 +376,21 @@ function shownBase(): Shown {
 
 // ---------- the ask box ----------
 function submitAsk(): void {
+  const words = askInput.value.trim();
+  if (!words) return;
+  // My board edits go first (the agent busy, a board save is refused).
+  if (!drive.on && (ownEdits.drafts.paths().some((p) => ownEdits.drafts.dirty(p)) || ownEdits.drafts.saving || sketchView.pending)) {
+    askInput.readOnly = true;
+    void flushOwnSaves().then(() => {
+      askInput.readOnly = false;
+      submitAskNow();
+    });
+    return;
+  }
+  submitAskNow();
+}
+
+function submitAskNow(): void {
   const words = askInput.value.trim();
   if (!words) return;
   flushSelection();
@@ -542,8 +559,23 @@ function attributed(path: string, hunks: ChangeHunk[], at: number): ChangeHunk[]
   return out;
 }
 
+/** A board path as listed now, else as its history had it (renamed or deleted since). */
+function boardOf(path: string | null): ReturnType<typeof boardHeader> {
+  return boardHeader(path, state.boards, path ? player.history.boardType(path) : undefined);
+}
+
+/** The path shown last render: leaving a sketch hands over my changes to it first. */
+let lastShownPath: string | null = null;
+
 function render(): void {
   const v = player.view();
+  {
+    const now = shown().path;
+    if (now !== lastShownPath) {
+      sketchView.flushNow();
+      lastShownPath = now;
+    }
+  }
   // Following the driver: its new file comes into view.
   const agentPath = v.doc?.path ?? null;
   if (agentPath !== state.lastAgentPath) {
@@ -560,7 +592,7 @@ function render(): void {
   const highlight = s.highlight ? { from: lfOffset(s.raw, s.highlight.from), to: lfOffset(s.raw, s.highlight.to) } : null;
   // Only while Follow scroll is on and the player plays does anything scroll the editor (never a paused seek).
   const auto = !drive.on && autoScrolls({ followScroll: state.followScroll, paused: v.paused, pending: v.pending !== null });
-  const sketchShown = boardHeader(s.path, state.boards)?.type === "sketch";
+  const sketchShown = boardOf(s.path)?.type === "sketch";
   if (sketchShown) editor.render(s.path, "", null, null, false);
   else editor.render(s.path, toLf(s.raw), drive.on ? null : caret, drive.on ? null : highlight, auto);
   // Editable once its content is here (a board just opened is read first).
@@ -602,7 +634,7 @@ function render(): void {
   // The file header: the file, its edit and title, and its marker.
   const head = fileHeader(s.path, v.chapters, v.chapter);
   setText($("fh-path"), head.path || "No file yet");
-  const board = boardHeader(s.path, state.boards);
+  const board = boardOf(s.path);
   // A Notes board: the editor and its live preview side by side.
   const notesShown = board?.type === "notes" && !s.absent;
   // A Sketch board: the Excalidraw canvas instead of the editor.
@@ -622,7 +654,7 @@ function render(): void {
   else notesPreview.reset();
   $("fh-board").hidden = !board;
   // Export: at live, a board that's there.
-  $("board-export-btn").hidden = !board?.type || v.behind || drive.on;
+  $("board-export-btn").hidden = !boardHeader(s.path, state.boards)?.type || v.behind || drive.on;
   if ($("board-export-btn").hidden) $("export-pop").hidden = true;
   setText($("fh-board"), board?.label ?? "");
   $("fh-board").dataset.type = board?.type ?? "";
@@ -1153,18 +1185,23 @@ function wireBoards(): void {
     void exportBoard();
   });
   // Typing on a Notes board while the agent works takes the wheel (then I type at the wheel).
-  $("editor").addEventListener(
-    "keydown",
-    (e) => {
-      if (drive.on || editor.editable || e.metaKey || e.ctrlKey || e.altKey || e.key.length !== 1) return;
-      const s = shown();
-      if (boardHeader(s.path, state.boards)?.type !== "notes" || player.view().behind || state.status === "idle") return;
-      e.preventDefault();
-      takeWheelNow();
-      setBanner("You took the wheel: type on the board, then hand back.", true);
-    },
-    { capture: true },
-  );
+  const noteTakeover = (e: Event, edit: KeyEdit | null): void => {
+    if (!edit || drive.on || editor.editable) return;
+    const s = shown();
+    if (!s.path || boardHeader(s.path, state.boards)?.type !== "notes" || player.view().behind || state.status === "idle") return;
+    e.preventDefault();
+    if (pendingBoardEdit?.kind === "key" && pendingBoardEdit.path === s.path) {
+      // More typing before the wheel is mine: it joins the first key.
+      const prev = pendingBoardEdit.edit;
+      if (prev.kind === "insert" && edit.kind === "insert") pendingBoardEdit = { ...pendingBoardEdit, edit: { kind: "insert", text: prev.text + edit.text } };
+      return;
+    }
+    pendingBoardEdit = { kind: "key", path: s.path, edit, sel: editor.selection() };
+    takeWheelNow();
+    setBanner("You took the wheel: type on the board, then hand back.", true);
+  };
+  $("editor").addEventListener("keydown", (e) => noteTakeover(e, e.altKey ? null : keyEditFor(e)), { capture: true });
+  $("editor").addEventListener("paste", (e) => noteTakeover(e, { kind: "insert", text: e.clipboardData?.getData("text/plain") ?? "" }), { capture: true });
   $("bd-new").innerHTML = icon("plus", 13);
   $("bd-new").append("New board");
   $("bd-new").onclick = () => showBoardForm($("bd-form").hidden === true);
@@ -1191,26 +1228,62 @@ let pendingBoard: string | null = null;
 
 // ---------- my own board edits (the agent idle) ----------
 
-/** I changed the Sketch board shown (Excalidraw, debounced): at the wheel, my own edit (the agent idle), or — the agent working — it takes the wheel. */
-function sketchChanged(scene: string): void {
-  const path = shown().path;
-  if (!path || !isBoardPath(path)) return;
-  if (drive.on) {
-    if (drive.path === path && drive.drafts.has(path)) onDriverEdit(scene);
-    else if (drive.path === path) pendingBoardEdit = { path, scene };
-    return;
-  }
-  if (ownEdits.drafts.has(path)) {
-    ownEdit(path, scene);
-    return;
-  }
-  // The agent is working: drawing takes the wheel (its step ends now); the drawing is my first change.
-  pendingBoardEdit = { path, scene };
-  takeWheelNow();
+/** The id of the board a draft was opened on: its saves name it, so they never land on a board that replaced it. */
+const draftBoardIds = new Map<string, string>();
+function rememberBoardId(path: string): void {
+  const name = boardNameOf(path);
+  if (name === null) return;
+  const b = state.boards.find((x) => sameBoardName(x.name, name));
+  if (b) draftBoardIds.set(path, b.id);
+}
+function boardIdOf(path: string): { boardId?: string } {
+  const id = draftBoardIds.get(path);
+  return id ? { boardId: id } : {};
 }
 
-/** What I drew while taking the wheel (saved once I drive). */
-let pendingBoardEdit: { path: string; scene: string } | null = null;
+/** I changed the Sketch board shown (Excalidraw, debounced): at the wheel, my own edit (the agent idle), or — the agent working — it takes the wheel. */
+function sketchChanged(edit: { path: string; scene: string; base: string }): void {
+  // The board the change was made on (never whatever is shown now), and only if it's a sketch.
+  const route = sketchEditRoute(edit, state.boards, { driving: drive.on, drivingPath: drive.on && drive.path && drive.drafts.has(drive.path) ? drive.path : null, own: !drive.on && ownEdits.drafts.has(edit.path) });
+  if (route === "drive") onDriverEdit(edit.scene);
+  else if (route === "own") ownEdit(edit.path, edit.scene);
+  else if (route === "pending") pendingBoardEdit = { kind: "scene", ...edit };
+  else if (route === "take" && state.status === "idle" && drive.state === "agent" && !player.view().behind) {
+    // The agent idle after all (its draft was let go meanwhile): my own edit, from what I started on.
+    ownEdits.drafts.load(edit.path, edit.base);
+    rememberBoardId(edit.path);
+    ownEdit(edit.path, edit.scene);
+  } else if (route === "take") {
+    // The agent is working: drawing takes the wheel (its step ends now); the drawing is my first change.
+    pendingBoardEdit = { kind: "scene", ...edit };
+    takeWheelNow();
+  }
+}
+
+/**
+ * The edit that took the wheel, applied once its board is open at the wheel: a drawing
+ * (merged onto the board as it is then, from what it was when I started), or the key or
+ * paste on a note (at the selection I made it at).
+ */
+type PendingBoardEdit = { kind: "scene"; path: string; scene: string; base: string } | { kind: "key"; path: string; edit: KeyEdit; sel: { from: number; to: number } };
+let pendingBoardEdit: PendingBoardEdit | null = null;
+/** Where the caret goes once the editor shows the replayed key. */
+let pendingCaret: number | null = null;
+
+/** Applies the edit that took the wheel to its board's draft (now open at the wheel). */
+function replayPendingEdit(path: string): void {
+  const pending = pendingBoardEdit;
+  if (!pending || pending.path !== path || !drive.drafts.has(path) || drive.path !== path) return;
+  pendingBoardEdit = null;
+  const draft = drive.drafts.doc(path) ?? "";
+  if (pending.kind === "scene") onDriverEdit(takeoverScene(pending, draft));
+  else {
+    const out = applyKeyEdit(toLf(draft), pending.sel, pending.edit);
+    onDriverEdit(out.text);
+    pendingCaret = out.caret;
+    focusEditor();
+  }
+}
 /** Taking the wheel by editing a board: no waiting for the agent's step to end. */
 let takeNowWhenPending = false;
 
@@ -1232,7 +1305,15 @@ function ownBoardEditable(path: string | null, v: PlayerView): boolean {
 
 /** The working copy of the board I may edit (loaded from what's shown); the others go once saved. */
 function syncOwnEdits(path: string | null, raw: string): void {
-  if (path && !ownEdits.drafts.has(path)) ownEdits.drafts.load(path, raw);
+  // Saves refused while the agent worked: tried again now that I may edit.
+  if (path && ownEdits.drafts.failures().length) {
+    for (const [p, f] of ownEdits.drafts.failures()) if (!f.conflict) ownEdits.drafts.retry(p);
+    ownSaveNow();
+  }
+  if (path && !ownEdits.drafts.has(path)) {
+    ownEdits.drafts.load(path, raw);
+    rememberBoardId(path);
+  }
   const others = ownEdits.drafts.paths().filter((p) => p !== path);
   if (others.length === 0) return;
   if (others.some((p) => ownEdits.drafts.dirty(p))) ownSaveNow();
@@ -1252,20 +1333,51 @@ function ownEdit(path: string, text: string): void {
 
 function ownSaveNow(): void {
   window.clearTimeout(ownEdits.timer);
-  for (const r of ownEdits.drafts.flush()) send({ type: "board_save", path: r.path, content: r.content, expected: r.expected, rev: r.rev });
+  for (const r of ownEdits.drafts.flush()) send({ type: "board_save", path: r.path, content: r.content, expected: r.expected, rev: r.rev, ...boardIdOf(r.path) });
 }
 
-/** A save of mine was refused: a conflict takes what's there now, anything else drops the edit. */
+/** A save of mine was refused: a conflict takes what's there now; anything else is kept and tried again once I may edit. */
 function ownSaveError(msg: { path: string; message: string; disk?: string | null; rev?: number; conflict?: boolean }): boolean {
   if (msg.rev === undefined) return false;
   const path = ownEdits.drafts.error(msg.rev, msg);
   if (path === null) return false;
-  if (msg.conflict) ownEdits.drafts.takeDisk(path);
-  else ownEdits.drafts.discard(path);
-  if (ownEdits.drafts.settled()) ownEdits.drafts.clear();
-  setBanner(msg.conflict ? `${path} changed meanwhile: it shows what's there now.` : msg.message, true);
+  if (msg.conflict) {
+    ownEdits.drafts.takeDisk(path);
+    if (ownEdits.drafts.settled()) ownEdits.drafts.clear();
+  }
+  setBanner(msg.conflict ? `${path} changed meanwhile: it shows what's there now.` : `${msg.message} Your edit is kept and saved when the agent is idle.`, true);
+  settleOwnWaiters();
   scheduleRender();
   return true;
+}
+
+/** Saves of mine still unanswered, waited on before my message goes (so none is refused once the agent works). */
+let ownWaiters: Array<() => void> = [];
+function settleOwnWaiters(): void {
+  if (ownEdits.drafts.saving) return;
+  const w = ownWaiters;
+  ownWaiters = [];
+  for (const f of w) f();
+}
+/** Hands over my pending board edits and waits (briefly) for their answers. */
+function flushOwnSaves(timeoutMs = 3000): Promise<void> {
+  sketchView.flushNow();
+  ownSaveNow();
+  if (!ownEdits.drafts.saving) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(() => {
+      ownWaiters = ownWaiters.filter((f) => f !== done);
+      resolve();
+    }, timeoutMs);
+    const done = () => {
+      window.clearTimeout(timer);
+      // Typed on while the first save was in flight: that goes too, before my message.
+      ownSaveNow();
+      if (ownEdits.drafts.saving) ownWaiters.push(done);
+      else resolve();
+    };
+    ownWaiters.push(done);
+  });
 }
 
 // ---------- the wheel ----------
@@ -1295,8 +1407,12 @@ function startDriving(): void {
   const s = shown();
   askInput.placeholder = "Note for the agent (sent when you hand back)… · ⌘/Ctrl+Enter hands back";
   $("send-btn").textContent = "Hand back";
-  if (s.path && !s.absent) driveTo(s.path);
-  else openQuickOpen();
+  // The board whose edit took the wheel, else the file shown.
+  const target = pendingBoardEdit?.path ?? (s.path && !s.absent ? s.path : null);
+  if (target) {
+    driveTo(target);
+    replayPendingEdit(target);
+  } else openQuickOpen();
 }
 
 function stopDriving(): void {
@@ -1330,6 +1446,10 @@ function focusEditor(): void {
     if (!drive.on) return;
     render();
     editor.focus();
+    if (pendingCaret !== null) {
+      editor.placeCaret(pendingCaret);
+      pendingCaret = null;
+    }
   }, 0);
 }
 
@@ -1373,7 +1493,7 @@ function onDriverEdit(text: string): void {
 function saveNow(): void {
   window.clearTimeout(drive.saveTimer);
   if (!drive.on) return;
-  for (const r of drive.drafts.flush()) send({ type: "wheel_save", path: r.path, content: r.content, expected: r.expected, rev: r.rev });
+  for (const r of drive.drafts.flush()) send({ type: "wheel_save", path: r.path, content: r.content, expected: r.expected, rev: r.rev, ...boardIdOf(r.path) });
   scheduleRender();
 }
 
@@ -2134,14 +2254,11 @@ function handle(msg: ServerMessage): void {
           if (drive.path === msg.path) drive.path = null;
         } else if (!drive.drafts.has(msg.path)) {
           drive.drafts.load(msg.path, msg.content);
+          rememberBoardId(msg.path);
           if (drive.path === msg.path) focusEditor();
         }
-        // What I drew on the board that took the wheel: it's my first change at the wheel.
-        const pending = pendingBoardEdit;
-        if (pending && pending.path === msg.path && drive.drafts.has(msg.path)) {
-          pendingBoardEdit = null;
-          if (drive.path === msg.path) onDriverEdit(pending.scene);
-        }
+        // What I drew or typed on the board that took the wheel: it's my first change at the wheel.
+        replayPendingEdit(msg.path);
         break;
       }
       if (msg.content === null) setBanner(`Could not open ${msg.path}`, true);
@@ -2152,7 +2269,10 @@ function handle(msg: ServerMessage): void {
       break;
     case "wheel_saved":
       state.disk.set(msg.path, msg.content);
-      if (!drive.on && msg.rev !== undefined && ownEdits.drafts.ack(msg.rev, msg.content)) ownSaveNow();
+      if (!drive.on && msg.rev !== undefined && ownEdits.drafts.ack(msg.rev, msg.content)) {
+        ownSaveNow();
+        settleOwnWaiters();
+      }
       else if (!drive.on && msg.rev === undefined && ownEdits.drafts.has(msg.path) && ownEdits.drafts.settled()) ownEdits.drafts.clear();
       else wheelSaved(msg.rev, msg.content);
       break;
@@ -2460,7 +2580,8 @@ function wireControls(): void {
     const t = e.target as HTMLElement;
     if (t.closest("input, select, textarea, [data-keep-focus], .cm-search")) return;
     // At the wheel, the editor keeps the focus: that's where they type.
-    if ((drive.on || editor.editable) && t.closest("#editor")) return;
+    // A Notes board keeps the focus too: typing on it (the agent working) takes the wheel.
+    if ((drive.on || editor.editable || boardOf(shown().path)?.type === "notes") && t.closest("#editor")) return;
     askInput.focus({ preventScroll: true });
   });
 

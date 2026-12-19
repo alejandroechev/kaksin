@@ -95,7 +95,7 @@ type EditorFrame = Extract<ServerMessage, { type: "editor_open" | "editor_insert
 function editorInput(msg: EditorFrame): EditorInput {
   switch (msg.type) {
     case "editor_open":
-      return msg.original === undefined ? { kind: "open", path: msg.path, content: msg.content } : { kind: "open", path: msg.path, content: msg.content, original: msg.original };
+      return { kind: "open", path: msg.path, content: msg.content, ...(msg.original !== undefined ? { original: msg.original } : {}), ...(msg.boardType ? { boardType: msg.boardType } : {}) };
     case "editor_insert":
       return { kind: "insert", path: msg.path, at: msg.at, text: msg.text };
     case "editor_delete":
@@ -238,7 +238,7 @@ export class Player {
         tl.record({ kind: "go" });
         break;
       case "wheel_saved":
-        tl.record({ kind: "nav", path: msg.path, content: msg.content, original: msg.original, created: msg.created, drive: msg.drive });
+        tl.record({ kind: "nav", path: msg.path, content: msg.content, original: msg.original, created: msg.created, drive: msg.drive, ...(msg.boardType ? { boardType: msg.boardType } : {}) });
         this.liveDoc = applyEditorEvent(this.liveDoc, { kind: "nav", path: msg.path, content: msg.content, original: msg.original, created: msg.created, drive: msg.drive });
         break;
       case "wheel": {

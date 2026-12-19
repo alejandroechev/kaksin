@@ -406,3 +406,14 @@ describe("review r1 f7: an in-flight edit never lands on a board that replaced i
     expect((await boards.read("s"))!.content).toBe("");
   });
 });
+
+describe("review r1 f5: Mermaid's files are kept", () => {
+  it("the files a page's conversion returns go into the board", async () => {
+    await boards.create("m", "sketch");
+    const { shapeElement } = await import("../src/shared/sketch");
+    const files = { f1: { id: "f1", mimeType: "image/svg+xml", dataURL: "data:image/svg+xml;base64,AAAA", created: 1 } };
+    const t = setup({ speed: 0, render: async () => ({ ok: true, data: JSON.stringify({ elements: [{ ...shapeElement("rectangle", "img", 0, 0, 100, 40), type: "image", fileId: "f1" }], files }) }) });
+    expect(await t.run(t.host.drawOnBoard({ board: "m", explanation: "", mermaid: "classDiagram\n A <|-- B" }))).toMatch(/^drew 1 element/);
+    expect(JSON.parse((await boards.read("m"))!.content).files).toEqual(files);
+  });
+});

@@ -544,3 +544,17 @@ describe("Timeline: show_board's outline", () => {
     expect(tl.pointAt(15)).toEqual({ path: "board:s", ids: ["a", "b"] });
   });
 });
+
+describe("review r1 f10: a board's type is part of its history", () => {
+  it("remembers each board path's type from its frames (a renamed or deleted board replays as what it was)", () => {
+    const clock = new ManualClock();
+    const tl = new Timeline(clock);
+    tl.record({ kind: "open", path: "board:old", content: "{}", boardType: "sketch" });
+    tl.record({ kind: "open", path: "board:plan", content: "", boardType: "notes" });
+    tl.record({ kind: "scene", path: "board:s", content: "{}" });
+    expect(tl.boardType("board:old")).toBe("sketch");
+    expect(tl.boardType("board:plan")).toBe("notes");
+    expect(tl.boardType("board:s")).toBe("sketch");
+    expect(tl.boardType("board:never")).toBeUndefined();
+  });
+});

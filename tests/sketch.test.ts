@@ -219,3 +219,28 @@ describe("review r1 f2: ids never collide across sessions", () => {
     expect(sceneClashes(base, disk, disk)).toEqual([]);
   });
 });
+
+describe("review r1 f4/f5: the canvas's changes and its files", () => {
+  it("f4: every persistent property and the order count as a change; Excalidraw's bookkeeping doesn't", async () => {
+    const { sceneSignature } = await import("../src/shared/sketch");
+    const a = shapeElement("rectangle", "a", 0, 0, 10, 10);
+    const b = shapeElement("rectangle", "b", 20, 0, 10, 10);
+    const sig = sceneSignature([a, b]);
+    for (const change of [{ angle: 0.5 }, { groupIds: ["g"] }, { frameId: "f" }, { opacity: 50 }, { strokeWidth: 4 }, { fontSize: 30 }, { startBinding: { elementId: "b" } }, { roughness: 2 }, { strokeStyle: "dashed" }, { link: "https://x" }])
+      expect(sceneSignature([{ ...a, ...change }, b])).not.toBe(sig);
+    expect(sceneSignature([b, a])).not.toBe(sig);
+    expect(sceneSignature([{ ...a, version: 9, versionNonce: 3, updated: 123, seed: 7, index: "a0" }, b])).toBe(sig);
+    const t = { ...textElement("t", 0, 0, "Hi"), containerId: "a" };
+    expect(sceneSignature([a, t])).toBe(sceneSignature([a, { ...t, width: 99, height: 40, x: 3 }]));
+    expect(sceneSignature([a, t])).not.toBe(sceneSignature([a, { ...t, text: "Ho" }]));
+  });
+
+  it("f5: the canvas's image files are kept in the scene", async () => {
+    const { canvasScene } = await import("../src/shared/sketch");
+    const img = { ...shapeElement("rectangle", "i", 0, 0, 10, 10), type: "image", fileId: "f1" };
+    const files = { f1: { id: "f1", mimeType: "image/png", dataURL: "data:image/png;base64,AAAA", created: 1 } };
+    const out = parseScene(canvasScene(serializeScene(emptyScene()), [img], files));
+    expect(out.files).toEqual(files);
+    expect(out.elements[0]!.id).toBe("i");
+  });
+});

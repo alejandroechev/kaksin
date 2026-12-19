@@ -293,7 +293,22 @@ export class ToolHost {
   private readonly known = new Map<string, string>();
   private settledWaiters: Array<() => void> = [];
 
-  constructor(private readonly deps: ToolHostDeps) {}
+  private readonly deps: ToolHostDeps;
+  /** Each board path's type, as last seen: an editor_open for a board carries it (the timeline replays a board as what it was). */
+  private readonly boardTypes = new Map<string, BoardType>();
+
+  constructor(deps: ToolHostDeps) {
+    const ui = deps.ui;
+    this.deps = {
+      ...deps,
+      ui: {
+        broadcast: (m) => ui.broadcast(m.type === "editor_open" && isBoardPath(m.path) && this.boardTypes.has(m.path) ? { ...m, boardType: this.boardTypes.get(m.path)! } : m),
+        setStatus: (st) => ui.setStatus(st),
+        transcript: (role, text) => ui.transcript(role, text),
+        filesChanged: () => ui.filesChanged(),
+      },
+    };
+  }
 
   /** Tell the UI which files are mid-work: the one being typed and the partly edited ones. */
   private setWork(editing: string | null, file?: string, unfinished?: boolean): void {
@@ -1092,6 +1107,7 @@ export class ToolHost {
       if (board?.type === "sketch") return `ERROR: board:${board.name} is a Sketch board: draw on it with draw_on_board and change it with update_board_elements (type_code and replace_code are for Notes boards).`;
       if (!board && !createNotes) return `ERROR: there's no board named "${name}" (list_boards lists them; type_code creates a Notes board).`;
       const rel = `board:${board?.name ?? name.trim()}`;
+      this.boardTypes.set(rel, "notes");
       // The board this edit started on: a write never lands on one that replaced it.
       let id = board?.id;
       return {
@@ -1268,6 +1284,7 @@ export class ToolHost {
     const b = await boards.read(name);
     if (b?.type === "notes") return `ERROR: board:${b.name} is a Notes board: write on it with type_code or replace_code (the drawing tools are for Sketch boards).`;
     if (!b && !create) return `ERROR: there's no board named "${name}" (list_boards lists them).`;
+    this.boardTypes.set(`board:${b?.name ?? name}`, "sketch");
     return { name: b?.name ?? name, rel: `board:${b?.name ?? name}` };
   }
 
@@ -1293,7 +1310,7 @@ export class ToolHost {
    * frame), a pause between them (shrunk by the player's speed), its label typed at the
    * typing speed. Stops where an interruption lands; a label being typed is finished first.
    */
-  private async animateScene(run: ToolRun, rel: string, live: LiveEdit, steps: readonly DrawStep[]): Promise<number> {
+  private async animateScene(run: ToolRun, rel: string, live: LiveEdit, steps: readonly DrawStep[], files?: Record<string, unknown>): Promise<number> {
     const { ui, clock, gate } = this.deps;
     const s = () => this.deps.settings();
     let done = 0;
@@ -1306,7 +1323,7 @@ export class ToolHost {
       }
       const shown = await this.atLive("step", run.signal, () => {
         const scene = parseScene(live.current);
-        const next = serializeScene({ ...scene, elements: applyStep(scene.elements, step) });
+        const next = serializeScene({ ...scene, elements: applyStep(scene.elements, step), files: i === 0 && files ? { ...scene.files, ...files } : scene.files });
         live.setBase(next);
         ui.broadcast({ type: "editor_scene", path: rel, content: next, focus: step.focus });
       });
@@ -1346,7 +1363,7 @@ export class ToolHost {
    */
   private async sceneEdit(
     run: ToolRun,
-    e: { name: string; id: string; rel: string; before: string; created: boolean; card: EditCard; explanation: string; note: string; steps: readonly DrawStep[] },
+    e: { name: string; id: string; rel: string; before: string; created: boolean; card: EditCard; explanation: string; note: string; steps: readonly DrawStep[]; files?: Record<string, unknown> },
     describe: (drawn: string, interrupted: boolean) => { result: string; progress: string },
     progress: (text: string) => void,
   ): Promise<string> {
@@ -1355,7 +1372,7 @@ export class ToolHost {
     const begun = await this.beginEdit(run, { rel: e.rel, base: e.before, original: e.created ? null : e.before, card: e.card, explanation: e.explanation, note: e.note });
     if (!begun) return "not started";
     return this.finishing(e.rel, live, async () => {
-      const done = await this.animateScene(run, e.rel, live, e.steps);
+      const done = await this.animateScene(run, e.rel, live, e.steps, e.files);
       if (!run.signal.aborted) {
         ui.setStatus("speaking");
         await begun.speaking;
@@ -1397,13 +1414,17 @@ export class ToolHost {
         const before = board!.content;
         const scene = parseScene(before);
         let plan: DrawPlan | string;
+        /** Image files the drawing brings (Mermaid's, e.g. a class diagram's). */
+        let files: Record<string, unknown> | undefined;
         if (typeof args.mermaid === "string" && args.mermaid.trim()) {
           const render = this.deps.render;
           const out = render ? await render({ kind: "mermaid", source: args.mermaid }, MERMAID_TIMEOUT_MS) : { ok: false as const, error: "no page can render it" };
           if (!out.ok) return `ERROR: couldn't convert the Mermaid diagram: ${out.error}`;
           let elements: unknown;
           try {
-            elements = (JSON.parse(out.data) as { elements?: unknown }).elements;
+            const data = JSON.parse(out.data) as { elements?: unknown; files?: unknown };
+            elements = data.elements;
+            if (data.files && typeof data.files === "object") files = data.files as Record<string, unknown>;
           } catch {
             return "ERROR: couldn't convert the Mermaid diagram: the page's answer wasn't readable.";
           }
@@ -1417,7 +1438,7 @@ export class ToolHost {
         const list = (xs: typeof items) => xs.map((c) => `${c.id} (${c.type}${c.label ? ` "${c.label}"` : ""})`).join(", ");
         return this.sceneEdit(
           run,
-          { name, id: board!.id, rel, before, created, card, explanation: String(args.explanation ?? ""), note: `✎ drawing on ${rel}`, steps: plan.steps },
+          { name, id: board!.id, rel, before, created, card, explanation: String(args.explanation ?? ""), note: `✎ drawing on ${rel}`, steps: plan.steps, ...(files ? { files } : {}) },
           (drawn, interrupted) => {
             const there = new Set(parseScene(drawn).elements.map((x) => x.id));
             const yes = items.filter((c) => there.has(c.id));
@@ -1573,6 +1594,7 @@ export class ToolHost {
       const meta = await made.value;
       if (typeof meta === "string") return `ERROR: ${meta}`;
       const rel = `board:${meta.name}`;
+      this.boardTypes.set(rel, meta.type);
       const content = (await boards.read(meta.name))?.content ?? "";
       await this.atLive("step", undefined, () => {
         ui.broadcast({ type: "editor_open", path: rel, content, original: null });
@@ -1609,6 +1631,7 @@ export class ToolHost {
     const board = await boards.read(name);
     if (!board) return `ERROR: there's no board named "${name}" (list_boards lists them).`;
     const rel = `board:${board.name}`;
+    this.boardTypes.set(rel, board.type);
     const { ui } = this.deps;
     const shown = await this.atLive("step", undefined, () => {
       const id = `read-board-${++this.termSeq}-${Date.now().toString(36)}`;

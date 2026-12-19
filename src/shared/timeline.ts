@@ -18,7 +18,7 @@ export interface Clock {
 
 export type TimelineInput =
   /** An edit starts: `content` is what it types over; `original` the file before it (null: it did not exist), when that differs. */
-  | { kind: "open"; path: string; content: string; original?: string | null }
+  | { kind: "open"; path: string; content: string; original?: string | null; boardType?: "notes" | "sketch" }
   | { kind: "saved" | "rollback"; path: string; content: string }
   /** show_file: lines outlined in `path` (not an editor change), until the next editor step, edit, command, tool step or question. */
   | { kind: "show"; path: string; fromLine: number; toLine: number }
@@ -49,7 +49,7 @@ export type TimelineInput =
   | { kind: "countdown"; ms: number }
   | { kind: "go" }
   /** The navigator saved a file at the wheel (`drive` counts their turns at the wheel). */
-  | { kind: "nav"; path: string; content: string; original: string | null; created: boolean; drive: number };
+  | { kind: "nav"; path: string; content: string; original: string | null; created: boolean; drive: number; boardType?: "notes" | "sketch" };
 
 export type TimelineEvent = TimelineInput & { t: number };
 
@@ -190,6 +190,8 @@ export class Timeline {
   private readonly chapterList: Chapter[] = [];
   /** Navigator chapters by drive and file (updated as they save). */
   private readonly navChapters = new Map<string, Chapter>();
+  /** Each board path's type, from its frames (a board renamed or deleted since replays as what it was). */
+  private readonly boardTypes = new Map<string, "notes" | "sketch">();
 
   constructor(private readonly clock: Clock) {
     this.origin = clock.now();
@@ -220,6 +222,8 @@ export class Timeline {
     const e = { ...input, t: this.now() } as TimelineEvent;
     this.all.push(e);
     if (isEditor(e)) {
+      if ((e.kind === "open" || e.kind === "nav") && e.boardType) this.boardTypes.set(e.path, e.boardType);
+      else if (e.kind === "scene" || e.kind === "label") this.boardTypes.set(e.path, "sketch");
       this.editor.push(e);
       let list = this.byPath.get(e.path);
       if (!list) {
@@ -241,6 +245,11 @@ export class Timeline {
       }
     } else if (e.kind === "card") this.chapterList.push({ n: this.chapterList.length + 1, t: e.t, card: e.card, author: "agent" });
     return e.t;
+  }
+
+  /** A board path's type as its frames had it (undefined: none seen). */
+  boardType(path: string): "notes" | "sketch" | undefined {
+    return this.boardTypes.get(path);
   }
 
   /** A file's content before this page saw it edited (sent by the server after a reload). */

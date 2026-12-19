@@ -10,7 +10,7 @@ import type { AgentFactory } from "./agent/types";
 import type { RenderReply, RenderRequest, UiPort } from "./tools/toolHost";
 import type { SessionStore, StoredSession } from "./sessionStore";
 import type { WorkspaceBoards } from "./boards";
-import { boardNameOf, isBoardPath, type BoardMeta } from "../shared/boards";
+import { boardNameOf, isBoardPath, sameBoardName, type BoardMeta } from "../shared/boards";
 import { setLabelInScene } from "../shared/sketch";
 import type { AgentKind, ProviderId } from "../shared/agents";
 import { listStatus, type SessionSummary } from "../shared/sessions";
@@ -204,6 +204,14 @@ export class Room implements UiPort {
     });
   }
 
+  /** A board save's frame carries the board's type (a rewind shows a renamed or deleted board as what it was). */
+  private withBoardType<M extends ServerMessage>(msg: M): M {
+    if (msg.type !== "wheel_saved" || !isBoardPath(msg.path) || msg.boardType) return msg;
+    const name = boardNameOf(msg.path)!;
+    const b = this.boardCache.find((x) => sameBoardName(x.name, name));
+    return b ? { ...msg, boardType: b.type } : msg;
+  }
+
   /** My own board edits while the agent is idle: one navigator chapter per board per idle spell (negative "drives"). */
   private idleDrive = -1;
   private readonly idleOriginals = new Map<string, string>();
@@ -227,7 +235,7 @@ export class Room implements UiPort {
     const path = msg.path;
     if (!this.idleOriginals.has(path)) this.idleOriginals.set(path, out.before);
     if (!this.baselines.has(path)) this.baselines.set(path, out.before);
-    const frame = { type: "wheel_saved" as const, path, content: out.content, original: this.idleOriginals.get(path)!, created: false, drive: this.idleDrive };
+    const frame = this.withBoardType({ type: "wheel_saved" as const, path, content: out.content, original: this.idleOriginals.get(path)!, created: false, drive: this.idleDrive } as Extract<ServerMessage, { type: "wheel_saved" }>);
     this.track(frame);
     const data = JSON.stringify(frame);
     for (const c of this.clients) if (c !== from && c.readyState === WebSocket.OPEN) c.send(data);
@@ -596,6 +604,7 @@ export class Room implements UiPort {
   // ---- UiPort ----
 
   broadcast(msg: ServerMessage): void {
+    msg = this.withBoardType(msg);
     this.track(msg);
     const data = JSON.stringify(msg);
     for (const c of this.clients) {

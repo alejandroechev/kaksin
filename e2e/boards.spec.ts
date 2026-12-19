@@ -370,7 +370,7 @@ test("AT-12: read_board gives a sketch as text (ids, labels, positions, sizes, t
   const { text, image } = lastRead((await fakeLog(page)).received);
   expect(text).toMatch(/- box-a: rectangle "A" at \(-?\d+, -?\d+\) size \d+×\d+/);
   expect(text).toMatch(/- box-b: rectangle "B" at \(-?\d+, -?\d+\) size \d+×\d+/);
-  expect(text).toMatch(/- box-a-to-box-b: A → B \(next\) — from box-a to box-b/);
+  expect(text).toMatch(/- box-a-to-box-b-[a-z0-9]{6}: A → B \(next\) — from box-a to box-b/);
   expect(image).toMatch(/^IMAGE image\/png iVBORw0KGgo/);
   expect(image.length).toBeGreaterThan(200);
   // A note reads as its Markdown.
@@ -624,4 +624,85 @@ test("AT-14: with Follow file on, the agent's board comes forward; with it off, 
   await turn(page, "draw boxes B on board flow");
   await expect(page.locator("#fh-path")).toHaveText("fizzbuzz.js");
   await expect(page.getByTestId("pp-sketch")).toBeHidden();
+});
+
+// ---- review round 1 regressions ----
+
+test("review r1 f1: switching from a sketch to a note right after drawing saves the drawing to the sketch, never the note", async ({ page }) => {
+  await idleSession(page, "boards-r1f1");
+  await createBoard(page, "plan", "notes");
+  await createBoard(page, "s", "sketch");
+  const canvas = page.locator("#sketch-host canvas.interactive");
+  await expect(canvas).toBeVisible({ timeout: 20_000 });
+  const box = (await canvas.boundingBox())!;
+  await canvas.click({ position: { x: box.width - 120, y: box.height - 160 } });
+  await page.keyboard.press("r");
+  await page.mouse.move(box.x + 300, box.y + 250);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 460, box.y + 320, { steps: 6 });
+  await page.mouse.up();
+  // At once (before the canvas hands its change over), another board.
+  await boardRow(page, "plan").locator(".bd-open").click();
+  await expect(page.locator("#fh-path")).toHaveText("board:plan");
+  await expect.poll(async () => JSON.parse((await boardsApi(page, "s")).content).elements.filter((e: { type: string }) => e.type === "rectangle").length, { timeout: 10_000 }).toBe(1);
+  await page.waitForTimeout(1500);
+  expect((await boardsApi(page, "plan")).content).toBe("");
+  expect(await editorText(page)).toBe("");
+});
+
+test("review r1 f9: a message sent right after typing on a note keeps the edit", async ({ page }) => {
+  await idleSession(page, "boards-r1f9");
+  await createBoard(page, "plan", "notes");
+  await page.locator("#editor .cm-content").click();
+  await page.keyboard.insertText("# Keep me\n");
+  // At once: my message (the agent starts working).
+  await ask(page).fill("thanks");
+  await ask(page).press("Enter");
+  await expect.poll(async () => (await boardsApi(page, "plan")).content, { timeout: 10_000 }).toBe("# Keep me\n");
+  await expect(status(page)).toHaveText("1× · Idle", { timeout: 40_000 });
+  expect((await boardsApi(page, "plan")).content).toBe("# Keep me\n");
+});
+
+test("review r1 f10: rewinding to a sketch that's been renamed shows the sketch, not its JSON", async ({ page }) => {
+  await idleSession(page, "boards-r1f10");
+  await createBoard(page, "flow", "sketch");
+  await page.locator("#follow-btn").click();
+  await turn(page, "draw boxes A B on board flow");
+  page.once("dialog", (d) => void d.accept("renamed"));
+  await boardRow(page, "flow").locator(".bd-rename").click();
+  await expect(boardRow(page, "renamed")).toBeVisible();
+  await page.locator('.rail-btn[data-pane="changes"]').click();
+  await editRow(page, "Boxes A B").click();
+  await expect(page.locator("#behind-chip")).toBeVisible();
+  await expect(page.locator("#fh-path")).toHaveText("board:flow");
+  await expect(page.getByTestId("pp-board-kind")).toHaveText("Sketch board (renamed or deleted)");
+  await expect(page.getByTestId("pp-sketch")).toBeVisible();
+  expect(await editorText(page)).not.toContain('"excalidraw"');
+});
+
+test("review r1 f11: the key that takes the wheel on a note is typed; Backspace takes it too", async ({ page }) => {
+  await idleSession(page, "boards-r1f11");
+  await createBoard(page, "plan", "notes");
+  await turn(page, "write the plan on board plan");
+  await send(page, "think slowly about it");
+  await expect(page.locator("#tc-title")).toBeVisible({ timeout: 10_000 });
+  // The caret after "Login plan" on line 1, then a key.
+  await page.locator("#editor .cm-line").first().click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("!");
+  await expect(status(page)).toHaveText("You're driving", { timeout: 10_000 });
+  await expect.poll(() => editorText(page), { timeout: 10_000 }).toMatch(/^# Login plan!\n/);
+  await page.keyboard.type("?");
+  await expect.poll(() => editorText(page)).toMatch(/^# Login plan!\?\n/);
+  await page.locator("#wheel-back-btn").click();
+  await expect.poll(async () => (await boardsApi(page, "plan")).content, { timeout: 15_000 }).toMatch(/^# Login plan!\?\n/);
+  // Backspace, the agent working again, takes the wheel as well.
+  await expect(status(page)).toHaveText("1× · Idle", { timeout: 60_000 });
+  await send(page, "think slowly about it");
+  await expect(page.locator("#tc-title")).toBeVisible({ timeout: 10_000 });
+  await page.locator("#editor .cm-line").first().click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Backspace");
+  await expect(status(page)).toHaveText("You're driving", { timeout: 10_000 });
+  await expect.poll(() => editorText(page), { timeout: 10_000 }).toMatch(/^# Login plan!\n/);
 });

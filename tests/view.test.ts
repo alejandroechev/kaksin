@@ -418,3 +418,10 @@ describe("boardHeader", () => {
     expect(boardHeader("a.ts", [])).toBeNull();
   });
 });
+
+describe("review r1 f10: boardHeader falls back to the board's history", () => {
+  it("a board no longer listed (renamed, deleted) shows as the type it was", () => {
+    expect(boardHeader("board:old", [], "sketch")).toEqual({ name: "old", type: "sketch", label: "Sketch board (renamed or deleted)" });
+    expect(boardHeader("board:old", [])).toEqual({ name: "old", type: null, label: "Board (deleted)" });
+  });
+});

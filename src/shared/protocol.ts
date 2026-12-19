@@ -206,7 +206,7 @@ export type ServerMessage =
   | { type: "speak"; id: string; text: string }
   | { type: "speech_stop" }
   /** An edit starts: `content` is what it types over; `original` the file before it (null: it did not exist). */
-  | { type: "editor_open"; path: string; content: string; original?: string | null }
+  | { type: "editor_open"; path: string; content: string; original?: string | null; boardType?: BoardType }
   | { type: "editor_insert"; path: string; at: number; text: string }
   | { type: "editor_delete"; path: string; from: number; to: number }
   | { type: "editor_highlight"; path: string; from: number; to: number }
@@ -226,7 +226,7 @@ export type ServerMessage =
    */
   | { type: "wheel"; state: WheelState; mine: boolean; lease?: string }
   /** The navigator saved a file while driving; `original` is the file before they first saved it this time (null: created); `rev` the save's. */
-  | { type: "wheel_saved"; path: string; content: string; original: string | null; created: boolean; drive: number; rev?: number }
+  | { type: "wheel_saved"; path: string; content: string; original: string | null; created: boolean; drive: number; rev?: number; boardType?: BoardType }
   /**
    * A navigator's save (or hand back) was refused: outside the workspace, not the driver, a failed
    * write, or the file changed on disk (`conflict`, `disk`: what's there now). `handback`: the hand

@@ -210,6 +210,18 @@ export class CodeEditor {
     return this.editableOn;
   }
 
+  /** The selection (LF offsets). */
+  selection(): { from: number; to: number } {
+    const m = this.view.state.selection.main;
+    return { from: m.from, to: m.to };
+  }
+
+  /** Puts the caret at `pos` (clamped). */
+  placeCaret(pos: number): void {
+    const at = Math.max(0, Math.min(this.view.state.doc.length, pos));
+    this.view.dispatch({ selection: { anchor: at } });
+  }
+
   /** Puts the caret in the editor (at the wheel). */
   focus(): void {
     this.view.focus();
