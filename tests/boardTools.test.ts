@@ -342,3 +342,37 @@ describe("show_board", () => {
     expect(await t.run(t.host.showBoard({ board: "s" }))).toMatch(/^ERROR: give ids or a region/);
   });
 });
+
+describe("export_board", () => {
+  it("writes a Notes board as .md and a Sketch board as .excalidraw / .svg / .png into the workspace, each a step", async () => {
+    await boards.create("plan", "notes");
+    await boards.write("plan", "# Plan\n", "");
+    await boards.create("login", "sketch");
+    const t0 = setup({ speed: 0 });
+    await t0.run(t0.host.drawOnBoard({ board: "login", explanation: "", elements: [{ type: "rectangle", id: "a", label: "Sign in" }] }));
+    const t = setup({ speed: 0, render: async (req) => (req.kind === "svg" ? { ok: true, data: '<svg xmlns="http://www.w3.org/2000/svg"></svg>' } : req.kind === "png" ? { ok: true, data: Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2]).toString("base64") } : { ok: false, error: "no" }) });
+    expect(await t.run(t.host.exportBoard({ board: "plan", format: "md", explanation: "Putting the plan in the repo." }))).toBe("exported board:plan to design/plan.md");
+    expect(await fs.readFile(path.join(ws, "design/plan.md"), "utf8")).toBe("# Plan\n");
+    expect(await t.run(t.host.exportBoard({ board: "login", format: "excalidraw" }))).toBe("exported board:login to design/login.excalidraw");
+    const file = JSON.parse(await fs.readFile(path.join(ws, "design/login.excalidraw"), "utf8"));
+    expect(file.type).toBe("excalidraw");
+    expect(file.elements.some((e: { text?: string }) => e.text === "Sign in")).toBe(true);
+    expect(await t.run(t.host.exportBoard({ board: "login", format: "svg", folder: "docs" }))).toBe("exported board:login to docs/login.svg");
+    expect((await fs.readFile(path.join(ws, "docs/login.svg"), "utf8")).startsWith("<svg")).toBe(true);
+    expect(await t.run(t.host.exportBoard({ board: "login", format: "png" }))).toBe("exported board:login to design/login.png");
+    expect([...(await fs.readFile(path.join(ws, "design/login.png"))).subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+    // Each one a step on the timeline (the Changes pane), the export's title.
+    expect(t.ui.of("edit_card").map((m) => m.card.title)).toEqual(["Exported board:plan → design/plan.md", "Exported board:login → design/login.excalidraw", "Exported board:login → docs/login.svg", "Exported board:login → design/login.png"]);
+    expect(await t.run(t.host.exportBoard({ board: "plan", format: "png" }))).toMatch(/^ERROR: a Notes board exports as md/);
+    expect(await t.run(t.host.exportBoard({ board: "plan", format: "md", folder: "../out" }))).toMatch(/^ERROR: .*folder/);
+  });
+
+  it("the navigator's export (a page rendered the picture) is a step too, and overwrites an earlier export", async () => {
+    await boards.create("login", "sketch");
+    const t = setup({ speed: 0 });
+    expect(await t.host.exportForNavigator({ board: "login", format: "svg", data: "<svg>1</svg>" })).toEqual({ ok: true, path: "design/login.svg" });
+    expect(await t.host.exportForNavigator({ board: "login", format: "svg", data: "<svg>2</svg>" })).toEqual({ ok: true, path: "design/login.svg" });
+    expect(await fs.readFile(path.join(ws, "design/login.svg"), "utf8")).toBe("<svg>2</svg>");
+    expect(t.ui.of("edit_card").length).toBe(2);
+  });
+});

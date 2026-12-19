@@ -1,6 +1,6 @@
 import { SKIP_DIRS } from "../workspaceFiles";
 import type { WorkspaceBoards } from "../boards";
-import { ago, boardNameOf, boardNameProblem, isBoardPath, type BoardType } from "../../shared/boards";
+import { ago, boardNameOf, boardNameProblem, exportFormats, exportPath, isBoardPath, type BoardType } from "../../shared/boards";
 import { parseScene, serializeScene, setLabelInScene } from "../../shared/sketch";
 import { applyStep, describeScene, planDraw, planElements, planErase, planUpdate, type ComponentSpec, type DrawPlan, type DrawStep, type ElementChange, type PrimitiveSpec } from "../../shared/sketchDraw";
 import type { PreviewLine } from "../../shared/editScript";
@@ -112,6 +112,19 @@ export interface DrawOnBoardArgs {
   elements?: PrimitiveSpec[];
   components?: ComponentSpec[];
 }
+
+export type ExportFormat = "md" | "excalidraw" | "svg" | "png";
+
+export interface ExportBoardArgs {
+  board: string;
+  format: ExportFormat;
+  /** Workspace folder (default design/). */
+  folder?: string;
+  explanation?: string;
+}
+
+/** How long a page may take to render an export (SVG, PNG). */
+export const EXPORT_TIMEOUT_MS = 15_000;
 
 export interface ShowBoardArgs {
   board: string;
@@ -653,6 +666,22 @@ export class ToolHost {
   drawOnBoard(args: DrawOnBoardArgs): Promise<string> {
     return this.serialized("draw_on_board", () => this.drawOnBoardImpl(args), `board:${String(args.board ?? "").replace(/^board:/, "")}`);
   }
+  exportBoard(args: ExportBoardArgs): Promise<string> {
+    return this.serialized("export_board", () => this.exportBoardImpl(args), `board:${String(args.board ?? "").replace(/^board:/, "")}`);
+  }
+
+  /**
+   * The navigator's Export (the board's menu): written now (at live), a step like the agent's.
+   * A picture comes rendered by their page (`data`: SVG markup, PNG base64).
+   */
+  async exportForNavigator(args: { board: string; format: ExportFormat; folder?: string; data?: string }): Promise<{ ok: true; path: string } | { ok: false; error: string }> {
+    const prepared = await this.exportData({ ...args, render: false });
+    if (typeof prepared === "string") return { ok: false, error: prepared.replace(/^ERROR: /, "") };
+    const done = await this.atLive("write", undefined, () => this.writeExport(prepared));
+    const out = done ? await done.value : "ERROR: not exported.";
+    return out.startsWith("ERROR") ? { ok: false, error: out.replace(/^ERROR: /, "") } : { ok: true, path: prepared.rel };
+  }
+
   showBoard(args: ShowBoardArgs): Promise<string> {
     return this.serialized("show_board", () => this.showBoardImpl(args), `board:${String(args.board ?? "").replace(/^board:/, "")}`);
   }
@@ -1392,6 +1421,75 @@ export class ToolHost {
           },
           (text) => (progress = text),
         );
+      },
+    );
+  }
+
+  /** An export's file: where it goes, its bytes, and its text (shown as the step's content; none for a PNG). */
+  private async exportData(args: { board: string; format: ExportFormat; folder?: string; data?: string; render: boolean }): Promise<{ rel: string; data: string | Buffer; text: string | undefined; title: string } | string> {
+    const name = String(args.board ?? "").replace(/^board:/, "").trim();
+    const boards = this.deps.boards;
+    if (!boards) return "ERROR: boards aren't available in this session.";
+    const board = await boards.read(name);
+    if (!board) return `ERROR: there's no board named "${name}" (list_boards lists them).`;
+    const format = args.format;
+    if (!exportFormats(board.type).includes(format as never)) return board.type === "notes" ? "ERROR: a Notes board exports as md." : "ERROR: a Sketch board exports as excalidraw, svg or png.";
+    const rel = exportPath(board.name, format, args.folder ?? "design");
+    if (!rel) return "ERROR: that folder isn't allowed (a workspace folder, not .git, nothing outside).";
+    const title = `Exported board:${board.name} → ${rel}`;
+    if (format === "md") return { rel, data: board.content, text: board.content, title };
+    const scene = parseScene(board.content);
+    if (format === "excalidraw") {
+      const json = JSON.stringify({ type: "excalidraw", version: 2, source: "https://github.com/alejandroechev/kaksin", elements: scene.elements.filter((e) => !e.isDeleted), appState: { viewBackgroundColor: "#ffffff", gridSize: null }, files: scene.files }, null, 2);
+      return { rel, data: `${json}\n`, text: `${json}\n`, title };
+    }
+    let data = args.data;
+    if (data === undefined && args.render) {
+      const out = this.deps.render ? await this.deps.render({ kind: format, scene: board.content }, EXPORT_TIMEOUT_MS) : { ok: false as const, error: "no page can render it" };
+      if (!out.ok) return `ERROR: couldn't render the ${format.toUpperCase()}: ${out.error}`;
+      data = out.data;
+    }
+    if (typeof data !== "string" || !data) return `ERROR: no ${format.toUpperCase()} to write.`;
+    if (format === "svg") return /^\s*<svg[\s>]/.test(data) ? { rel, data, text: data, title } : "ERROR: that isn't an SVG.";
+    const png = Buffer.from(data, "base64");
+    if (png.length < 4 || png[0] !== 0x89 || png[1] !== 0x50 || png[2] !== 0x4e || png[3] !== 0x47) return "ERROR: that isn't a PNG.";
+    return { rel, data: png, text: undefined, title };
+  }
+
+  /** Writes an export into the workspace (replacing an earlier one), shown as a step; the result. */
+  private async writeExport(e: { rel: string; data: string | Buffer; text: string | undefined; title: string }): Promise<string> {
+    try {
+      await checkWritePath(this.deps.workspace, e.rel);
+    } catch (err) {
+      return `ERROR: ${(err as Error).message}`;
+    }
+    const before = await readOrNull(path.join(this.deps.workspace, e.rel));
+    const out = await conditionalWrite(this.deps.workspace, e.rel, e.data, null, { overwrite: true });
+    if (!out.ok) return `ERROR: ${out.message}`;
+    this.showExternalChange(e.rel, out.before === null ? null : before, e.text, e.title);
+    this.deps.ui.transcript("tool", e.title);
+    this.deps.ui.filesChanged();
+    return `exported ${e.title.replace(/^Exported /, "").replace(" → ", " to ")}`;
+  }
+
+  /** export_board: the agent writes a board into the workspace (only when the navigator asks), spoken first; a step. */
+  private async exportBoardImpl(args: ExportBoardArgs): Promise<string> {
+    this.afterEdit = false;
+    const prepared = await this.exportData({ ...args, render: true });
+    if (typeof prepared === "string") return prepared;
+    return this.paced(
+      (u) => `INTERRUPTED by the navigator. Their words: "${u}". The board was NOT exported. Answer them with say (briefly), then continue — export it again if still appropriate.`,
+      async (run) => {
+        const { ui } = this.deps;
+        const explanation = String(args.explanation ?? "").trim();
+        if (explanation) {
+          ui.transcript("agent", explanation);
+          ui.setStatus("speaking");
+          await this.speak(explanation, run.signal);
+          if (run.signal.aborted) return "aborted";
+        }
+        const done = await this.atLive("write", run.signal, () => this.writeExport(prepared));
+        return done ? await done.value : "aborted";
       },
     );
   }

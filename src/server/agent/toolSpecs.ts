@@ -14,7 +14,7 @@ export interface CustomToolSpec {
   name: (typeof CUSTOM_TOOLS)[number];
   description: string;
   shape: z.ZodRawShape;
-  invoke(host: Pick<ToolHost, "say" | "typeCode" | "replaceCode" | "deleteFile" | "showFile" | "runCommand" | "askNavigator" | "drawOnBoard" | "updateBoardElements" | "deleteBoardElements" | "readBoard" | "createBoard" | "listBoards" | "showBoard">, args: any): Promise<string>;
+  invoke(host: Pick<ToolHost, "say" | "typeCode" | "replaceCode" | "deleteFile" | "showFile" | "runCommand" | "askNavigator" | "drawOnBoard" | "updateBoardElements" | "deleteBoardElements" | "readBoard" | "createBoard" | "listBoards" | "showBoard" | "exportBoard">, args: any): Promise<string>;
   /** For backends that take images (the Copilot SDK): the text and a picture. */
   invokeRich?(host: Pick<ToolHost, "readBoardRich">, args: any): Promise<{ text: string; image?: { data: string; mimeType: string } }>;
   /** Its parameters nest objects with optional fields: backends with a strict schema mode get it non-strict. */
@@ -210,6 +210,18 @@ export const CUSTOM_TOOL_SPECS: readonly CustomToolSpec[] = [
       ids: z.array(z.string()).describe("The ids of the elements to erase (read_board lists them)."),
     },
     invoke: (host, args) => host.deleteBoardElements({ board: String(args.board ?? ""), explanation: String(args.explanation ?? ""), ...titleArg(args), ids: Array.isArray(args.ids) ? args.ids.map(String) : [] }),
+  },
+  {
+    name: "export_board",
+    description: TOOL_DESCRIPTIONS.export_board,
+    shape: {
+      board: BOARD_ARG,
+      format: z.enum(["md", "excalidraw", "svg", "png"]).describe("md for a Notes board; excalidraw, svg or png for a Sketch board."),
+      folder: z.string().optional().describe("The workspace folder to write it in (default design/)."),
+      explanation: z.string().optional().describe("One spoken sentence (spoken first)."),
+    },
+    invoke: (host, args) =>
+      host.exportBoard({ board: String(args.board ?? ""), format: args.format, ...(typeof args.folder === "string" && args.folder.trim() ? { folder: args.folder } : {}), ...(typeof args.explanation === "string" ? { explanation: args.explanation } : {}) }),
   },
   {
     name: "run_command",

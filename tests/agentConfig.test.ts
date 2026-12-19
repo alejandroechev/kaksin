@@ -31,7 +31,7 @@ describe("the driver can't change files with run_command", () => {
 
   it("only view, glob and grep are built in, beside Kaksin's own tools", () => {
     expect([...READ_ONLY_BUILTINS]).toEqual(["view", "glob", "grep"]);
-    expect([...CUSTOM_TOOLS].sort()).toEqual(["ask_navigator", "create_board", "delete_board_elements", "delete_file", "draw_on_board", "list_boards", "read_board", "replace_code", "run_command", "say", "show_board", "show_file", "type_code", "update_board_elements"]);
+    expect([...CUSTOM_TOOLS].sort()).toEqual(["ask_navigator", "create_board", "delete_board_elements", "delete_file", "draw_on_board", "export_board", "list_boards", "read_board", "replace_code", "run_command", "say", "show_board", "show_file", "type_code", "update_board_elements"]);
   });
 
   it("run_command's description doesn't promise a fixed 120 s: it's the navigator's limit", () => {
@@ -95,5 +95,14 @@ describe("a built-in read's result waits for live", () => {
     expect(await postToolUseGate("view", end)).toEqual({});
     expect(await postToolUseGate("type_code", end)).toEqual({});
     expect(ended).toBe(1);
+  });
+});
+
+describe("the driver's rules for design boards", () => {
+  it("explain boards and their tools, and export only when the navigator asks", () => {
+    expect(DRIVER_SYSTEM_PROMPT).toContain("Address a board as the path board:<name>");
+    expect(DRIVER_SYSTEM_PROMPT).toContain("use export_board only when the navigator asks to put a board in the repo");
+    expect(TOOL_DESCRIPTIONS.export_board).toContain("ONLY when the navigator asks");
+    expect(DRIVER_SYSTEM_PROMPT).toContain("You can't rename or delete boards");
   });
 });

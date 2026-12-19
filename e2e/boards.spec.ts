@@ -553,3 +553,43 @@ test("AT-17: show_board glides to off-screen elements and outlines them; nothing
   await expect.poll(() => outline(page), { timeout: 10_000 }).not.toBeNull();
   await expect.poll(() => inView(page, ["far-1", "far-2"]), { timeout: 10_000 }).toBe(true);
 });
+
+async function exportShown(page: Page, format: string) {
+  await page.getByTestId("pp-board-export").click();
+  await page.locator("#export-format").selectOption(format);
+  await page.locator("#export-go").click();
+  await expect(page.locator("#banner")).toContainText("Exported board:", { timeout: 20_000 });
+  await expect(page.locator("#banner")).toContainText(`.${format}`);
+}
+
+// AT-18: export into the repo, by me or by the agent when asked.
+test("AT-18: I export a note as .md and a sketch as .excalidraw, .svg and .png into design/; the agent exports when asked; each shows as a file and a change", async ({ page }) => {
+  const ws = await idleSession(page, "boards-at18");
+  await createBoard(page, "plan", "notes");
+  await turn(page, "write the plan on board plan");
+  await createBoard(page, "login", "sketch");
+  await turn(page, "draw boxes Sign on board login");
+  await boardRow(page, "plan").locator(".bd-open").click();
+  await expect(page.locator("#fh-path")).toHaveText("board:plan");
+  await exportShown(page, "md");
+  await boardRow(page, "login").locator(".bd-open").click();
+  await expect(page.locator("#fh-path")).toHaveText("board:login");
+  for (const f of ["excalidraw", "svg", "png"]) await exportShown(page, f);
+  expect(await fs.readFile(path.join(ws, "design/plan.md"), "utf8")).toBe((await boardsApi(page, "plan")).content);
+  const exc = JSON.parse(await fs.readFile(path.join(ws, "design/login.excalidraw"), "utf8"));
+  expect(exc.type).toBe("excalidraw");
+  expect(exc.elements.some((e: { text?: string }) => e.text === "Sign")).toBe(true);
+  expect((await fs.readFile(path.join(ws, "design/login.svg"), "utf8")).startsWith("<svg")).toBe(true);
+  expect([...(await fs.readFile(path.join(ws, "design/login.png"))).subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+  // In the explorer and the Changes pane.
+  await page.locator('.rail-btn[data-pane="files"]').click();
+  await page.locator("#fx-search").fill("design/");
+  for (const f of ["plan.md", "login.excalidraw", "login.svg", "login.png"]) await expect(page.locator(`.fx-row[data-path="design/${f}"]`)).toBeVisible();
+  await page.locator('.rail-btn[data-pane="changes"]').click();
+  for (const f of ["plan.md", "login.excalidraw", "login.svg", "login.png"]) await expect(editRow(page, `→ design/${f}`).first()).toBeVisible();
+  // The agent, asked.
+  await fs.rm(path.join(ws, "design/login.excalidraw"));
+  await turn(page, "put the login sketch in the repo");
+  expect((await fakeLog(page)).received).toContain("exported board:login to design/login.excalidraw");
+  expect(JSON.parse(await fs.readFile(path.join(ws, "design/login.excalidraw"), "utf8")).type).toBe("excalidraw");
+});

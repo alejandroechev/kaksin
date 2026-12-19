@@ -621,6 +621,9 @@ function render(): void {
   if (notesShown) notesPreview.show(toLf(s.raw));
   else notesPreview.reset();
   $("fh-board").hidden = !board;
+  // Export: at live, a board that's there.
+  $("board-export-btn").hidden = !board?.type || v.behind || drive.on;
+  if ($("board-export-btn").hidden) $("export-pop").hidden = true;
   setText($("fh-board"), board?.label ?? "");
   $("fh-board").dataset.type = board?.type ?? "";
   if (board && state.pane === "boards") renderBoardsCurrent(s.path);
@@ -1107,7 +1110,48 @@ function showBoardForm(on: boolean): void {
   }
 }
 
+/** Exports the board shown into the workspace: Markdown or .excalidraw from the server; SVG / PNG rendered here. */
+async function exportBoard(): Promise<void> {
+  const s = shown();
+  const board = boardHeader(s.path, state.boards);
+  if (!board?.type || !s.path) return;
+  const format = $<HTMLSelectElement>("export-format").value as "md" | "excalidraw" | "svg" | "png";
+  const folder = $<HTMLInputElement>("export-folder").value.trim() || "design";
+  $("export-pop").hidden = true;
+  let data: string | undefined;
+  if (format === "svg" || format === "png") {
+    try {
+      data = await renderInPage({ kind: format, scene: s.raw || emptySceneJson() });
+    } catch (e) {
+      setBanner(`Couldn't render the ${format.toUpperCase()}: ${(e as Error).message}`, true);
+      return;
+    }
+  }
+  send({ type: "board_export", board: board.name, format, folder, ...(data !== undefined ? { data } : {}) });
+}
+
 function wireBoards(): void {
+  $("board-export-btn").innerHTML = icon("arrow-down-tray", 13);
+  $("board-export-btn").append("Export…");
+  $("board-export-btn").onclick = () => {
+    const board = boardHeader(shown().path, state.boards);
+    if (!board?.type) return;
+    const formats = board.type === "notes" ? [["md", "Markdown (.md)"]] : [["excalidraw", "Excalidraw (.excalidraw)"], ["svg", "SVG (.svg)"], ["png", "PNG (.png)"]];
+    $("export-format").replaceChildren(
+      ...formats.map(([v, l]) => {
+        const o = document.createElement("option");
+        o.value = v!;
+        o.textContent = l!;
+        return o;
+      }),
+    );
+    $("export-pop").hidden = !$("export-pop").hidden;
+  };
+  $("export-cancel").onclick = () => ($("export-pop").hidden = true);
+  $("export-pop").addEventListener("submit", (e) => {
+    e.preventDefault();
+    void exportBoard();
+  });
   // Typing on a Notes board while the agent works takes the wheel (then I type at the wheel).
   $("editor").addEventListener(
     "keydown",
@@ -2069,6 +2113,9 @@ function handle(msg: ServerMessage): void {
       break;
     case "boards":
       boardsChanged(msg.boards);
+      break;
+    case "board_exported":
+      setBanner(msg.path ? `Exported board:${msg.board} to ${msg.path}` : `Not exported: ${msg.error ?? "unknown error"}`, true);
       break;
     case "board_render": {
       // What only a browser can render (Mermaid as elements, a PNG / SVG of a scene), for the server.

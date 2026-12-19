@@ -134,6 +134,7 @@ describe("the shared custom tool specs", () => {
       drawOnBoard: async (a: unknown) => (calls.push(`draw ${JSON.stringify(a)}`), "b"),
       readBoard: async () => (calls.push("read"), "R"),
       showBoard: async () => (calls.push("point"), "P"),
+      exportBoard: async () => (calls.push("export"), "X"),
       updateBoardElements: async () => (calls.push("update"), "u"),
       deleteBoardElements: async () => (calls.push("erase"), "e"),
       runCommand: async () => (calls.push("run"), "c"),
@@ -141,7 +142,7 @@ describe("the shared custom tool specs", () => {
     };
     const results = [];
     for (const s of CUSTOM_TOOL_SPECS) results.push(await s.invoke(host as never, { text: "hi", path: "x", code: "", explanation: "e" } as never));
-    expect(results).toEqual(["s", "t", "r", "d", "f", "b", "C", "L", "R", "P", "u", "e", "c", "a"]);
+    expect(results).toEqual(["s", "t", "r", "d", "f", "b", "C", "L", "R", "P", "u", "e", "X", "c", "a"]);
     expect(calls[0]).toBe('say {"text":"hi"}');
     expect(calls[3]).toBe('delete {"path":"x","explanation":"e"}');
     expect(calls[4]).toBe('show {"path":"x","explanation":"e"}');

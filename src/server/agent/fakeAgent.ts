@@ -488,6 +488,14 @@ export class FakeAgent implements DriverAgent {
       await this.step("say", () => this.tools.say({ text: "That's where they are." }));
       return;
     }
+    // "put the X sketch in the repo": export_board (the navigator asked).
+    const put = /^put the (.+) sketch in the repo$/i.exec(words.trim());
+    if (put) {
+      const r = await this.step("export_board", () => this.tools.exportBoard({ board: put[1]!.trim(), format: "excalidraw", explanation: "Putting the sketch in the repo, as you asked." }));
+      if (r === false) return;
+      await this.step("say", () => this.tools.say({ text: r.startsWith("exported") ? "It's in the design folder." : "I couldn't export it." }));
+      return;
+    }
     // "read board X" reads it as the Copilot backend would (text and a snapshot); the E2E checks what was received.
     const read = /^read board (.+)$/i.exec(words.trim());
     if (read) {

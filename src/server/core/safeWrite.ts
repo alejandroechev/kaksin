@@ -24,6 +24,8 @@ export type WriteOutcome =
 export interface WriteHooks {
   /** Tests: runs after the temp file is written, right before the final checks and the commit. */
   beforeCommit?: () => Promise<unknown> | unknown;
+  /** Replace whatever is there (an export): no check against `expected`. */
+  overwrite?: boolean;
 }
 
 const NOFOLLOW = fsc.O_NOFOLLOW ?? 0;
@@ -106,7 +108,7 @@ const same = (disk: Buffer | null, expected: string | null) => (disk === null ? 
 const text = (b: Buffer | null) => (b === null ? null : b.toString("utf8"));
 
 /** Writes `content` to `rel` if it is still `expected` (null: it must not exist). */
-export async function conditionalWrite(root: string, rel: string, content: string, expected: string | null, hooks: WriteHooks = {}): Promise<WriteOutcome> {
+export async function conditionalWrite(root: string, rel: string, content: string | Buffer, expected: string | null, hooks: WriteHooks = {}): Promise<WriteOutcome> {
   const display = String(rel).replace(/\\/g, "/");
   const conflict = (disk: Buffer | null): WriteOutcome => ({ ok: false, reason: "conflict", disk: text(disk), message: `${display} changed on disk since you last saved it.` });
   let tmp: string | undefined;
@@ -114,7 +116,8 @@ export async function conditionalWrite(root: string, rel: string, content: strin
     const realRoot = await fs.realpath(root);
     const { dir, abs } = await verifiedDir(realRoot, rel);
     const current = await readNoFollow(abs);
-    if (!same(current, expected)) return conflict(current);
+    if (hooks.overwrite) expected = text(current);
+    if (!hooks.overwrite && !same(current, expected)) return conflict(current);
     const mode = current === null ? undefined : (await fs.lstat(abs)).mode & 0o7777;
     tmp = path.join(dir, `.${path.basename(abs)}.kaksin-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.tmp`);
     await fs.writeFile(tmp, content, { encoding: "utf8", flag: "wx", mode: mode ?? 0o666 });
@@ -123,8 +126,8 @@ export async function conditionalWrite(root: string, rel: string, content: strin
     // The folder is still the real one (not swapped for a link), and the file still what they saw.
     if ((await fs.realpath(dir)) !== dir) throw new PathError(`"${display}": a folder on its path changed; not saved.`);
     const now = await readNoFollow(abs);
-    if (!same(now, expected)) return conflict(now);
-    if (expected === null) {
+    if (!(hooks.overwrite ? (now === null) === (current === null) && (now === null || now.equals(current!)) : same(now, expected))) return conflict(now);
+    if (current === null) {
       try {
         await fs.link(tmp, abs);
       } catch (e) {

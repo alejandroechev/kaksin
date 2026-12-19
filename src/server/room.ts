@@ -448,6 +448,13 @@ export class Room implements UiPort {
         waiting(msg.ok === true && typeof msg.data === "string" ? { ok: true, data: msg.data } : { ok: false, error: typeof msg.error === "string" ? msg.error : "The page couldn't render it." });
         break;
       }
+      case "board_export": {
+        const formats = ["md", "excalidraw", "svg", "png"];
+        if (!formats.includes(String(msg.format))) break;
+        const out = await this.session.tools.exportForNavigator({ board: String(msg.board ?? ""), format: msg.format, ...(typeof msg.folder === "string" ? { folder: msg.folder } : {}), ...(typeof msg.data === "string" ? { data: msg.data } : {}) });
+        this.send(from, out.ok ? { type: "board_exported", board: String(msg.board), path: out.path } : { type: "board_exported", board: String(msg.board), error: out.error });
+        break;
+      }
       case "board_save":
         await this.ownBoardSave(from, msg);
         break;

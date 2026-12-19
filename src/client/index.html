@@ -16,6 +16,12 @@
               <span id="fh-marker" class="fh-marker"></span>
               <span id="fh-path" class="fh-path mono"></span>
               <span id="fh-board" class="fh-board" data-testid="pp-board-kind" hidden></span>
+              <button id="board-export-btn" class="hdr-btn" type="button" data-testid="pp-board-export" title="Export this board into the workspace" hidden></button>
+              <form id="export-pop" class="export-pop" data-keep-focus data-testid="pp-export-pop" hidden>
+                <label class="hint">Format <select id="export-format"></select></label>
+                <label class="hint">Folder <input id="export-folder" value="design" autocomplete="off" spellcheck="false" /></label>
+                <div class="bd-form-row"><button id="export-go" class="chip-btn primary" type="submit">Export</button><button id="export-cancel" class="link-btn" type="button">Cancel</button></div>
+              </form>
               <span id="fh-edit" class="fh-dim"></span>
               <span id="fh-title" class="fh-title"></span>
               <span class="fh-spacer"></span>

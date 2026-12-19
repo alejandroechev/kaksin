@@ -151,6 +151,8 @@ export type ClientMessage =
    * still `expected`; answered like a wheel save (`wheel_saved` / `wheel_error` with `rev`).
    */
   | { type: "board_save"; path: string; content: string; expected: string | null; rev?: number }
+  /** Export a board into the workspace (`data`: an SVG / PNG (base64) this page rendered). */
+  | { type: "board_export"; board: string; format: "md" | "excalidraw" | "svg" | "png"; folder?: string; data?: string }
   /** The answer to `board_render`: the rendering (elements JSON, PNG base64 or SVG) or why it failed. */
   | { type: "board_rendered"; id: string; ok: boolean; data?: string; error?: string };
 
@@ -185,6 +187,8 @@ export type ServerMessage =
     }
   /** The server asks a page to render what only a browser can: Mermaid as Excalidraw elements, a scene as PNG or SVG. */
   | { type: "board_render"; id: string; kind: "mermaid" | "png" | "svg"; source?: string; scene?: string }
+  /** My export was written (`path`), or not (`error`). */
+  | { type: "board_exported"; board: string; path?: string; error?: string }
   /** This workspace's design boards (sent on attach and whenever they change). */
   | { type: "boards"; boards: BoardMeta[] }
   /** The session's recent files changed. */
