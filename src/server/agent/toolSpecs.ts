@@ -14,7 +14,9 @@ export interface CustomToolSpec {
   name: (typeof CUSTOM_TOOLS)[number];
   description: string;
   shape: z.ZodRawShape;
-  invoke(host: Pick<ToolHost, "say" | "typeCode" | "replaceCode" | "deleteFile" | "showFile" | "runCommand" | "askNavigator" | "drawOnBoard" | "updateBoardElements" | "deleteBoardElements">, args: any): Promise<string>;
+  invoke(host: Pick<ToolHost, "say" | "typeCode" | "replaceCode" | "deleteFile" | "showFile" | "runCommand" | "askNavigator" | "drawOnBoard" | "updateBoardElements" | "deleteBoardElements" | "readBoard">, args: any): Promise<string>;
+  /** For backends that take images (the Copilot SDK): the text and a picture. */
+  invokeRich?(host: Pick<ToolHost, "readBoardRich">, args: any): Promise<{ text: string; image?: { data: string; mimeType: string } }>;
   /** Its parameters nest objects with optional fields: backends with a strict schema mode get it non-strict. */
   loose?: true;
 }
@@ -144,6 +146,13 @@ export const CUSTOM_TOOL_SPECS: readonly CustomToolSpec[] = [
         ...(Array.isArray(args.elements) ? { elements: args.elements } : {}),
         ...(Array.isArray(args.components) ? { components: args.components } : {}),
       }),
+  },
+  {
+    name: "read_board",
+    description: TOOL_DESCRIPTIONS.read_board,
+    shape: { board: BOARD_ARG },
+    invoke: (host, args) => host.readBoard({ board: String(args.board ?? "") }),
+    invokeRich: (host, args) => host.readBoardRich({ board: String(args.board ?? "") }),
   },
   {
     name: "update_board_elements",

@@ -392,7 +392,7 @@ export class FakeAgent implements DriverAgent {
     if (boxes) {
       const labels = boxes[2]!.split(/[\s,]+/).filter(Boolean);
       const elements = labels.map((l) => ({ type: "rectangle" as const, id: `box-${l.toLowerCase()}`, label: l }));
-      const arrows = boxes[1] ? labels.slice(1).map((l, i) => ({ type: "arrow" as const, from: `box-${labels[i]!.toLowerCase()}`, to: `box-${l.toLowerCase()}` })) : [];
+      const arrows = boxes[1] ? labels.slice(1).map((l, i) => ({ type: "arrow" as const, from: `box-${labels[i]!.toLowerCase()}`, to: `box-${l.toLowerCase()}`, label: "next" })) : [];
       await this.step("draw_on_board", () => this.tools.drawOnBoard({ board: boxes[3]!.trim(), explanation: `Drawing ${labels.length} boxes.`, title: `Boxes ${labels.join(" ")}`, elements: [...elements, ...arrows] }));
       return;
     }
@@ -448,6 +448,18 @@ export class FakeAgent implements DriverAgent {
       const result = await this.step("update_board_elements", () => this.tools.updateBoardElements({ board: missing[1]!.trim(), explanation: "Changing an element.", changes: [{ id: "no-such-element", width: 10 }] }));
       if (result === false) return;
       await this.step("say", () => this.tools.say({ text: result.startsWith("ERROR") ? "That element isn't on the board, so nothing changed." : "Changed it." }));
+      return;
+    }
+    // "read board X" reads it as the Copilot backend would (text and a snapshot); the E2E checks what was received.
+    const read = /^read board (.+)$/i.exec(words.trim());
+    if (read) {
+      if (this.aborted) return;
+      await sleep(this.thinkMs);
+      const out = await this.tools.readBoardRich({ board: read[1]!.trim() });
+      this.received.push(out.text);
+      this.received.push(out.image ? `IMAGE ${out.image.mimeType} ${out.image.data}` : "NO IMAGE");
+      this.log.push(`read_board: ${out.text.split("\n")[0]}`);
+      await this.step("say", () => this.tools.say({ text: out.text.startsWith("ERROR") ? "I couldn't read that board." : "I've read the board." }));
       return;
     }
     // "run <command>" runs it, so tests can exercise run_command's guard and file check.

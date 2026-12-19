@@ -1,3 +1,4 @@
+import { CUSTOM_TOOLS } from "../src/server/agent/gating";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { CLAUDE_DISALLOWED_TOOLS, CLAUDE_TOOL_TIMEOUT_MS, claudeEnv, createClaudeAgentFactory, type ClaudeSdk } from "../src/server/agent/claudeAgent";
@@ -68,6 +69,8 @@ function hooks(overrides: Partial<Record<string, any>> = {}) {
     replaceCode: async () => "replaced",
     runCommand: async (a: any) => (log.push(`run:${a.command}`), "exit 0"),
     askNavigator: async () => "yes",
+    readBoard: async () => "Sketch board \"login\": 2 elements",
+    readBoardRich: async () => ({ text: "rich", image: { data: "x", mimeType: "image/png" } }),
     readPermission: async () => (log.push("readPermission"), "approved" as const),
     readStart: async (id: string) => (log.push(`readStart:${id}`), "approved" as const),
     readEnd: async (id: string) => void log.push(`readEnd:${id}`),
@@ -129,7 +132,7 @@ describe("Claude Agent SDK backend: what the session may use", () => {
   it("Read/Glob/Grep and the backend's own tools Kaksin routes built in, Kaksin's tools from the in-process MCP server, the rest disallowed", async () => {
     const { options } = await start();
     expect(options.tools).toEqual(["Read", "Glob", "Grep", "Bash", "Edit", "Write", "MultiEdit", "WebFetch", "WebSearch", "Task", "Agent"]);
-    expect(options.allowedTools).toEqual(["say", "type_code", "replace_code", "delete_file", "show_file", "draw_on_board", "update_board_elements", "delete_board_elements", "run_command", "ask_navigator"].map((t) => `mcp__pairpilot__${t}`));
+    expect(options.allowedTools).toEqual([...CUSTOM_TOOLS].map((t) => `mcp__pairpilot__${t}`));
     for (const t of ["NotebookEdit", "BashOutput", "KillShell", "TodoWrite"]) expect(CLAUDE_DISALLOWED_TOOLS).toContain(t);
     expect(options.disallowedTools).toEqual(CLAUDE_DISALLOWED_TOOLS);
     expect(options.permissionMode).toBe("default");
@@ -139,7 +142,7 @@ describe("Claude Agent SDK backend: what the session may use", () => {
     expect(options.model).toBe("claude-sonnet-5-5");
     expect(options.systemPrompt).toContain("You are Kaksin, the DRIVER");
     expect(options.systemPrompt).toContain("Read, Glob and Grep");
-    expect(options.mcpServers.pairpilot.tools.map((t: any) => t.name)).toEqual(["say", "type_code", "replace_code", "delete_file", "show_file", "draw_on_board", "update_board_elements", "delete_board_elements", "run_command", "ask_navigator"]);
+    expect(options.mcpServers.pairpilot.tools.map((t: any) => t.name)).toEqual([...CUSTOM_TOOLS]);
   });
 
   it("a custom tool call isn't cut off by the MCP tool timeout while the navigator is held (24 h bound)", async () => {
@@ -287,5 +290,14 @@ describe("Claude Agent SDK backend: providers", () => {
     const bedrock = createClaudeAgentFactory({ provider: "bedrock", model: "", settings: { region: "us-east-1" } }, { sdk: fakeSdk().sdk });
     expect((await bedrock.listModels()).map((m) => m.id)).toEqual(["sonnet", "opus", "haiku"]);
     expect(bedrock.defaultModel).toBe("sonnet");
+  });
+});
+
+describe("Claude Agent SDK backend: read_board", () => {
+  it("returns the text only (no image)", async () => {
+    const { options } = await start();
+    const read = options.mcpServers.pairpilot.tools.find((t: any) => t.name === "read_board");
+    const out = await read.handler({ board: "login" });
+    expect(out).toEqual({ content: [{ type: "text", text: 'Sketch board "login": 2 elements' }] });
   });
 });

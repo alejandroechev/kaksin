@@ -1,3 +1,4 @@
+import { CUSTOM_TOOLS } from "../src/server/agent/gating";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -103,7 +104,7 @@ describe("OpenAI Agents SDK backend: the agent", () => {
     const { h } = hooks();
     const factory = createOpenAIAgentFactory({ provider: "openai", model: "gpt-x", settings: { apiKey: "sk-x" } }, { sdk: f.sdk, makeClient: () => ({}) as any });
     const cfg = (await captureAgent(factory, h)).config;
-    expect(cfg.tools.map((t: any) => t.name)).toEqual(["say", "type_code", "replace_code", "delete_file", "show_file", "draw_on_board", "update_board_elements", "delete_board_elements", "run_command", "ask_navigator", "view", "glob", "grep"]);
+    expect(cfg.tools.map((t: any) => t.name)).toEqual([...CUSTOM_TOOLS, "view", "glob", "grep"]);
     expect(cfg.modelSettings.parallelToolCalls).toBe(false);
     expect(cfg.instructions).toContain("You are Kaksin, the DRIVER");
     expect(cfg.instructions).toContain("view, glob and grep");

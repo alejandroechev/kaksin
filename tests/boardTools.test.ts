@@ -273,3 +273,34 @@ describe("update_board_elements / delete_board_elements", () => {
     expect(t.ui.of("edit_card")).toEqual([]);
   });
 });
+
+describe("read_board", () => {
+  it("a Notes board reads as its Markdown; the board comes forward (Follow file)", async () => {
+    await boards.create("plan", "notes");
+    await boards.write("plan", "# Plan\n- a\n", "");
+    const t = setup({ speed: 0 });
+    expect(await t.run(t.host.readBoard({ board: "plan" }))).toBe("# Plan\n- a\n");
+    expect(t.ui.of("editor_open").at(-1)).toMatchObject({ path: "board:plan", content: "# Plan\n- a\n" });
+    expect(t.ui.of("tool_step")[0]).toMatchObject({ phase: "start", tool: "read_board", label: "Read `board:plan`" });
+  });
+
+  it("a Sketch board reads as text; with a picture when asked for (rendered by a page), else a note", async () => {
+    await boards.create("s", "sketch");
+    const t0 = setup({ speed: 0 });
+    await t0.run(t0.host.drawOnBoard({ board: "s", explanation: "", elements: [{ type: "rectangle", id: "a", label: "A", x: 0, y: 0, width: 100, height: 50 }, { type: "rectangle", id: "b", label: "B", x: 300, y: 0, width: 100, height: 50 }, { type: "arrow", id: "a1", from: "a", to: "b", label: "go" }] }));
+    const asked: string[] = [];
+    const t = setup({ speed: 0, render: async (req) => (asked.push(req.kind), req.kind === "png" ? { ok: true, data: "iVBORw0KGgo=" } : { ok: false, error: "no" }) });
+    const text = await t.run(t.host.readBoard({ board: "s" }));
+    expect(text).toContain('- a: rectangle "A" at (0, 0) size 100×50');
+    expect(text).toContain("- a1: A → B (go) — from a to b");
+    expect(asked).toEqual([]);
+    const rich = await t.run(t.host.readBoardRich({ board: "s" }));
+    expect(rich.image).toEqual({ data: "iVBORw0KGgo=", mimeType: "image/png" });
+    expect(rich.text).toContain("A snapshot of the board is attached");
+    const t2 = setup({ speed: 0, render: async () => ({ ok: false, error: "no page is open to render it" }) });
+    const none = await t2.run(t2.host.readBoardRich({ board: "s" }));
+    expect(none.image).toBeUndefined();
+    expect(none.text).toContain("(Snapshot unavailable: no page is open to render it.)");
+    expect(await t2.run(t2.host.readBoard({ board: "missing" }))).toMatch(/^ERROR: there's no board named "missing"/);
+  });
+});

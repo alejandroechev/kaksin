@@ -31,7 +31,7 @@ describe("the driver can't change files with run_command", () => {
 
   it("only view, glob and grep are built in, beside Kaksin's own tools", () => {
     expect([...READ_ONLY_BUILTINS]).toEqual(["view", "glob", "grep"]);
-    expect([...CUSTOM_TOOLS].sort()).toEqual(["ask_navigator", "delete_board_elements", "delete_file", "draw_on_board", "replace_code", "run_command", "say", "show_file", "type_code", "update_board_elements"]);
+    expect([...CUSTOM_TOOLS].sort()).toEqual(["ask_navigator", "delete_board_elements", "delete_file", "draw_on_board", "read_board", "replace_code", "run_command", "say", "show_file", "type_code", "update_board_elements"]);
   });
 
   it("run_command's description doesn't promise a fixed 120 s: it's the navigator's limit", () => {

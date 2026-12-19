@@ -2,7 +2,7 @@ import { SKIP_DIRS } from "../workspaceFiles";
 import type { WorkspaceBoards } from "../boards";
 import { boardNameOf, boardNameProblem, isBoardPath } from "../../shared/boards";
 import { parseScene, serializeScene, setLabelInScene } from "../../shared/sketch";
-import { applyStep, planDraw, planElements, planErase, planUpdate, type ComponentSpec, type DrawPlan, type DrawStep, type ElementChange, type PrimitiveSpec } from "../../shared/sketchDraw";
+import { applyStep, describeScene, planDraw, planElements, planErase, planUpdate, type ComponentSpec, type DrawPlan, type DrawStep, type ElementChange, type PrimitiveSpec } from "../../shared/sketchDraw";
 import type { PreviewLine } from "../../shared/editScript";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -129,6 +129,8 @@ export interface DeleteBoardElementsArgs {
 
 /** How long an element's pop-in lingers before the next (at 1×). */
 export const POP_MS = 300;
+/** How long a page may take to render read_board's snapshot. */
+export const SNAPSHOT_TIMEOUT_MS = 8_000;
 /** How long a page may take to convert Mermaid. */
 export const MERMAID_TIMEOUT_MS = 15_000;
 
@@ -643,6 +645,16 @@ export class ToolHost {
   }
   drawOnBoard(args: DrawOnBoardArgs): Promise<string> {
     return this.serialized("draw_on_board", () => this.drawOnBoardImpl(args), `board:${String(args.board ?? "").replace(/^board:/, "")}`);
+  }
+  /** read_board, text only (backends without images). */
+  readBoard(args: { board: string }): Promise<string> {
+    return this.serialized("read_board", () => this.readBoardImpl(args, null), `board:${String(args.board ?? "").replace(/^board:/, "")}`);
+  }
+  /** read_board with a PNG snapshot of a Sketch board (the Copilot SDK backend), rendered by a page. */
+  async readBoardRich(args: { board: string }): Promise<{ text: string; image?: { data: string; mimeType: "image/png" } }> {
+    const box: { image?: { data: string; mimeType: "image/png" } } = {};
+    const text = await this.serialized("read_board", () => this.readBoardImpl(args, box), `board:${String(args.board ?? "").replace(/^board:/, "")}`);
+    return box.image ? { text, image: box.image } : { text };
   }
   updateBoardElements(args: UpdateBoardArgs): Promise<string> {
     return this.serialized("update_board_elements", () => this.changeBoardImpl(args, "change"), `board:${String(args.board ?? "").replace(/^board:/, "")}`);
@@ -1366,6 +1378,46 @@ export class ToolHost {
         );
       },
     );
+  }
+
+  /** Snapshots rendered (by a page) for read_board, by the scene they show. */
+  private readonly snapshots = new Map<string, string>();
+
+  /**
+   * read_board: a Notes board's Markdown, or a Sketch board as text (and, for `image`, a PNG
+   * a page renders; none: a note says why). A step on the timeline; the board comes forward.
+   */
+  private async readBoardImpl(args: { board: string }, image: { image?: { data: string; mimeType: "image/png" } } | null): Promise<string> {
+    const name = String(args.board ?? "").replace(/^board:/, "").trim();
+    const problem = boardNameProblem(name);
+    if (problem) return `ERROR: ${problem}`;
+    const boards = this.deps.boards;
+    if (!boards) return "ERROR: boards aren't available in this session.";
+    const board = await boards.read(name);
+    if (!board) return `ERROR: there's no board named "${name}" (list_boards lists them).`;
+    const rel = `board:${board.name}`;
+    const { ui } = this.deps;
+    const shown = await this.atLive("step", undefined, () => {
+      const id = `read-board-${++this.termSeq}-${Date.now().toString(36)}`;
+      ui.broadcast({ type: "tool_step", id, phase: "start", tool: "read_board", label: `Read \`${rel}\``, args: JSON.stringify({ board: board.name }) });
+      ui.broadcast({ type: "tool_step", id, phase: "end", result: board.type === "notes" ? `${board.content.length} characters of Markdown` : `${parseScene(board.content).elements.filter((e) => !e.isDeleted).length} elements` });
+      ui.broadcast({ type: "editor_open", path: rel, content: board.content });
+      this.known.set(rel, board.content);
+    });
+    if (!shown) return ABORTED_RESULT;
+    if (board.type === "notes") return board.content;
+    let text = describeScene(board.name, parseScene(board.content));
+    if (image) {
+      const cached = this.snapshots.get(board.content);
+      const out = cached ? { ok: true as const, data: cached } : this.deps.render ? await this.deps.render({ kind: "png", scene: board.content }, SNAPSHOT_TIMEOUT_MS) : { ok: false as const, error: "no page can render it" };
+      if (out.ok && out.data) {
+        if (this.snapshots.size > 20) this.snapshots.clear();
+        this.snapshots.set(board.content, out.data);
+        image.image = { data: out.data, mimeType: "image/png" };
+        text += "\nA snapshot of the board is attached (PNG).";
+      } else text += `\n(Snapshot unavailable: ${(out.ok ? "empty image" : out.error).replace(/[.]+$/, "")}.)`;
+    }
+    return text;
   }
 
   /** update_board_elements / delete_board_elements: by id, paced like a drawing (an unknown id changes nothing). */

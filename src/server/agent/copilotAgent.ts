@@ -40,7 +40,13 @@ export function buildTools(opts: AgentCreateOptions) {
       description: spec.description,
       parameters: z.object(spec.shape),
       skipPermission: true,
-      handler: (args: unknown) => spec.invoke(host, args),
+      handler: spec.invokeRich
+        ? // read_board: Copilot takes the sketch's snapshot as an image.
+          async (args: unknown) => {
+            const out = await spec.invokeRich!(host, args);
+            return out.image ? { textResultForLlm: out.text, binaryResultsForLlm: [{ data: out.image.data, mimeType: out.image.mimeType, type: "image" as const }], resultType: "success" as const } : out.text;
+          }
+        : (args: unknown) => spec.invoke(host, args),
     }),
   );
 }

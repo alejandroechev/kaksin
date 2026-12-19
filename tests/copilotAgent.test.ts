@@ -1,3 +1,4 @@
+import { CUSTOM_TOOLS } from "../src/server/agent/gating";
 import { describe, expect, it } from "vitest";
 import { createCopilotAgentFactory, type CopilotClientLike } from "../src/server/agent/copilotAgent";
 import { ResumeUnavailable, type AgentHooks } from "../src/server/agent/types";
@@ -40,7 +41,7 @@ describe("Copilot backend: resume", () => {
     expect(f.resumed[0]!.id).toBe("new-1");
     expect(cfg.systemMessage.content).toContain("You are Kaksin, the DRIVER");
     expect(cfg.availableTools).toEqual(f.created[0].availableTools);
-    expect(cfg.tools.map((t: any) => t.name)).toEqual(["say", "type_code", "replace_code", "delete_file", "show_file", "draw_on_board", "update_board_elements", "delete_board_elements", "run_command", "ask_navigator"]);
+    expect(cfg.tools.map((t: any) => t.name)).toEqual([...CUSTOM_TOOLS]);
     expect(cfg.workingDirectory).toBe("/ws");
     expect(typeof cfg.hooks.onPreToolUse).toBe("function");
   });
@@ -51,5 +52,18 @@ describe("Copilot backend: resume", () => {
     await expect(factory.create({ workspace: "/ws", model: "m", hooks, resume: { sessionId: "gone" } })).rejects.toThrow(ResumeUnavailable);
     await expect(factory.create({ workspace: "/ws", model: "m", hooks, resume: { sessionId: "gone" } })).rejects.toThrow(/Session not found: gone/);
     await expect(factory.create({ workspace: "/ws", model: "m", hooks, resume: null })).rejects.toThrow(ResumeUnavailable);
+  });
+});
+
+describe("Copilot backend: read_board's snapshot", () => {
+  it("returns the sketch's PNG as an image the model receives (binaryResultsForLlm); text alone when there's none", async () => {
+    const { buildTools } = await import("../src/server/agent/copilotAgent");
+    let image: { data: string; mimeType: string } | undefined = { data: "iVBORw0KGgo=", mimeType: "image/png" };
+    const host = { readBoardRich: async () => ({ text: "Sketch board", ...(image ? { image } : {}) }) };
+    const tools = buildTools({ workspace: "/ws", model: "m", hooks: { ...hooks, tools: host as never } });
+    const read = tools.find((t: any) => t.name === "read_board") as any;
+    expect(await read.handler({ board: "login" })).toEqual({ textResultForLlm: "Sketch board", binaryResultsForLlm: [{ data: "iVBORw0KGgo=", mimeType: "image/png", type: "image" }], resultType: "success" });
+    image = undefined;
+    expect(await read.handler({ board: "login" })).toBe("Sketch board");
   });
 });

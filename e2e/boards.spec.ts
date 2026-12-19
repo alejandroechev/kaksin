@@ -345,3 +345,30 @@ test("AT-11: the agent resizes, relabels and erases by id, each narrated; an unk
   await expect(status(page)).toHaveText("1× · Idle", { timeout: 60_000 });
   expect((await boardsApi(page, "ui")).content).toBe(before);
 });
+
+// AT-12: read_board — text everywhere, a PNG (rendered by the page) for Copilot. The adapters' part (only Copilot's
+// result carries the image) is covered by tests/copilotAgent.test.ts and tests/claudeAgent.test.ts.
+test("AT-12: read_board gives a sketch as text (ids, labels, positions, sizes, the labelled connection) and a real PNG; a note as its Markdown", async ({ page }) => {
+  await idleSession(page, "boards-at12");
+  await createBoard(page, "pair", "sketch");
+  await turn(page, "draw joined boxes A B on board pair");
+  await turn(page, "read board pair");
+  /** What read_board returned last: its text and the image line after it. */
+  const lastRead = (received: string[]) => {
+    const at = received.findLastIndex((r) => r.startsWith("IMAGE ") || r === "NO IMAGE");
+    return { text: received[at - 1]!, image: received[at]! };
+  };
+  const { text, image } = lastRead((await fakeLog(page)).received);
+  expect(text).toMatch(/- box-a: rectangle "A" at \(-?\d+, -?\d+\) size \d+×\d+/);
+  expect(text).toMatch(/- box-b: rectangle "B" at \(-?\d+, -?\d+\) size \d+×\d+/);
+  expect(text).toMatch(/- box-a-to-box-b: A → B \(next\) — from box-a to box-b/);
+  expect(image).toMatch(/^IMAGE image\/png iVBORw0KGgo/);
+  expect(image.length).toBeGreaterThan(200);
+  // A note reads as its Markdown.
+  await createBoard(page, "plan", "notes");
+  await turn(page, "write the plan on board plan");
+  await turn(page, "read board plan");
+  const after = lastRead((await fakeLog(page)).received);
+  expect(after.text).toBe((await boardsApi(page, "plan")).content);
+  expect(after.image).toBe("NO IMAGE");
+});
