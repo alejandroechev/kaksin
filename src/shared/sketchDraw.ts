@@ -77,6 +77,8 @@ function startPoint(scene: Scene): { x: number; y: number } {
   return b ? { x: Math.round(b.x), y: Math.round(b.y + b.height + 60) } : { x: 0, y: 0 };
 }
 
+/** A label on one line (Mermaid wraps long ones). */
+const oneLine = (t: unknown) => String(t ?? "").replace(/\s+/g, " ").trim();
 const blank = (t: SketchElement): SketchElement => ({ ...t, text: "", originalText: "", width: 2 });
 
 /** Elements as steps: each pops in; a text is typed after it (in its container when it has one). */
@@ -411,11 +413,11 @@ export function planElements(scene: Scene, incoming: readonly SketchElement[]): 
     steps.push({ put: [e], focus: [e.id] });
     const t = labelFor(e);
     if (t) steps.push(typed(t, e.id));
-    created.push({ id: e.id, type: e.type, label: String(t?.text ?? "") });
+    created.push({ id: e.id, type: e.type, label: oneLine(t?.text) });
   }
   for (const t of moved.filter((x) => x.type === "text" && (!x.containerId || !byId.has(x.containerId)))) {
     steps.push(typed(t, t.id));
-    created.push({ id: t.id, type: "text", label: String(t.text ?? "") });
+    created.push({ id: t.id, type: "text", label: oneLine(t.text) });
   }
   for (const a of moved.filter(linear)) {
     // Ends that aren't in the diagram are dropped (never bound to nothing).
@@ -426,9 +428,9 @@ export function planElements(scene: Scene, incoming: readonly SketchElement[]): 
     if (t) steps.push(typed(t, a.id));
     const name = (id?: string) => {
       const e = id ? byId.get(id) : undefined;
-      return e ? String(labelFor(e)?.text ?? e.id) : "?";
+      return e ? oneLine(labelFor(e)?.text ?? e.id) : "?";
     };
-    created.push({ id: a.id, type: a.type, label: `${name(start?.elementId)} → ${name(end?.elementId)}${t?.text ? ` (${t.text})` : ""}` });
+    created.push({ id: a.id, type: a.type, label: `${name(start?.elementId)} → ${name(end?.elementId)}${t?.text ? ` (${oneLine(t.text)})` : ""}` });
   }
   return { steps, created };
 }
