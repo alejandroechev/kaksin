@@ -285,6 +285,14 @@ async function sessionsApi(hub: Hub, pathname: string, req: http.IncomingMessage
   };
   try {
     if (pathname === "/api/sessions") return req.method === "GET" ? json(200, hub.sessions()) : json(405, { error: "Method not allowed." });
+    const b = /^\/api\/sessions\/([^/]+)\/boards(?:\/([^/]+))?$/.exec(pathname);
+    if (b && isSessionId(b[1])) {
+      if (req.method !== "GET") return json(405, { error: "Method not allowed." });
+      const room = hub.room(b[1]!);
+      if (!room) return json(404, { error: "No such session." });
+      const out = await room.boardsApi(b[2] === undefined ? undefined : decodeURIComponent(b[2]));
+      return json(out.status, out.body);
+    }
     const m = /^\/api\/sessions\/([^/]+)\/(rename|end|delete|wheel)$/.exec(pathname);
     if (!m || !isSessionId(m[1])) return json(404, { error: "Not found." });
     if (req.method !== "POST") return json(405, { error: "Method not allowed." });

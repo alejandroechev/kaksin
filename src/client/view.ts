@@ -1,4 +1,5 @@
 /** Pure view helpers for the focus layout and the player. */
+import { boardNameOf, boardPath, sameBoardName, type BoardMeta, type BoardType } from "../shared/boards";
 import { formatClock, formatSpeed, type Chapter, type CommandState, type Subtitle } from "../shared/timeline";
 import type { WheelState } from "../shared/wheel";
 import { DEFAULT_SPEED, MAX_SPEED, MIN_SPEED, voiceAt, type AgentStatus, type EditCard } from "../shared/protocol";
@@ -177,8 +178,8 @@ export function isNarrow(width: number): boolean {
 }
 
 /** The right rail's panes; at most one is open. */
-export type PaneId = "changes" | "files" | "chat" | "tools" | "settings" | "shortcuts";
-const PANES: readonly PaneId[] = ["changes", "files", "chat", "tools", "settings", "shortcuts"];
+export type PaneId = "changes" | "files" | "boards" | "chat" | "tools" | "settings" | "shortcuts";
+const PANES: readonly PaneId[] = ["changes", "files", "boards", "chat", "tools", "settings", "shortcuts"];
 /** The pane open until I choose: the Changes navigator. */
 export const DEFAULT_PANE: PaneId = "changes";
 
@@ -434,4 +435,25 @@ export function explorerRows(p: { files: readonly string[]; recent: readonly str
   walk("", 0);
   if (q && p.create) out.push({ kind: "create", path: p.create, name: `Create ${p.create}`, depth: 0 });
   return out;
+}
+
+export interface BoardRow {
+  name: string;
+  type: BoardType;
+  path: string;
+  label: string;
+  current: boolean;
+}
+
+/** The Boards pane: each board, its type, and whether it's the one shown. */
+export function boardRows(boards: readonly BoardMeta[], shownPath: string | null): BoardRow[] {
+  return boards.map((b) => ({ name: b.name, type: b.type, path: boardPath(b.name), label: b.type === "notes" ? "Notes" : "Sketch", current: shownPath === boardPath(b.name) }));
+}
+
+/** The shown board's name and type (null: not a board; type null: no such board any more). */
+export function boardHeader(path: string | null, boards: readonly BoardMeta[]): { name: string; type: BoardType | null; label: string } | null {
+  const name = boardNameOf(path);
+  if (name === null) return null;
+  const b = boards.find((x) => sameBoardName(x.name, name));
+  return { name, type: b?.type ?? null, label: b ? (b.type === "notes" ? "Notes board" : "Sketch board") : "Board (deleted)" };
 }

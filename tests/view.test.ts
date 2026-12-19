@@ -32,6 +32,8 @@ import {
   readActivity,
   togglePane,
   typingLine,
+  boardRows,
+  boardHeader,
 } from "../src/client/view";
 import { DEFAULT_SPEED, MAX_SPEED, MIN_SPEED, type EditCard } from "../src/shared/protocol";
 import type { Chapter } from "../src/shared/timeline";
@@ -390,5 +392,26 @@ describe("the file explorer's rows", () => {
     expect(rows({ query: "/a.", recent: ["README.md"] })).toEqual(["▾ src", "  a.js", "▾ test", "  a.test.js"]);
     expect(rows({ query: "zzz" })).toEqual([]);
     expect(rows({ query: "notes.md", create: "notes.md" })).toEqual(["+ Create notes.md"]);
+  });
+});
+
+describe("boardRows", () => {
+  const b = (name: string, type: "notes" | "sketch") => ({ name, type, createdAt: 0, updatedAt: 0 });
+  it("lists boards with their path, type label and which one is shown", () => {
+    expect(boardRows([b("plan", "notes"), b("login", "sketch")], "board:login")).toEqual([
+      { name: "plan", type: "notes", path: "board:plan", label: "Notes", current: false },
+      { name: "login", type: "sketch", path: "board:login", label: "Sketch", current: true },
+    ]);
+  });
+  it("a shown code file marks none", () => {
+    expect(boardRows([b("plan", "notes")], "a.ts")[0]!.current).toBe(false);
+  });
+});
+
+describe("boardHeader", () => {
+  it("names a shown board and its type; a file is not a board", () => {
+    expect(boardHeader("board:plan", [{ name: "plan", type: "notes", createdAt: 0, updatedAt: 0 }])).toEqual({ name: "plan", type: "notes", label: "Notes board" });
+    expect(boardHeader("board:gone", [])).toEqual({ name: "gone", type: null, label: "Board (deleted)" });
+    expect(boardHeader("a.ts", [])).toBeNull();
   });
 });

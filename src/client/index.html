@@ -15,6 +15,7 @@
             <div id="fh-row1" class="fh-row1">
               <span id="fh-marker" class="fh-marker"></span>
               <span id="fh-path" class="fh-path mono"></span>
+              <span id="fh-board" class="fh-board" data-testid="pp-board-kind" hidden></span>
               <span id="fh-edit" class="fh-dim"></span>
               <span id="fh-title" class="fh-title"></span>
               <span class="fh-spacer"></span>
@@ -135,6 +136,21 @@
             <input id="fx-search" class="fx-search" placeholder="Search files… (Enter opens, ↑/↓, Esc)" autocomplete="off" spellcheck="false" />
             <div id="fx-tree" class="fx-tree" role="tree" aria-label="Workspace files"></div>
           </div>
+          <div id="pane-boards" class="pane-body boards" data-keep-focus hidden>
+            <div class="bd-bar">
+              <button id="bd-new" class="chip-btn" type="button" data-testid="pp-board-new">New board</button>
+            </div>
+            <form id="bd-form" class="bd-form" data-testid="pp-board-form" hidden>
+              <div class="seg" role="radiogroup" aria-label="Board type">
+                <button type="button" class="seg-btn" data-board-type="notes" aria-pressed="true">Notes</button>
+                <button type="button" class="seg-btn" data-board-type="sketch" aria-pressed="false">Sketch</button>
+              </div>
+              <input id="bd-name" class="bd-name" placeholder="Board name" maxlength="60" autocomplete="off" spellcheck="false" aria-label="Board name" />
+              <div class="bd-form-row"><button id="bd-create" class="chip-btn primary" type="submit">Create</button><button id="bd-cancel" class="link-btn" type="button">Cancel</button></div>
+              <span class="hint">Notes: Markdown with a live preview (Mermaid diagrams render). Sketch: an Excalidraw canvas. Boards live in Kaksin, not in your repo — export one when it belongs there.</span>
+            </form>
+            <div id="bd-list" class="bd-list" role="list" aria-label="Boards"></div>
+          </div>
           <div id="pane-chat" class="pane-body" hidden>
             <div id="transcript" aria-live="polite"></div>
           </div>
@@ -173,6 +189,7 @@
         <nav id="rail" class="rail" aria-label="Panes">
           <button class="rail-btn" data-pane="changes" aria-label="Changes" title="Changes" aria-pressed="false"></button>
           <button class="rail-btn" data-pane="files" aria-label="Files" title="Files" aria-pressed="false"></button>
+          <button class="rail-btn" data-pane="boards" aria-label="Boards" title="Boards" aria-pressed="false"></button>
           <button class="rail-btn" data-pane="chat" aria-label="Chat" title="Chat" aria-pressed="false"></button>
           <button class="rail-btn" data-pane="tools" aria-label="Tools" title="Tools" aria-pressed="false"></button>
           <button class="rail-btn" data-pane="settings" aria-label="Settings" title="Settings" aria-pressed="false"></button>

@@ -2297,3 +2297,101 @@ input[type="range"] {
 .fx-create {
   color: var(--driver);
 }
+
+/* ---------- design boards ---------- */
+.fh-board {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 9px;
+  background: rgba(137, 180, 250, 0.15);
+  color: #89b4fa;
+  white-space: nowrap;
+}
+.pane-body.boards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pane-body.boards[hidden] {
+  display: none;
+}
+.bd-bar {
+  display: flex;
+  gap: 6px;
+}
+.bd-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border, #313244);
+  border-radius: 6px;
+}
+.bd-form[hidden] {
+  display: none;
+}
+.bd-name {
+  font: inherit;
+  padding: 5px 7px;
+  background: #11111b;
+  color: inherit;
+  border: 1px solid var(--border, #313244);
+  border-radius: 4px;
+}
+.bd-form-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.bd-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.bd-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 4px;
+}
+.bd-row[aria-current="true"] {
+  background: rgba(137, 180, 250, 0.14);
+}
+.bd-open {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 5px 6px;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.bd-open:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+.bd-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bd-type {
+  font-size: 11px;
+  opacity: 0.6;
+  margin-left: auto;
+}
+.bd-act {
+  background: none;
+  border: 0;
+  color: inherit;
+  opacity: 0.55;
+  padding: 4px;
+  cursor: pointer;
+}
+.bd-act:hover {
+  opacity: 1;
+}

@@ -12,6 +12,7 @@ import { titleFromTask, type SessionSummary } from "../shared/sessions";
 import { pickDefaultModel } from "./agent/models";
 import { type ClientMessage, type ModelInfo, type ServerMessage, type Settings } from "../shared/protocol";
 import { GlobalSettings } from "./globalSettings";
+import type { BoardStore } from "./boards";
 import { createWorktree, removeWorktree, resolveWorkspacePath } from "./workspaces";
 
 export interface HubOptions {
@@ -30,6 +31,8 @@ export interface HubOptions {
   wheelGraceMs?: number;
   /** The global settings (default: in memory only). */
   settings?: GlobalSettings;
+  /** The design boards (none: sessions have no boards). */
+  boards?: BoardStore;
 }
 
 export const DEFAULT_MAX_RUNNING = 4;
@@ -277,6 +280,7 @@ export class Hub {
       defaultModel: () => this.defaultModel,
       commandTimeoutMs: this.opts.commandTimeoutMs,
       wheelGraceMs: this.opts.wheelGraceMs,
+      ...(this.opts.boards ? { boards: this.opts.boards.forWorkspace(o.info.workspace) } : {}),
     });
   }
 

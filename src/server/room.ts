@@ -8,6 +8,8 @@ import { resolveInWorkspace } from "./core/paths";
 import type { AgentFactory } from "./agent/types";
 import type { UiPort } from "./tools/toolHost";
 import type { SessionStore, StoredSession } from "./sessionStore";
+import type { WorkspaceBoards } from "./boards";
+import { boardNameOf, isBoardPath } from "../shared/boards";
 import type { AgentKind, ProviderId } from "../shared/agents";
 import { listStatus, type SessionSummary } from "../shared/sessions";
 import { API_OWNER, WheelController, DEFAULT_WHEEL_GRACE_MS } from "./wheelController";
@@ -36,6 +38,8 @@ export interface RoomDeps {
   stored?: StoredSession;
   /** How long a driving tab may be gone (a reload) before the wheel is handed back for it. */
   wheelGraceMs?: number;
+  /** This workspace's design boards (shared with every session on the folder). */
+  boards?: WorkspaceBoards;
 }
 
 /**
@@ -131,6 +135,46 @@ export class Room implements UiPort {
       graceMs: deps.wheelGraceMs ?? (Number(process.env.KAKSIN_WHEEL_GRACE_MS) || DEFAULT_WHEEL_GRACE_MS),
     });
     this.wheel.pendingNotice = pendingNotice;
+    this.unwatchBoards = deps.boards?.watch(() => void this.sendBoards());
+  }
+
+  private readonly unwatchBoards: (() => void) | undefined;
+
+  /** This workspace's boards: to one tab, or (a change) to every tab. */
+  private async sendBoards(ws?: WebSocket): Promise<void> {
+    const boards = this.deps.boards;
+    if (!boards || this.disposed) return;
+    const list = await boards.list().catch(() => []);
+    const msg: ServerMessage = { type: "boards", boards: list };
+    if (ws) this.send(ws, msg);
+    else this.broadcast(msg);
+  }
+
+  get boards(): WorkspaceBoards | undefined {
+    return this.deps.boards;
+  }
+
+  /** The boards over HTTP (GET /api/sessions/<id>/boards[/<name>]): the list, or one board with its content. */
+  async boardsApi(name?: string): Promise<{ status: number; body: unknown }> {
+    const boards = this.deps.boards;
+    if (!boards) return { status: 404, body: { error: "This session has no boards." } };
+    if (name === undefined) return { status: 200, body: await boards.list() };
+    const board = await boards.read(name);
+    return board ? { status: 200, body: board } : { status: 404, body: { error: `There's no board named "${name}".` } };
+  }
+
+  /** A board action from a tab (create, rename, delete); a failure is that tab's error. */
+  private async boardAction(from: WebSocket, run: (boards: WorkspaceBoards) => Promise<unknown>): Promise<void> {
+    const boards = this.deps.boards;
+    if (!boards) {
+      this.send(from, { type: "error", message: "Boards aren't available in this session." });
+      return;
+    }
+    try {
+      await run(boards);
+    } catch (e) {
+      this.send(from, { type: "error", message: (e as Error).message });
+    }
   }
 
   /** None of the agent's effects is in flight: no token in the gate (a save, a command, a read's hold) and no approved read still running. */
@@ -240,6 +284,7 @@ export class Room implements UiPort {
       recentFiles: this.recentFiles,
     });
     this.send(ws, this.wheelFrame(ws));
+    void this.sendBoards(ws);
   }
 
   /** A browser left (closed, or moved to another session): it can't hold the driver any more. */
@@ -324,10 +369,21 @@ export class Room implements UiPort {
       case "recent_file":
         if (typeof msg.path === "string" && msg.path.length > 0 && msg.path.length <= 1000) this.setRecent(pushRecent(this.recentFiles, msg.path));
         break;
+      case "board_create":
+        await this.boardAction(from, (b) => b.create(String(msg.name ?? ""), msg.boardType));
+        break;
+      case "board_rename":
+        await this.boardAction(from, (b) => b.rename(String(msg.name ?? ""), String(msg.to ?? "")));
+        break;
+      case "board_delete":
+        await this.boardAction(from, (b) => b.delete(String(msg.name ?? "")));
+        break;
       case "open_file": {
         let content: string | null = null;
         try {
-          content = await fs.readFile(resolveInWorkspace(this.deps.info.workspace, msg.path), "utf8");
+          content = isBoardPath(msg.path)
+            ? ((await this.deps.boards?.read(boardNameOf(msg.path)!))?.content ?? null)
+            : await fs.readFile(resolveInWorkspace(this.deps.info.workspace, msg.path), "utf8");
         } catch {
           content = null;
         }
@@ -571,6 +627,7 @@ export class Room implements UiPort {
 
   /** Server shutdown: saved (with the resume handle), then the backend is closed. */
   async shutdown(): Promise<void> {
+    this.unwatchBoards?.();
     // Driving when Kaksin stops: treated as handed back with what was saved; the agent hears it when it resumes.
     await this.wheel.stopDriving().catch(() => undefined);
     this.wheel.dispose();
@@ -588,6 +645,7 @@ export class Room implements UiPort {
   /** Deleted: the backend is closed and its browsers are told. */
   async delete(): Promise<void> {
     this.disposed = true;
+    this.unwatchBoards?.();
     this.wheel.dispose();
     clearTimeout(this.filesTimer);
     for (const c of this.clients) this.send(c, { type: "session_gone", id: this.id });

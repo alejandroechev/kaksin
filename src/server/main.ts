@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { LEGACY_CONFIG_DIRS, migrateLegacyConfigs } from "./legacy";
 import { SessionStore } from "./sessionStore";
+import { BoardStore } from "./boards";
 import { GlobalSettings } from "./globalSettings";
 import { startApp } from "./app";
 import { copilotAgentFactory } from "./agent/copilotAgent";
@@ -64,10 +65,14 @@ const settingsStore = await GlobalSettings.open(path.join(defaultConfigDir(), "s
   seed: async () => (await store.list()).sort((a, b) => b.updatedAt - a.updatedAt)[0]?.settings,
 });
 
+// Design boards: ~/.kaksin/boards/<workspace>/ (never in the workspace itself).
+const boards = new BoardStore(path.join(defaultConfigDir(), "boards"));
+
 const app = await startApp({
   port,
   agents,
   store,
+  boards,
   settings: settingsStore,
   ...(Number.isFinite(maxRunning) && maxRunning > 0 ? { maxRunning } : {}),
   workspaceRoot: process.env.KAKSIN_WORKSPACE_ROOT || undefined,

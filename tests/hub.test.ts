@@ -9,6 +9,7 @@ import { pickDefaultModel } from "../src/server/agent/models";
 import type { AgentFactory, AgentHooks } from "../src/server/agent/types";
 import type { Room } from "../src/server/room";
 import { SessionStore } from "../src/server/sessionStore";
+import { BoardStore } from "../src/server/boards";
 import type { ClientMessage, ServerMessage } from "../src/shared/protocol";
 
 /** A stand-in for a connected browser socket. */
@@ -407,5 +408,47 @@ describe("Room: a session's recent files", () => {
     expect(room.toRecord().recentFiles).toEqual(["a.js", "notes.md"]);
     const again = connect(hub, room.id);
     expect(again.of("hello")[0]!.recentFiles).toEqual(["a.js", "notes.md"]);
+  });
+});
+
+describe("Hub: design boards", () => {
+  const boardStore = () => new BoardStore(path.join(WS_ROOT, `boards-${++n}`));
+
+  it("a session hears its workspace's boards, and creating, renaming and deleting one tells every session on that folder", async () => {
+    const hub = new Hub({ factory: factory(), workspaceRoot: WS_ROOT, boards: boardStore() });
+    const { room, ws: a } = await started(hub);
+    await waitFor(() => a.of("boards").length > 0);
+    expect(a.of("boards").at(-1)!.boards).toEqual([]);
+    const b = connect(hub, room.id);
+    a.msg({ type: "board_create", name: "plan", boardType: "notes" });
+    await waitFor(() => b.of("boards").some((m) => m.boards.length === 1));
+    expect(b.of("boards").at(-1)!.boards.map((x) => [x.name, x.type])).toEqual([["plan", "notes"]]);
+    a.msg({ type: "board_rename", name: "plan", to: "roadmap" });
+    await waitFor(() => b.of("boards").at(-1)!.boards[0]?.name === "roadmap");
+    a.msg({ type: "board_delete", name: "roadmap" });
+    await waitFor(() => b.of("boards").at(-1)!.boards.length === 0);
+  });
+
+  it("a board that can't be created is an error for that tab only", async () => {
+    const hub = new Hub({ factory: factory(), workspaceRoot: WS_ROOT, boards: boardStore() });
+    const { ws: a } = await started(hub);
+    a.msg({ type: "board_create", name: "a/b", boardType: "notes" });
+    await waitFor(() => a.of("error").length > 0);
+    expect(a.of("error")[0]!.message).toMatch(/can't contain/);
+  });
+
+  it("opens a board like a file (board:<name>), and reads it over the API", async () => {
+    const store = boardStore();
+    const hub = new Hub({ factory: factory(), workspaceRoot: WS_ROOT, boards: store });
+    const { room, ws: a } = await started(hub);
+    const boards = store.forWorkspace(room.info.workspace);
+    await boards.create("plan", "notes");
+    await boards.write("plan", "# Plan\n", "");
+    a.msg({ type: "open_file", path: "board:plan" });
+    await waitFor(() => a.of("file_content").length > 0);
+    expect(a.of("file_content")[0]).toEqual({ type: "file_content", path: "board:plan", content: "# Plan\n" });
+    expect(await room.boardsApi()).toEqual({ status: 200, body: [expect.objectContaining({ name: "plan", type: "notes" })] });
+    expect(await room.boardsApi("plan")).toEqual({ status: 200, body: expect.objectContaining({ name: "plan", content: "# Plan\n" }) });
+    expect((await room.boardsApi("nope")).status).toBe(404);
   });
 });

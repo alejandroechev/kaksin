@@ -5,6 +5,7 @@ import type { SessionSummary } from "./sessions";
 import type { PreviewLine } from "./editScript";
 import type { WheelState } from "./wheel";
 import { sanitizeOverrides, type Overrides } from "./keymap";
+import type { BoardMeta, BoardType } from "./boards";
 
 export type AgentStatus = "idle" | "thinking" | "speaking" | "typing" | "running" | "waiting";
 
@@ -139,7 +140,11 @@ export type ClientMessage =
    * The navigator's edit, saved while they drive: written only if the file is still `expected`
    * (null: it must not exist). `rev` is echoed in the answer (`wheel_saved` / `wheel_error`).
    */
-  | { type: "wheel_save"; path: string; content: string; expected: string | null; rev?: number };
+  | { type: "wheel_save"; path: string; content: string; expected: string | null; rev?: number }
+  /** Design boards (this workspace's): create, rename, delete. */
+  | { type: "board_create"; name: string; boardType: BoardType }
+  | { type: "board_rename"; name: string; to: string }
+  | { type: "board_delete"; name: string };
 
 export interface WorkFiles {
   editing: string | null;
@@ -170,6 +175,8 @@ export type ServerMessage =
       /** The session's recent files (opened by me or worked on by the agent), newest first. */
       recentFiles?: string[];
     }
+  /** This workspace's design boards (sent on attach and whenever they change). */
+  | { type: "boards"; boards: BoardMeta[] }
   /** The session's recent files changed. */
   | { type: "recent_files"; files: string[] }
   /** The stored sessions, newest activity first (the sessions home and the switcher). */

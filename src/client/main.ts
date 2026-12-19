@@ -43,6 +43,8 @@ import {
   readStored,
   togglePane,
   typingLine,
+  boardRows,
+  boardHeader,
   type PaneId,
 } from "./view";
 import { clampRate, filterEnglishVoices, findVoice, pickDefaultVoice, sortVoices, voiceLabel, voiceQuality } from "./voices";
@@ -53,6 +55,7 @@ import { attributeHunks, changeCounts, lineAuthors, nextChange, prevChange, type
 import { formatClock, formatSpeed, type TimelineMarker } from "../shared/timeline";
 import { lfOffset, rawSlice, toLf } from "../shared/eol";
 import { WorkspacePicker } from "./workspacePicker";
+import { boardNameOf, boardPath, isBoardPath, sameBoardName, type BoardMeta, type BoardType } from "../shared/boards";
 import { DEFAULT_CHANGE_PAUSE_MS, DEFAULT_COMMAND_TIMEOUT_SEC, DEFAULT_EDIT_PAUSE_MS, MAX_COMMAND_TIMEOUT_SEC, MIN_COMMAND_TIMEOUT_SEC, type AgentStatus, type ClientMessage, type ModelInfo, type ServerMessage, type Settings, type TranscriptEntry } from "../shared/protocol";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -64,8 +67,8 @@ const VIEW_KEY = "kaksin.changeView";
 const BASELINE_KEY = "kaksin.baseline";
 const GROUP_KEY = "kaksin.changesByFile";
 const VOICE_KEY = "kaksin.voice";
-const PANE_TITLES: Record<PaneId, string> = { changes: "Changes", files: "Files", chat: "Chat", tools: "Tools", settings: "Settings", shortcuts: "Shortcuts" };
-const PANE_ICONS = { changes: "list-bullet", files: "folder", chat: "chat-bubble-left-right", tools: "command-line", settings: "cog-6-tooth", shortcuts: "keyboard" } as const;
+const PANE_TITLES: Record<PaneId, string> = { changes: "Changes", files: "Files", boards: "Boards", chat: "Chat", tools: "Tools", settings: "Settings", shortcuts: "Shortcuts" };
+const PANE_ICONS = { changes: "list-bullet", files: "folder", boards: "squares-2x2", chat: "chat-bubble-left-right", tools: "command-line", settings: "cog-6-tooth", shortcuts: "keyboard" } as const;
 /** Option is the modifier on a Mac (its labels: ⌥F); Alt elsewhere. */
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 type Baseline = "session" | "message" | "edit";
@@ -129,6 +132,10 @@ const state = {
   /** The explorer's folders opened, and (on the way to the shown file) closed, by hand. */
   expanded: new Set<string>(),
   collapsedDirs: new Set<string>(),
+  /** This workspace's design boards. */
+  boards: [] as BoardMeta[],
+  /** The type a new board gets (the Boards pane's form). */
+  newBoardType: "notes" as BoardType,
   /** The Changes pane grouped by file (this tab's own; default: time order). */
   groupByFile: readStored(localStorage, GROUP_KEY) === "true",
   hunks: [] as ChangeHunk[],
@@ -553,6 +560,11 @@ function render(): void {
   // The file header: the file, its edit and title, and its marker.
   const head = fileHeader(s.path, v.chapters, v.chapter);
   setText($("fh-path"), head.path || "No file yet");
+  const board = boardHeader(s.path, state.boards);
+  $("fh-board").hidden = !board;
+  setText($("fh-board"), board?.label ?? "");
+  $("fh-board").dataset.type = board?.type ?? "";
+  if (board && state.pane === "boards") renderBoardsCurrent(s.path);
   setText($("fh-edit"), head.edit ? `· ${head.edit}` : "");
   setText($("fh-title"), head.title ? `· ${head.title}` : "");
   const marker = fileMarker(s.path, state.work.editing, state.work.unfinished);
@@ -937,6 +949,129 @@ function openFile(path: string): void {
   scheduleRender();
 }
 
+// ---------- design boards ----------
+
+function boardsChanged(boards: BoardMeta[]): void {
+  state.boards = boards;
+  dropGoneBoards();
+  const created = pendingBoard !== null ? boards.find((b) => sameBoardName(b.name, pendingBoard!)) : undefined;
+  if (created) {
+    pendingBoard = null;
+    openFile(boardPath(created.name));
+  }
+  renderBoards();
+  scheduleRender();
+}
+
+function renderBoardsCurrent(path: string | null): void {
+  for (const row of document.querySelectorAll<HTMLElement>("#bd-list .bd-row")) row.setAttribute("aria-current", String(row.dataset.path === path));
+}
+
+function renderBoards(): void {
+  const list = $("bd-list");
+  const rows = boardRows(state.boards, shown().path);
+  if (rows.length === 0) {
+    const empty = document.createElement("span");
+    empty.className = "empty";
+    empty.textContent = "No boards yet. Notes and sketches you or the driver make show here.";
+    list.replaceChildren(empty);
+    return;
+  }
+  list.replaceChildren(
+    ...rows.map((r) => {
+      const row = document.createElement("div");
+      row.className = "bd-row";
+      row.setAttribute("role", "listitem");
+      row.dataset.name = r.name;
+      row.dataset.type = r.type;
+      row.dataset.path = r.path;
+      row.setAttribute("aria-current", String(r.current));
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "bd-open";
+      open.title = `Open ${r.label.toLowerCase()} board "${r.name}"`;
+      open.innerHTML = icon(r.type === "notes" ? "document-text" : "paint-brush", 15);
+      const label = document.createElement("span");
+      label.className = "bd-label";
+      label.textContent = r.name;
+      const type = document.createElement("span");
+      type.className = "bd-type";
+      type.textContent = r.label;
+      open.append(label, type);
+      open.onclick = () => openFile(r.path);
+      const rename = document.createElement("button");
+      rename.type = "button";
+      rename.className = "bd-act bd-rename";
+      rename.setAttribute("aria-label", `Rename ${r.name}`);
+      rename.title = "Rename";
+      rename.innerHTML = icon("pencil", 13);
+      rename.onclick = () => {
+        const to = window.prompt(`Rename the board "${r.name}" to:`, r.name)?.trim();
+        if (!to || to === r.name) return;
+        send({ type: "board_rename", name: r.name, to });
+        // The board I'm looking at keeps showing under its new name.
+        if (state.viewPath === r.path) state.viewPath = boardPath(to);
+        state.opened = state.opened.map((p) => (p === r.path ? boardPath(to) : p));
+      };
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "bd-act bd-delete";
+      del.setAttribute("aria-label", `Delete ${r.name}`);
+      del.title = "Delete";
+      del.innerHTML = icon("trash", 13);
+      del.onclick = () => {
+        if (!window.confirm(`Delete the board "${r.name}"? This can't be undone.`)) return;
+        send({ type: "board_delete", name: r.name });
+      };
+      row.append(open, rename, del);
+      return row;
+    }),
+  );
+}
+
+/** A board that's gone (deleted, renamed elsewhere) stops being shown. */
+function dropGoneBoards(): void {
+  const gone = (p: string) => isBoardPath(p) && !state.boards.some((b) => sameBoardName(b.name, boardNameOf(p)!));
+  state.opened = state.opened.filter((p) => !gone(p));
+  if (state.viewPath !== null && gone(state.viewPath)) {
+    state.viewPath = null;
+    setFollowFile(true);
+  }
+}
+
+function showBoardForm(on: boolean): void {
+  $("bd-form").hidden = !on;
+  if (on) {
+    $<HTMLInputElement>("bd-name").value = "";
+    $("bd-name").focus();
+  }
+}
+
+function wireBoards(): void {
+  $("bd-new").innerHTML = icon("plus", 13);
+  $("bd-new").append("New board");
+  $("bd-new").onclick = () => showBoardForm($("bd-form").hidden === true);
+  $("bd-cancel").onclick = () => showBoardForm(false);
+  for (const b of document.querySelectorAll<HTMLButtonElement>("[data-board-type]")) {
+    b.onclick = () => {
+      state.newBoardType = b.dataset.boardType === "sketch" ? "sketch" : "notes";
+      for (const x of document.querySelectorAll<HTMLButtonElement>("[data-board-type]")) x.setAttribute("aria-pressed", String(x.dataset.boardType === state.newBoardType));
+    };
+  }
+  $("bd-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const name = $<HTMLInputElement>("bd-name").value.trim();
+    if (!name) return;
+    send({ type: "board_create", name, boardType: state.newBoardType });
+    showBoardForm(false);
+    // Opened as soon as it's listed.
+    pendingBoard = name;
+  });
+}
+
+/** A board I just created: opened once the server lists it. */
+let pendingBoard: string | null = null;
+
 // ---------- the wheel ----------
 
 /** The server says who drives. */
@@ -1217,6 +1352,8 @@ function runAction(id: ActionId): void {
       return openPane(togglePane(state.pane, "tools"));
     case "paneSettings":
       return openPane(togglePane(state.pane, "settings"));
+    case "paneBoards":
+      return openPane(togglePane(state.pane, "boards"));
     case "paneShortcuts":
       return openPane(togglePane(state.pane, "shortcuts"));
     case "removeChip":
@@ -1320,7 +1457,7 @@ const KEY_TITLES: Array<[string, ActionId]> = [
   ["chg-baseline", "baseline"],
   ["mute-btn", "mute"],
 ];
-const PANE_KEYS: Record<PaneId, ActionId> = { changes: "paneChanges", files: "openFile", chat: "paneChat", tools: "paneTools", settings: "paneSettings", shortcuts: "paneShortcuts" };
+const PANE_KEYS: Record<PaneId, ActionId> = { changes: "paneChanges", files: "openFile", boards: "paneBoards", chat: "paneChat", tools: "paneTools", settings: "paneSettings", shortcuts: "paneShortcuts" };
 
 /** "Next edit (⌥→)": the element's own title (its key part dropped) with the current key. */
 function keyTitle(el: HTMLElement, id: ActionId): void {
@@ -1487,7 +1624,8 @@ function openPane(pane: PaneId | null): void {
   const el = $("pane");
   el.hidden = pane === null;
   el.dataset.pane = pane ?? "";
-  for (const id of ["changes", "files", "chat", "tools", "settings", "shortcuts"] as const) $(`pane-${id}`).hidden = pane !== id;
+  for (const id of ["changes", "files", "boards", "chat", "tools", "settings", "shortcuts"] as const) $(`pane-${id}`).hidden = pane !== id;
+  if (pane === "boards") renderBoards();
   if (pane === "shortcuts") renderShortcuts();
   fxKey = "";
   if (pane === "files") renderExplorer();
@@ -1767,6 +1905,9 @@ function handle(msg: ServerMessage): void {
       state.recent = msg.files;
       renderExplorer();
       break;
+    case "boards":
+      boardsChanged(msg.boards);
+      break;
     case "file_content":
       if (drive.loading.has(msg.path)) {
         drive.loading.delete(msg.path);
@@ -1838,6 +1979,7 @@ function handle(msg: ServerMessage): void {
 
 // ---------- controls ----------
 function wireControls(): void {
+  wireBoards();
   $("pp-slower").innerHTML = icon("minus", 13);
   $("pp-faster").innerHTML = icon("plus", 13);
   $("pp-restart").innerHTML = icon("arrow-uturn-left", 15);

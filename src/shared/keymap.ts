@@ -57,6 +57,7 @@ export const ACTIONS = [
   { id: "paneChanges", label: "Changes pane", group: "Panes", defaults: salt("KeyD") },
   { id: "paneChat", label: "Chat pane", group: "Panes", defaults: salt("KeyT") },
   { id: "paneTools", label: "Tools pane", group: "Panes", defaults: salt("KeyR") },
+  { id: "paneBoards", label: "Boards pane", group: "Panes", defaults: salt("KeyO") },
   { id: "paneSettings", label: "Settings pane", group: "Panes", defaults: alt("Comma") },
   { id: "paneShortcuts", label: "Shortcuts pane", group: "Panes", defaults: alt("Slash") },
   { id: "focusAsk", label: "Focus the ask box", group: "Ask", defaults: salt("KeyA") },

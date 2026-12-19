@@ -73,13 +73,25 @@ export class BoardStore {
 export class WorkspaceBoards {
   private records: Map<string, BoardRecord> | undefined;
   private chain: Promise<unknown> = Promise.resolve();
+  private readonly watchers = new Set<() => void>();
 
   constructor(
     readonly dir: string,
     readonly workspace: string,
     readonly key: string,
-    private readonly changed: () => void,
+    private readonly notify: () => void,
   ) {}
+
+  /** `cb()` after any change to these boards (from any session on this folder). */
+  watch(cb: () => void): () => void {
+    this.watchers.add(cb);
+    return () => this.watchers.delete(cb);
+  }
+
+  private changed(): void {
+    for (const cb of this.watchers) cb();
+    this.notify();
+  }
 
   private serial<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.chain.then(fn, fn);
