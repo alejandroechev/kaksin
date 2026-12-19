@@ -285,3 +285,41 @@ describe("review r2: the merge", () => {
     expect(parseScene(canvasScene(serializeScene(emptyScene()), [r("x")], files)).files).toEqual({});
   });
 });
+
+describe("review r3: the merge", () => {
+  const sc = (els: SketchElement[], files: Record<string, unknown> = {}) => serializeScene({ ...emptyScene(), elements: els, files });
+  const ids = (json: string) => parseScene(json).elements.map((e) => e.id);
+  const r = (id: string, extra: Partial<SketchElement> = {}) => shapeElement("rectangle", id, 0, 0, 10, 10, extra);
+
+  it("f7: a new element keeps its stacking position relative to the elements around it", async () => {
+    const { mergeScenes } = await import("../src/shared/sketch");
+    const A = r("A");
+    const B = r("B");
+    // I drew X and sent it to the back while they moved A.
+    expect(ids(mergeScenes(sc([A, B]), sc([{ ...A, x: 50 }, B]), sc([r("X"), A, B])))).toEqual(["X", "A", "B"]);
+    // Between A and B.
+    expect(ids(mergeScenes(sc([A, B]), sc([{ ...A, x: 50 }, B]), sc([A, r("X"), B])))).toEqual(["A", "X", "B"]);
+    // Two new ones at the back, in my order.
+    expect(ids(mergeScenes(sc([A, B]), sc([A, B, r("C")]), sc([r("X"), r("Y"), A, B])))).toEqual(["X", "Y", "A", "B", "C"]);
+    // On top: still on top (their concurrent addition below it as before).
+    expect(ids(mergeScenes(sc([A, B]), sc([A, B, r("C")]), sc([A, B, r("X")])))).toEqual(["A", "B", "C", "X"]);
+  });
+
+  it("f8: resizing fixed-width text is a change; an auto-sized text's measured width is not", async () => {
+    const { sameElement } = await import("../src/shared/sketch");
+    const fixed = { ...textElement("t", 0, 0, "Hello"), autoResize: false };
+    expect(sameElement(fixed, { ...fixed, width: fixed.width + 80 })).toBe(false);
+    const auto = textElement("u", 0, 0, "Hello");
+    expect(sameElement(auto, { ...auto, width: auto.width + 3 })).toBe(true);
+  });
+
+  it("f9: a merge keeps only the image files the merged scene uses", async () => {
+    const { mergeScenes } = await import("../src/shared/sketch");
+    const img = (id: string, fileId: string) => ({ ...r(id), type: "image", fileId }) as SketchElement;
+    const base = sc([img("i1", "f1")], { f1: { id: "f1" } });
+    // They replaced the image with another; I removed mine meanwhile... and added a new one.
+    const disk = sc([img("i2", "f2")], { f2: { id: "f2" }, stale: { id: "stale" } });
+    const mine = sc([img("i3", "f3")], { f1: { id: "f1" }, f3: { id: "f3" } });
+    expect(Object.keys(parseScene(mergeScenes(base, disk, mine)).files).sort()).toEqual(["f2", "f3"]);
+  });
+});

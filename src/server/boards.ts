@@ -246,7 +246,6 @@ export class WorkspaceBoards {
       if ((opts.id !== undefined && r.id !== opts.id) || (opts.type !== undefined && r.type !== opts.type)) {
         return { ok: false, reason: "missing", message: `board:${r.name} was replaced (deleted and made again) since it was read; nothing was written.`, disk: null };
       }
-      if (Buffer.byteLength(content) > MAX_BOARD_BYTES) return { ok: false, reason: "io", message: `board:${r.name} is too big to save (over ${MAX_BOARD_BYTES / 1024 / 1024} MB).` };
       let next = content;
       if (expected !== null && r.content !== expected) {
         if (r.type !== "sketch") return { ok: false, reason: "conflict", message: `board:${r.name} changed since it was read.`, disk: r.content };
@@ -254,6 +253,8 @@ export class WorkspaceBoards {
         if (clashes.length) return { ok: false, reason: "conflict", message: `board:${r.name}: element ids ${clashes.join(", ")} were added by someone else meanwhile.`, disk: r.content };
         next = mergeScenes(expected, r.content, content);
       }
+      // On what would be committed (a merge carries their elements and files too; unused files are pruned).
+      if (Buffer.byteLength(next) > MAX_BOARD_BYTES) return { ok: false, reason: "io", message: `board:${r.name} is too big to save (over ${MAX_BOARD_BYTES / 1024 / 1024} MB).` };
       const before = r.content;
       const rec = { ...r, content: next, updatedAt: Date.now() };
       try {

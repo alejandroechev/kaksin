@@ -222,3 +222,21 @@ describe("review r2 f4: one writer at a time across processes", () => {
     expect((await a.write("plan", "x", "")).ok).toBe(true);
   });
 });
+
+describe("review r3 f9: the size limit is on what gets committed", () => {
+  it("a merge that would grow the board over the limit is refused, and the disk stays as it was", async () => {
+    const { serializeScene, emptyScene, shapeElement } = await import("../src/shared/sketch");
+    const { MAX_BOARD_BYTES } = await import("../src/shared/boards");
+    const s = new BoardStore(root).forWorkspace(ws);
+    await s.create("ui", "sketch");
+    const base = (await s.read("ui"))!.content;
+    const big = "x".repeat(Math.floor(MAX_BOARD_BYTES * 0.6));
+    const img = (id: string) => ({ ...shapeElement("rectangle", id, 0, 0, 10, 10), type: "image", fileId: `f-${id}` });
+    const theirs = serializeScene({ ...emptyScene(), elements: [img("a")], files: { "f-a": { id: "f-a", dataURL: big } } });
+    expect((await s.write("ui", theirs, base)).ok).toBe(true);
+    const mine = serializeScene({ ...emptyScene(), elements: [img("b")], files: { "f-b": { id: "f-b", dataURL: big } } });
+    const out = await s.write("ui", mine, base);
+    expect(out.ok).toBe(false);
+    expect((await s.read("ui"))!.content).toBe(theirs);
+  });
+});

@@ -95,8 +95,31 @@ export function mergeScenes(base: string, disk: string, mine: string): string {
       out.push(e);
     } else out[at] = e;
   }
-  const elements = reordered(b.elements, m.elements) ? mineOrder(out, d.elements, m.elements) : out;
-  return serializeScene({ ...d, appState: m.appState, files: { ...d.files, ...m.files }, elements });
+  const ordered = reordered(b.elements, m.elements) ? mineOrder(out, d.elements, m.elements) : out;
+  const elements = placeNew(ordered, m.elements, new Set([...b.elements, ...d.elements].map((e) => e.id)));
+  return serializeScene({ ...d, appState: m.appState, files: usedFiles(elements, { ...d.files, ...m.files }), elements });
+}
+
+/** My new elements (in neither base nor disk) right below the element they're below in my scene (on top if nothing is). */
+function placeNew(out: readonly SketchElement[], mine: readonly SketchElement[], known: ReadonlySet<string>): SketchElement[] {
+  const isNew = (id: string) => !known.has(id);
+  const result = out.filter((e) => !isNew(e.id));
+  const byId = new Map(out.map((e) => [e.id, e]));
+  for (let i = mine.length - 1; i >= 0; i--) {
+    const e = byId.get(mine[i]!.id);
+    if (!e || !isNew(e.id)) continue;
+    let at = -1;
+    for (let j = i + 1; j < mine.length && at < 0; j++) at = result.findIndex((x) => x.id === mine[j]!.id);
+    if (at < 0) result.push(e);
+    else result.splice(at, 0, e);
+  }
+  return result;
+}
+
+/** Only the image files `elements`' live images use. */
+export function usedFiles(elements: readonly SketchElement[], files: Record<string, unknown>): Record<string, unknown> {
+  const used = new Set(elements.filter((e) => !e.isDeleted && typeof e.fileId === "string").map((e) => e.fileId as string));
+  return Object.fromEntries(Object.entries(files).filter(([id]) => used.has(id)));
 }
 
 /** I changed the stacking order since base: the elements we both have aren't in base's relative order any more. */
@@ -408,7 +431,9 @@ export function elementKey(e: SketchElement): string {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(e)) {
     if (BOOKKEEPING.has(k)) continue;
-    if (e.type === "text" && (k === "width" || k === "height" || k === "baseline" || (e.containerId && MEASURED.has(k)))) continue;
+    // A text's measured size isn't what it shows — except a fixed-width (manually sized, unbound) text's width.
+    const fixedWidth = k === "width" && e.autoResize === false && !e.containerId;
+    if (e.type === "text" && !fixedWidth && (k === "width" || k === "height" || k === "baseline" || (e.containerId && MEASURED.has(k)))) continue;
     out[k] = k === "boundElements" && Array.isArray(v) ? [...v].map((b) => ({ id: b.id, type: b.type })).sort((a, b) => String(a.id).localeCompare(String(b.id))) : v;
   }
   return JSON.stringify(canonical(out));
@@ -427,6 +452,5 @@ export function sameElement(a: SketchElement | undefined, b: SketchElement | und
 /** The canvas's elements and image files as a board's content (the rest of the scene as before). */
 export function canvasScene(base: string, elements: readonly SketchElement[], files: Record<string, unknown>): string {
   // Only the files its images use (the canvas may still hold another board's).
-  const used = new Set(elements.filter((e) => !e.isDeleted && typeof e.fileId === "string").map((e) => e.fileId as string));
-  return serializeScene({ ...parseScene(base), elements: elements.map((e) => ({ ...e })), files: Object.fromEntries(Object.entries(files).filter(([id]) => used.has(id))) });
+  return serializeScene({ ...parseScene(base), elements: elements.map((e) => ({ ...e })), files: usedFiles(elements, files) });
 }
