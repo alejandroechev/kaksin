@@ -32,10 +32,20 @@ export interface IslandCallbacks {
   onSelection(ids: string[]): void;
 }
 
+/**
+ * What a scene shows, for telling my changes from Excalidraw's own adjustments (versions
+ * bumped, text measured, bindings repaired): ids, positions, sizes, texts, colours.
+ */
+const r = (n: unknown) => Math.round(Number(n) || 0);
 const key = (els: readonly SketchElement[]) =>
   els
     .filter((e) => !e.isDeleted)
-    .map((e) => `${e.id}:${e.version ?? 0}`)
+    .map((e) => {
+      if (e.type === "text") return e.containerId ? `${e.id}|${e.containerId}|${e.text ?? ""}` : `${e.id}|${r(e.x)}|${r(e.y)}|${e.text ?? ""}`;
+      const pts = Array.isArray(e.points) ? e.points.map((p) => `${r(p[0])},${r(p[1])}`).join(";") : "";
+      return `${e.id}|${e.type}|${r(e.x)}|${r(e.y)}|${r(e.width)}|${r(e.height)}|${e.strokeColor ?? ""}|${e.backgroundColor ?? ""}|${pts}`;
+    })
+    .sort()
     .join(",");
 
 export class Island {
@@ -55,6 +65,7 @@ export class Island {
   private resolveReady!: () => void;
   private readonly outlineEl: HTMLElement;
   private readonly canvasEl: HTMLElement;
+  private pointerDown = false;
   /** When I last used the canvas (a change without that is Excalidraw's own: fonts measured, elements normalised). */
   private lastInput = -Infinity;
 
@@ -68,6 +79,9 @@ export class Island {
     this.outlineEl.hidden = true;
     host.append(this.canvasEl, this.outlineEl);
     for (const ev of ["pointerdown", "pointerup", "keydown", "paste", "drop", "input"]) host.addEventListener(ev, () => (this.lastInput = performance.now()), { capture: true });
+    // A drag is one change, handed over once the pointer is up.
+    host.addEventListener("pointerdown", () => (this.pointerDown = true), { capture: true });
+    window.addEventListener("pointerup", () => (this.pointerDown = false), { capture: true });
     this.root = createRoot(this.canvasEl);
   }
 
@@ -138,16 +152,18 @@ export class Island {
     if (key(elements) === this.appliedKey) return;
     // Not mine (no input lately): Excalidraw adjusting what it was given.
     if (performance.now() - this.lastInput > 3000) return;
+
     // Not mine while a pointer is still down (a shape being dragged out): the change ends with it.
     this.dirty = true;
-    window.clearTimeout(this.timer);
-    this.timer = window.setTimeout(() => this.flush(), 400);
+    // At most every 400 ms (Excalidraw reports changes all the time while I drag).
+    if (!this.timer) this.timer = window.setTimeout(() => this.flush(), 400);
   }
 
   private flush(): void {
+    this.timer = 0;
     if (!this.dirty || !this.api) return;
     const state = this.api.getAppState();
-    if (state.newElement || state.editingTextElement || state.resizingElement || state.selectedLinearElement?.isDragging) {
+    if (state.newElement || state.editingTextElement || state.resizingElement || state.selectedLinearElement?.isDragging || this.pointerDown) {
       this.timer = window.setTimeout(() => this.flush(), 300);
       return;
     }
@@ -161,7 +177,11 @@ export class Island {
   /** My changes not handed over yet, now (a save before something else happens). */
   flushNow(): void {
     window.clearTimeout(this.timer);
+    this.timer = 0;
+    const down = this.pointerDown;
+    this.pointerDown = false;
     this.flush();
+    this.pointerDown = down;
   }
 
   private camera(opts: IslandOptions): void {

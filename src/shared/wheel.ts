@@ -5,6 +5,9 @@
  * state machine, and the hand-back summary the agent receives. Shared by the server
  * (which holds the agent) and the browser (which shows the state).
  */
+import { isBoardPath } from "./boards";
+import { parseScene } from "./sketch";
+import { sceneChanges, type SceneChanges } from "./sketchDraw";
 import { diffLines, splitLinesKeep } from "./editScript";
 
 export type WheelState = "agent" | "pending" | "navigator";
@@ -137,6 +140,13 @@ export function buildHandback(driven: readonly DrivenFile[], note: string, maxLi
   let budget = maxLines;
   let truncated = false;
   for (const f of driven) {
+    // A Sketch board: what changed, element by element (never its JSON).
+    const sketch = sketchBoardChange(f);
+    if (sketch) {
+      files.push({ path: f.path, change: sketch.added + sketch.removed + sketch.changed === 0 ? "unchanged" : "edited", added: sketch.added, removed: sketch.removed });
+      if (sketch.lines.length) diffs.push([`Board ${f.path}:`, ...sketch.lines.slice(0, 60).map((l) => `  ${l}`)].join("\n"));
+      continue;
+    }
     const d = unifiedDiff(f.before ?? "", f.after);
     const change = f.before === null ? "created" : f.before === f.after ? "unchanged" : d.added + d.removed === 0 ? "eol" : "edited";
     files.push({ path: f.path, change, added: d.added, removed: d.removed });
@@ -185,4 +195,12 @@ export function notRunResult(h: Handback): string {
 export function handbackPrompt(h: Handback): string {
   const text = h.note ? h.text.replace(`\nTheir note: "${h.note}"`, "") : h.text;
   return `The navigator drove and changed: ${text}${h.note ? `\nNote: ${h.note.replace(/[.!?…]+$/, "")}.` : ""} Continue.`;
+}
+
+/** A driven Sketch board's changes, by element (null: not a sketch). */
+function sketchBoardChange(f: DrivenFile): SceneChanges | null {
+  if (!isBoardPath(f.path)) return null;
+  const isScene = (t: string | null) => t !== null && /^\s*\{/.test(t) && /"type"\s*:\s*"excalidraw"/.test(t);
+  if (!isScene(f.after) || (f.before !== null && !isScene(f.before))) return null;
+  return sceneChanges(parseScene(f.before ?? ""), parseScene(f.after));
 }

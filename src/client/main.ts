@@ -588,7 +588,8 @@ function render(): void {
   // A Sketch board: the Excalidraw canvas instead of the editor.
   $("editor-area").classList.toggle("sketch-board", sketchShown && !s.absent);
   if (sketchShown && !s.absent && s.path) {
-    const editable = (drive.on ? drive.path === s.path && !drive.handing && drive.drafts.has(s.path) : ownBoard) && !v.behind;
+    // At live I can draw: my own edit (the agent idle), at the wheel, or — the agent working — drawing takes the wheel.
+    const editable = !v.behind && (drive.on ? drive.path === s.path && !drive.handing : drive.state !== "navigator");
     // Follow scroll: the view follows what the agent draws.
     const follow = state.followScroll && !drive.on && v.doc?.path === s.path && v.doc.focus?.length ? v.doc.focus : null;
     sketchView.show(s.path, { scene: s.raw || emptySceneJson(), editable, follow, outline: null });
@@ -1085,6 +1086,19 @@ function showBoardForm(on: boolean): void {
 }
 
 function wireBoards(): void {
+  // Typing on a Notes board while the agent works takes the wheel (then I type at the wheel).
+  $("editor").addEventListener(
+    "keydown",
+    (e) => {
+      if (drive.on || editor.editable || e.metaKey || e.ctrlKey || e.altKey || e.key.length !== 1) return;
+      const s = shown();
+      if (boardHeader(s.path, state.boards)?.type !== "notes" || player.view().behind || state.status === "idle") return;
+      e.preventDefault();
+      takeWheelNow();
+      setBanner("You took the wheel: type on the board, then hand back.", true);
+    },
+    { capture: true },
+  );
   $("bd-new").innerHTML = icon("plus", 13);
   $("bd-new").append("New board");
   $("bd-new").onclick = () => showBoardForm($("bd-form").hidden === true);
@@ -1111,15 +1125,36 @@ let pendingBoard: string | null = null;
 
 // ---------- my own board edits (the agent idle) ----------
 
-/** I changed the Sketch board shown (Excalidraw, debounced): at the wheel or (the agent idle) my own edit. */
+/** I changed the Sketch board shown (Excalidraw, debounced): at the wheel, my own edit (the agent idle), or — the agent working — it takes the wheel. */
 function sketchChanged(scene: string): void {
   const path = shown().path;
   if (!path || !isBoardPath(path)) return;
   if (drive.on) {
     if (drive.path === path && drive.drafts.has(path)) onDriverEdit(scene);
+    else if (drive.path === path) pendingBoardEdit = { path, scene };
     return;
   }
-  if (ownEdits.drafts.has(path)) ownEdit(path, scene);
+  if (ownEdits.drafts.has(path)) {
+    ownEdit(path, scene);
+    return;
+  }
+  // The agent is working: drawing takes the wheel (its step ends now); the drawing is my first change.
+  pendingBoardEdit = { path, scene };
+  takeWheelNow();
+}
+
+/** What I drew while taking the wheel (saved once I drive). */
+let pendingBoardEdit: { path: string; scene: string } | null = null;
+/** Taking the wheel by editing a board: no waiting for the agent's step to end. */
+let takeNowWhenPending = false;
+
+/** Takes the wheel at once (editing a board while the agent works). */
+function takeWheelNow(): void {
+  const ui = wheelUi(drive.state, drive.mine);
+  if (ui.action === "take") {
+    takeNowWhenPending = true;
+    takeWheel();
+  } else if (ui.takeNow) send({ type: "wheel", action: "take_now" });
 }
 
 /** A board I may edit myself: shown at live, the agent idle and nobody at the wheel. */
@@ -1178,6 +1213,9 @@ function wheelChanged(next: WheelState, mine: boolean, lease?: string): void {
   const was = drive.on;
   drive.state = next;
   drive.mine = mine;
+  if (takeNowWhenPending && mine && next === "pending") send({ type: "wheel", action: "take_now" });
+  if (next === "agent" || !mine || next === "navigator") takeNowWhenPending = false;
+  if (!mine && next === "agent") pendingBoardEdit = null;
   drive.on = wheelUi(next, mine).driving;
   if (!was && drive.on) startDriving();
   else if (was && !drive.on) stopDriving();
@@ -1331,6 +1369,8 @@ function takeWheel(): void {
 /** Hand back: editing freezes, every draft is saved and answered, then the hand back (with the note) goes. */
 function handBack(): void {
   if (!drive.on || drive.handing) return;
+  // What I just drew is saved with the rest.
+  sketchView.flushNow();
   drive.handing = true;
   drive.note = askInput.value.trim();
   askInput.readOnly = true;
@@ -2026,6 +2066,12 @@ function handle(msg: ServerMessage): void {
         } else if (!drive.drafts.has(msg.path)) {
           drive.drafts.load(msg.path, msg.content);
           if (drive.path === msg.path) focusEditor();
+        }
+        // What I drew on the board that took the wheel: it's my first change at the wheel.
+        const pending = pendingBoardEdit;
+        if (pending && pending.path === msg.path && drive.drafts.has(msg.path)) {
+          pendingBoardEdit = null;
+          if (drive.path === msg.path) onDriverEdit(pending.scene);
         }
         break;
       }

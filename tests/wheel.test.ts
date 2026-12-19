@@ -149,3 +149,21 @@ describe("the driver is told about the wheel", () => {
     expect(wheelAck("said")).toBeUndefined();
   });
 });
+
+describe("buildHandback: Sketch boards", () => {
+  it("describes a sketch's changes by element (added, moved, relabelled), not as a JSON diff", async () => {
+    const { emptyScene, serializeScene, shapeElement, boundText } = await import("../src/shared/sketch");
+    const header = shapeElement("rectangle", "header", 0, 0, 300, 60, { boundElements: [{ id: "header-label", type: "text" }] });
+    const before = serializeScene({ ...emptyScene(), elements: [header, boundText(header, "header-label", "Header")] });
+    const moved = { ...header, x: 80, y: 40 };
+    const search = shapeElement("rectangle", "s1", 400, 0, 200, 40, { boundElements: [{ id: "s1-label", type: "text" }] });
+    const after = serializeScene({ ...emptyScene(), elements: [moved, boundText(moved, "header-label", "Header"), search, boundText(search, "s1-label", "Search")] });
+    const h = buildHandback([{ path: "board:login", before, after }], "add search");
+    expect(h.files[0]).toMatchObject({ path: "board:login", change: "edited", added: 1, removed: 0 });
+    expect(h.text).toContain("- board:login (edited, +1 −0)");
+    expect(h.text).toContain('added rectangle "Search" (s1) at (400, 0) size 200×40');
+    expect(h.text).toContain('rectangle "Header" (header): moved from (0, 0) to (80, 40)');
+    expect(h.text).not.toContain('"elements"');
+    expect(h.text).toContain('Their note: "add search"');
+  });
+});

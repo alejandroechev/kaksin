@@ -5,6 +5,7 @@ import { PauseGate } from "./core/clock";
 import { PairSession, transcriptSummary } from "./session";
 import { listFiles } from "./files";
 import { resolveInWorkspace } from "./core/paths";
+import { conditionalWrite } from "./core/safeWrite";
 import type { AgentFactory } from "./agent/types";
 import type { RenderReply, RenderRequest, UiPort } from "./tools/toolHost";
 import type { SessionStore, StoredSession } from "./sessionStore";
@@ -137,6 +138,14 @@ export class Room implements UiPort {
       },
       ownerConnected: (owner) => owner === API_OWNER || (this.driver !== null && this.wheel.owner === owner),
       graceMs: deps.wheelGraceMs ?? (Number(process.env.KAKSIN_WHEEL_GRACE_MS) || DEFAULT_WHEEL_GRACE_MS),
+      // A board saved at the wheel goes to the board store (never the workspace).
+      write: async (root, rel, content, expected) => {
+        if (!isBoardPath(rel)) return conditionalWrite(root, rel, content, expected);
+        const boards = this.deps.boards;
+        if (!boards) return { ok: false, reason: "path", message: "Boards aren't available in this session." };
+        const out = await boards.write(boardNameOf(rel)!, content, expected);
+        return out.ok ? { ok: true, before: out.before } : { ok: false, reason: out.reason === "conflict" ? "conflict" : "io", message: out.message, ...(out.disk !== undefined ? { disk: out.disk } : {}) };
+      },
     });
     this.wheel.pendingNotice = pendingNotice;
     this.unwatchBoards = deps.boards?.watch(() => void this.sendBoards());

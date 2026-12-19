@@ -514,3 +514,30 @@ describe("Hub: each prompt lists the boards", () => {
     expect(f.agents[0]!.prompts[1]).toContain("[Boards] checkout (sketch, changed just now). Address one as board:<name>.");
   });
 });
+
+describe("Hub: the wheel on a board", () => {
+  it("a board saved at the wheel goes to the board (not the workspace); handing back tells the agent the sketch's changes by element", async () => {
+    const store = new BoardStore(path.join(WS_ROOT, `boards-wheel-${++n}`));
+    const f = factory();
+    const hub = new Hub({ factory: f, workspaceRoot: WS_ROOT, boards: store });
+    const { room } = await started(hub);
+    await waitFor(() => room.status === "idle");
+    const boards = store.forWorkspace(room.info.workspace);
+    await boards.create("login", "sketch");
+    const before = (await boards.read("login"))!.content;
+    const { shapeElement, boundText, serializeScene, parseScene } = await import("../src/shared/sketch");
+    const box = shapeElement("rectangle", "search", 0, 0, 200, 40, { boundElements: [{ id: "search-label", type: "text" }] });
+    const after = serializeScene({ ...parseScene(before), elements: [box, boundText(box, "search-label", "Search")] });
+    expect((await room.wheelApi({ action: "take" })).status).toBe(200);
+    await waitFor(() => room.wheel.shownState === "navigator");
+    expect(await room.wheelApi({ action: "save", path: "board:login", content: after, expected: before })).toEqual({ status: 200, body: { ok: true } });
+    expect((await boards.read("login"))!.content).toBe(after);
+    await expect(fs.access(path.join(room.info.workspace, "board:login"))).rejects.toThrow();
+    expect((await room.wheelApi({ action: "handback", note: "add search" })).status).toBe(200);
+    await waitFor(() => f.agents[0]!.prompts.length > 1);
+    const prompt = f.agents[0]!.prompts[1]!;
+    expect(prompt).toContain("The navigator drove and changed");
+    expect(prompt).toContain('added rectangle "Search" (search)');
+    expect(prompt).toContain("Note: add search.");
+  });
+});

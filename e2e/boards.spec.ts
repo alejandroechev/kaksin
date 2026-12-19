@@ -423,3 +423,47 @@ test("AT-5: the agent creates a Sketch board (listed and shown); my next prompt 
   expect(prompt).toContain("[Boards] checkout (sketch, changed");
   expect(got.find((r) => r.startsWith("1 board:"))).toMatch(/^1 board:\n- checkout \(sketch, changed [^,]+, \d{4}-\d{2}-\d{2}T[\d:.]+Z\)$/);
 });
+
+/** Where a scene point is on screen (the canvas's current scroll and zoom). */
+async function sceneToScreen(page: Page, x: number, y: number): Promise<{ x: number; y: number }> {
+  return page.evaluate(
+    ({ x, y }) => {
+      const hooks = (window as unknown as { __kaksin: { sketchViewport(): { x: number; y: number; width: number; height: number } } }).__kaksin;
+      const vp = hooks.sketchViewport();
+      const box = document.querySelector("#sketch-host canvas.interactive")!.getBoundingClientRect();
+      const zoom = box.width / vp.width;
+      return { x: box.left + (x - vp.x) * zoom, y: box.top + (y - vp.y) * zoom };
+    },
+    { x, y },
+  );
+}
+
+// AT-15: drawing while the agent drives takes the wheel; handing back tells the agent what I changed.
+test("AT-15: drawing on a sketch while the agent works takes the wheel; the hand back describes the added and moved elements and my note", async ({ page }) => {
+  await idleSession(page, "boards-at15");
+  await createBoard(page, "s", "sketch");
+  await turn(page, "draw boxes Header on board s");
+  await expect.poll(async () => (await sketchElements(page)).some((e) => e.id === "box-header")).toBe(true);
+  await send(page, "think slowly about it");
+  await expect(page.locator("#tc-title")).toBeVisible({ timeout: 10_000 });
+  await drawLabelledBox(page, "Search", { x: 520, y: 120 });
+  await expect(status(page)).toHaveText("You're driving", { timeout: 10_000 });
+  // Move "Header".
+  const header = (await sketchElements(page)).find((e) => e.id === "box-header")!;
+  const from = await sceneToScreen(page, header.x + header.width / 2, header.y + 8);
+  await page.keyboard.press("Escape");
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 90, from.y + 140, { steps: 10 });
+  await page.mouse.up();
+  await expect.poll(async () => (await sketchElements(page)).find((e) => e.id === "box-header")!.y, { timeout: 10_000 }).toBeGreaterThan(header.y + 60);
+  await expect(page.locator("#wheel-saved")).toHaveText("Saved", { timeout: 10_000 });
+  await ask(page).fill("add search");
+  await page.locator("#wheel-back-btn").click();
+  // The held call is answered NOT RUN with what I changed (or, its turn over, the next prompt says it).
+  const handback = (r: string) => r.startsWith("NOT RUN: the navigator took the wheel") || r.startsWith("The navigator drove and changed");
+  await expect.poll(async () => (await fakeLog(page)).received.find(handback) ?? JSON.stringify((await fakeLog(page)).received.slice(-3)), { timeout: 30_000 }).toContain('added rectangle "Search"');
+  const notice = (await fakeLog(page)).received.find(handback)!;
+  expect(notice).toMatch(/rectangle "Header" \(box-header\): moved from/);
+  expect(notice).toMatch(/Their note: "add search"|Note: add search\./);
+});
