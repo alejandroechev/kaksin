@@ -11,6 +11,7 @@ import { installSpeechMocks } from "./speechMocks";
 import { E2E_TOKEN, resetSettings } from "./settings";
 
 const WS_ROOT = path.resolve(".test-workspaces/e2e");
+const SHOTS = path.resolve("docs/screenshots");
 const status = (page: Page) => page.locator("#player-status");
 const ask = (page: Page) => page.locator("#ask-input");
 const boardRow = (page: Page, name: string) => page.locator(`#bd-list .bd-row[data-name="${name}"]`);
@@ -165,6 +166,8 @@ test("AT-4: the agent types a plan into a Notes board gradually; it comes forwar
   await expect(preview.locator(".mermaid-block svg")).toBeVisible({ timeout: 20_000 });
   expect((await boardsApi(page, "plan")).content).toContain("flowchart TD");
   expect(await listing(ws)).toEqual(before);
+  await page.locator('.rail-btn[data-pane="boards"]').click();
+  await page.screenshot({ path: path.join(SHOTS, "29-notes-board.png") });
 });
 
 type SketchHooks = { __kaksin: { sketchElements(): Array<{ id: string; type: string; text?: string; containerId?: string | null; x: number; y: number; width: number; height: number; groupIds?: string[] }>; sketchLoaded(): boolean } };
@@ -254,6 +257,7 @@ test("AT-8: the agent draws a Mermaid flow element by element after narrating it
   await page.locator('.rail-btn[data-pane="changes"]').click();
   await expect(page.locator("#changes-list")).toContainText("Draw the login flow");
   expect((await sketchElements(page)).filter((e) => e.type === "arrow").length).toBeGreaterThanOrEqual(3);
+  await page.screenshot({ path: path.join(SHOTS, "31-sketch-flow.png") });
 });
 
 // AT-9: the wireframe kit (the "reads as a form" judgement is a human's).
@@ -276,7 +280,12 @@ test("AT-9: the agent sketches a login screen with the wireframe kit: labelled c
     const b = boxes[j]!;
     expect(a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2).toBe(false);
   }
-  await page.locator("#sketch-host").screenshot({ path: ".test-workspaces/at9-login-wireframe.png" });
+  // The whole wireframe in view (Excalidraw's zoom to fit, Shift+1).
+  const canvasBox = (await page.locator("#sketch-host canvas.interactive").boundingBox())!;
+  await page.mouse.click(canvasBox.x + canvasBox.width - 60, canvasBox.y + canvasBox.height - 120);
+  await page.keyboard.press("Shift+Digit1");
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: path.join(SHOTS, "30-sketch-wireframe.png") });
 });
 
 // AT-10: pause and speed apply to drawing.
@@ -543,6 +552,8 @@ test("AT-17: show_board glides to off-screen elements and outlines them; nothing
   await turn(page, "point at the far boxes on board far");
   await expect.poll(() => inView(page, ["far-1", "far-2"]), { timeout: 10_000 }).toBe(true);
   expect(await outline(page)).not.toBeNull();
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: path.join(SHOTS, "32-show-board.png") });
   expect((await boardsApi(page, "far")).content).toBe(before);
   expect(await page.evaluate(() => (window as unknown as ViewHooks).__kaksin.view().chapters.length)).toBe(chapters);
   // Back before it (no outline), then to it again.
