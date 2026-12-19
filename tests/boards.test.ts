@@ -1,0 +1,150 @@
+import { describe, it, expect, beforeEach } from "vitest";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { BoardStore, workspaceKey } from "../src/server/boards";
+import { boardListNote, boardNameOf, boardNameProblem, exportPath, isBoardPath } from "../src/shared/boards";
+
+const ROOT = path.resolve(".test-workspaces", `boards-${process.pid}`);
+let root: string;
+let ws: string;
+beforeEach(async () => {
+  await fs.mkdir(ROOT, { recursive: true });
+  const base = await fs.mkdtemp(path.join(ROOT, "t-"));
+  root = path.join(base, "config", "boards");
+  ws = path.join(base, "ws");
+  await fs.mkdir(ws, { recursive: true });
+});
+
+async function listing(dir: string): Promise<string[]> {
+  const out: string[] = [];
+  async function walk(d: string, rel: string) {
+    for (const e of await fs.readdir(d, { withFileTypes: true }).catch(() => [])) {
+      out.push(`${rel}${e.name}`);
+      if (e.isDirectory()) await walk(path.join(d, e.name), `${rel}${e.name}/`);
+    }
+  }
+  await walk(dir, "");
+  return out.sort();
+}
+
+describe("board paths", () => {
+  it("recognises board:<name> paths", () => {
+    expect(isBoardPath("board:plan")).toBe(true);
+    expect(isBoardPath("src/board:plan")).toBe(false);
+    expect(boardNameOf("board: Login sketch ")).toBe("Login sketch");
+    expect(boardNameOf("a.ts")).toBeNull();
+  });
+  it("checks names", () => {
+    expect(boardNameProblem("plan")).toBeNull();
+    expect(boardNameProblem("")).toMatch(/needs a name/);
+    expect(boardNameProblem("a/b")).toMatch(/can't contain/);
+    expect(boardNameProblem("x".repeat(61))).toMatch(/at most 60/);
+  });
+  it("lists boards for a prompt", () => {
+    expect(boardListNote([], 0)).toBe("");
+    expect(boardListNote([{ name: "checkout", type: "sketch", createdAt: 0, updatedAt: 0 }], 120_000)).toBe("[Boards] checkout (sketch, changed 2 min ago). Address one as board:<name>.");
+  });
+  it("builds safe export paths", () => {
+    expect(exportPath("Login sketch", "svg")).toBe("design/login-sketch.svg");
+    expect(exportPath("plan", "md", "docs/")).toBe("docs/plan.md");
+    expect(exportPath("plan", "md", ".")).toBe("plan.md");
+    expect(exportPath("plan", "md", "../x")).toBeNull();
+    expect(exportPath("plan", "md", "/etc")).toBeNull();
+    expect(exportPath("plan", "md", ".git/hooks")).toBeNull();
+  });
+});
+
+describe("BoardStore", () => {
+  it("creates, lists and reads boards under the config dir, writing nothing in the workspace", async () => {
+    const store = new BoardStore(root);
+    const boards = store.forWorkspace(ws);
+    await boards.create("plan", "notes");
+    await boards.create("login", "sketch");
+    const list = await boards.list();
+    expect(list.map((b) => [b.name, b.type])).toEqual([
+      ["login", "sketch"],
+      ["plan", "notes"],
+    ]);
+    expect(await boards.read("plan")).toMatchObject({ type: "notes", content: "" });
+    expect(JSON.parse((await boards.read("login"))!.content)).toMatchObject({ type: "excalidraw", elements: [] });
+    expect(await listing(ws)).toEqual([]);
+    const files = await listing(root);
+    expect(files.some((f) => f.endsWith(".json"))).toBe(true);
+    const st = await fs.stat(path.join(root, files.find((f) => f.endsWith(".json") && !f.endsWith("workspace.json"))!));
+    expect(st.mode & 0o777).toBe(0o600);
+  });
+
+  it("refuses a duplicate name (any case) and a bad name", async () => {
+    const boards = new BoardStore(root).forWorkspace(ws);
+    await boards.create("Plan", "notes");
+    await expect(boards.create("plan", "sketch")).rejects.toThrow(/already exists/);
+    await expect(boards.create("a/b", "notes")).rejects.toThrow(/can't contain/);
+  });
+
+  it("shares boards across sessions on the same folder, not another", async () => {
+    const other = path.join(path.dirname(ws), "other");
+    await fs.mkdir(other);
+    const store = new BoardStore(root);
+    await store.forWorkspace(ws).create("plan", "notes");
+    expect((await new BoardStore(root).forWorkspace(ws).list()).map((b) => b.name)).toEqual(["plan"]);
+    expect(await store.forWorkspace(other).list()).toEqual([]);
+    expect(workspaceKey(ws)).not.toBe(workspaceKey(other));
+  });
+
+  it("survives a restart", async () => {
+    await new BoardStore(root).forWorkspace(ws).create("plan", "notes");
+    await new BoardStore(root).forWorkspace(ws).write("plan", "# Plan\n", "");
+    const again = new BoardStore(root).forWorkspace(ws);
+    expect((await again.read("plan"))!.content).toBe("# Plan\n");
+  });
+
+  it("renames and deletes", async () => {
+    const store = new BoardStore(root);
+    const boards = store.forWorkspace(ws);
+    await boards.create("plan", "notes");
+    await boards.write("plan", "x", "");
+    await boards.rename("plan", "roadmap");
+    expect((await boards.list()).map((b) => b.name)).toEqual(["roadmap"]);
+    expect((await boards.read("roadmap"))!.content).toBe("x");
+    expect(await boards.read("plan")).toBeNull();
+    await boards.delete("roadmap");
+    expect(await boards.list()).toEqual([]);
+    expect(await new BoardStore(root).forWorkspace(ws).list()).toEqual([]);
+  });
+
+  it("writes notes only if they are still what the writer last saw", async () => {
+    const boards = new BoardStore(root).forWorkspace(ws);
+    await boards.create("plan", "notes");
+    expect(await boards.write("plan", "a", "")).toMatchObject({ ok: true, before: "", content: "a" });
+    const out = await boards.write("plan", "b", "");
+    expect(out).toMatchObject({ ok: false, reason: "conflict", disk: "a" });
+    expect((await boards.read("plan"))!.content).toBe("a");
+  });
+
+  it("writes a missing board as a conflict (null: must not exist)", async () => {
+    const boards = new BoardStore(root).forWorkspace(ws);
+    expect(await boards.write("nope", "a", "")).toMatchObject({ ok: false, reason: "missing" });
+  });
+
+  it("merges sketches per element (last write wins) when the scene changed meanwhile", async () => {
+    const boards = new BoardStore(root).forWorkspace(ws);
+    await boards.create("s", "sketch");
+    const base = (await boards.read("s"))!.content;
+    const el = (id: string, x: number) => ({ id, type: "rectangle", x, y: 0, width: 10, height: 10, version: 1, isDeleted: false });
+    const scene = (els: unknown[]) => JSON.stringify({ ...JSON.parse(base), elements: els });
+    // Another session adds A; this one (from the base) adds B: both stay.
+    expect((await boards.write("s", scene([el("A", 0)]), base)).ok).toBe(true);
+    const out = await boards.write("s", scene([el("B", 50)]), base);
+    expect(out.ok).toBe(true);
+    const ids = JSON.parse((await boards.read("s"))!.content).elements.map((e: { id: string }) => e.id).sort();
+    expect(ids).toEqual(["A", "B"]);
+  });
+
+  it("tells listeners when a workspace's boards change", async () => {
+    const store = new BoardStore(root);
+    const seen: string[] = [];
+    store.onChange((key) => seen.push(key));
+    await store.forWorkspace(ws).create("plan", "notes");
+    expect(seen).toEqual([workspaceKey(ws)]);
+  });
+});
