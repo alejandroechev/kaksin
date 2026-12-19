@@ -189,3 +189,36 @@ describe("review r1: board identity, other processes, clashes", () => {
     expect((await a.read("plan"))!.content).toBe("from b");
   });
 });
+
+describe("review r2 f4: one writer at a time across processes", () => {
+  it("two Kaksin processes saving a note from the same version: exactly one wins", async () => {
+    const a = new BoardStore(root).forWorkspace(ws);
+    await a.create("plan", "notes");
+    const b = new BoardStore(root).forWorkspace(ws);
+    await b.read("plan");
+    for (let i = 0; i < 10; i++) {
+      const base = (await a.read("plan"))!.content;
+      const outs = await Promise.all([a.write("plan", `a${i}`, base), b.write("plan", `b${i}`, base)]);
+      expect(outs.filter((o) => o.ok).length).toBe(1);
+    }
+  });
+
+  it("a rename in one process keeps the content another process wrote", async () => {
+    const a = new BoardStore(root).forWorkspace(ws);
+    await a.create("plan", "notes");
+    const b = new BoardStore(root).forWorkspace(ws);
+    expect((await b.write("plan", "from b", "")).ok).toBe(true);
+    await a.rename("plan", "roadmap");
+    expect((await new BoardStore(root).forWorkspace(ws).read("roadmap"))!.content).toBe("from b");
+  });
+
+  it("a stale lock (a crashed process) doesn't block forever", async () => {
+    const a = new BoardStore(root).forWorkspace(ws);
+    await a.create("plan", "notes");
+    const lock = path.join(a.dir, ".lock");
+    await fs.writeFile(lock, "999999");
+    const old = new Date(Date.now() - 60_000);
+    await fs.utimes(lock, old, old);
+    expect((await a.write("plan", "x", "")).ok).toBe(true);
+  });
+});

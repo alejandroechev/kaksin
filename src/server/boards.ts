@@ -21,6 +21,10 @@ interface BoardRecord {
   content: string;
 }
 
+/** How long a change waits for another process's lock, and when a lock counts as left behind. */
+const LOCK_WAIT_MS = 10_000;
+const LOCK_STALE_MS = 15_000;
+
 export type BoardWrite =
   | { ok: true; before: string; content: string }
   | { ok: false; reason: "conflict" | "missing" | "io"; message: string; disk?: string | null };
@@ -131,19 +135,43 @@ export class WorkspaceBoards {
     await fs.rename(tmp, file);
   }
 
-  /** A record as it is on disk now: it (when another process changed it), undefined (as cached), null (gone). */
-  private async reread(id: string): Promise<BoardRecord | null | undefined> {
-    let text: string;
-    try {
-      text = await fs.readFile(path.join(this.dir, `${id}.json`), "utf8");
-    } catch (e) {
-      return (e as NodeJS.ErrnoException).code === "ENOENT" ? null : undefined;
-    }
-    try {
-      const r = JSON.parse(text) as unknown;
-      return looksLikeRecord(r) ? r : undefined;
-    } catch {
-      return undefined;
+  /**
+   * A change, one at a time here and across processes (another Kaksin on the same config
+   * folder): under the folder's lock file, from the records as they are on disk now.
+   */
+  private mutate<T>(fn: () => Promise<T>): Promise<T> {
+    return this.serial(async () => {
+      const release = await this.lock();
+      try {
+        this.records = undefined;
+        return await fn();
+      } finally {
+        await release();
+      }
+    });
+  }
+
+  /** The folder's lock: an exclusively created file; one left by a process that died goes after a while. */
+  private async lock(): Promise<() => Promise<void>> {
+    await fs.mkdir(this.dir, { recursive: true, mode: 0o700 });
+    const file = path.join(this.dir, ".lock");
+    const until = Date.now() + LOCK_WAIT_MS;
+    for (;;) {
+      try {
+        const h = await fs.open(file, "wx", 0o600);
+        await h.writeFile(String(process.pid));
+        await h.close();
+        return () => fs.rm(file, { force: true });
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      }
+      const st = await fs.stat(file).catch(() => null);
+      if (st && Date.now() - st.mtimeMs > LOCK_STALE_MS) {
+        await fs.rm(file, { force: true });
+        continue;
+      }
+      if (Date.now() > until) throw new Error("The boards are busy (another Kaksin is saving); try again.");
+      await new Promise((r) => setTimeout(r, 15 + Math.random() * 20));
     }
   }
 
@@ -161,7 +189,7 @@ export class WorkspaceBoards {
   }
 
   create(name: string, type: BoardType): Promise<BoardMeta> {
-    return this.serial(async () => {
+    return this.mutate(async () => {
       const problem = boardNameProblem(name);
       if (problem) throw new Error(problem);
       if (type !== "notes" && type !== "sketch") throw new Error("A board is either notes or sketch.");
@@ -178,7 +206,7 @@ export class WorkspaceBoards {
   }
 
   rename(name: string, to: string): Promise<BoardMeta> {
-    return this.serial(async () => {
+    return this.mutate(async () => {
       const problem = boardNameProblem(to);
       if (problem) throw new Error(problem);
       const map = await this.load();
@@ -195,7 +223,7 @@ export class WorkspaceBoards {
   }
 
   delete(name: string): Promise<void> {
-    return this.serial(async () => {
+    return this.mutate(async () => {
       const map = await this.load();
       const r = this.find(map, name);
       if (!r) throw new Error(`There's no board named "${name}".`);
@@ -210,24 +238,13 @@ export class WorkspaceBoards {
    * that changed meanwhile is merged per element (the last write wins); notes conflict.
    */
   write(name: string, content: string, expected: string | null, opts: { id?: string; type?: BoardType } = {}): Promise<BoardWrite> {
-    return this.serial(async () => {
+    return this.mutate(async () => {
       const map = await this.load();
-      let r = this.find(map, name);
+      const r = this.find(map, name);
       if (!r) return { ok: false, reason: "missing", message: `There's no board named "${name}".`, disk: null };
       // Meant for another board (this one replaced it under the same name), or of another type: never written.
       if ((opts.id !== undefined && r.id !== opts.id) || (opts.type !== undefined && r.type !== opts.type)) {
         return { ok: false, reason: "missing", message: `board:${r.name} was replaced (deleted and made again) since it was read; nothing was written.`, disk: null };
-      }
-      // What's on disk now (another Kaksin on the same config folder may have written it).
-      const fresh = await this.reread(r.id);
-      if (fresh === null) {
-        map.delete(r.id);
-        this.changed();
-        return { ok: false, reason: "missing", message: `board:${r.name} was deleted.`, disk: null };
-      }
-      if (fresh) {
-        r = fresh;
-        map.set(r.id, r);
       }
       if (Buffer.byteLength(content) > MAX_BOARD_BYTES) return { ok: false, reason: "io", message: `board:${r.name} is too big to save (over ${MAX_BOARD_BYTES / 1024 / 1024} MB).` };
       let next = content;
