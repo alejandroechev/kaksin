@@ -182,6 +182,9 @@ describe("chapters", () => {
     expect(cardHeading(card({ op: "delete" }), 2, 2)).toBe("Edit 2 of 2 · fizzbuzz.js · deleted");
     expect(cardHeading(card({ op: "create", path: "src/a/b.test.js" }), 2, 2)).toBe("Edit 2 of 2 · b.test.js · new file");
     expect(cardHeading(card({ op: "overwrite", fromLine: 0, toLine: 0 }), 2, 2)).toBe("Edit 2 of 2 · fizzbuzz.js · no changes");
+    expect(cardHeading(card({ op: "draw", path: "board:flow", added: 4, fromLine: 0, toLine: 0 }), 1, 1)).toBe("Edit 1 of 1 · board:flow · draws 4 elements");
+    expect(cardHeading(card({ op: "change", path: "board:flow", added: 1, removed: 1, fromLine: 0, toLine: 0 }), 1, 1)).toBe("Edit 1 of 1 · board:flow · changes 1 element");
+    expect(cardHeading(card({ op: "erase", path: "board:flow", removed: 2, fromLine: 0, toLine: 0 }), 1, 1)).toBe("Edit 1 of 1 · board:flow · erases 2 elements");
   });
 });
 

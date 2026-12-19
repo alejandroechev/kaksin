@@ -1,6 +1,9 @@
 import { SKIP_DIRS } from "../workspaceFiles";
 import type { WorkspaceBoards } from "../boards";
 import { boardNameOf, boardNameProblem, isBoardPath } from "../../shared/boards";
+import { parseScene, serializeScene, setLabelInScene } from "../../shared/sketch";
+import { applyStep, planDraw, planElements, type ComponentSpec, type DrawPlan, type DrawStep, type PrimitiveSpec } from "../../shared/sketchDraw";
+import type { PreviewLine } from "../../shared/editScript";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { backspaceOut, typeOut, type Rng } from "../core/pacing";
@@ -66,7 +69,8 @@ interface TextTarget {
   rel: string;
   board: boolean;
   read(): Promise<string | null>;
-  write(content: string, before: string | null): Promise<{ ok: true } | { ok: false; reason: "conflict" | "refused"; message: string }>;
+  /** `content` when what was written differs (a Sketch board merged with changes made meanwhile). */
+  write(content: string, before: string | null): Promise<{ ok: true; content?: string } | { ok: false; reason: "conflict" | "refused"; message: string }>;
 }
 
 export interface TypeCodeArgs {
@@ -98,6 +102,21 @@ export interface ShowFileArgs {
   explanation?: string;
   title?: string;
 }
+
+export interface DrawOnBoardArgs {
+  board: string;
+  explanation?: string;
+  title?: string;
+  /** A Mermaid diagram (flowchart, sequence, class, state), converted by a page. */
+  mermaid?: string;
+  elements?: PrimitiveSpec[];
+  components?: ComponentSpec[];
+}
+
+/** How long an element's pop-in lingers before the next (at 1×). */
+export const POP_MS = 300;
+/** How long a page may take to convert Mermaid. */
+export const MERMAID_TIMEOUT_MS = 15_000;
 
 export interface RunCommandArgs {
   command: string;
@@ -608,6 +627,9 @@ export class ToolHost {
   runCommand(args: RunCommandArgs): Promise<string> {
     return this.serialized("run_command", () => this.runCommandImpl(args), args.command);
   }
+  drawOnBoard(args: DrawOnBoardArgs): Promise<string> {
+    return this.serialized("draw_on_board", () => this.drawOnBoardImpl(args), `board:${String(args.board ?? "").replace(/^board:/, "")}`);
+  }
   askNavigator(args: { question: string }): Promise<string> {
     return this.serialized("ask_navigator", () => this.askNavigatorImpl(args));
   }
@@ -1005,7 +1027,7 @@ export class ToolHost {
         },
         write: async (content, before) => {
           const out = await boards.write(name, content, before ?? "");
-          return out.ok ? { ok: true } : out.reason === "conflict" ? { ok: false, reason: "conflict", message: out.message } : { ok: false, reason: "refused", message: out.message };
+          return out.ok ? { ok: true, content: out.content } : out.reason === "conflict" ? { ok: false, reason: "conflict", message: out.message } : { ok: false, reason: "refused", message: out.message };
         },
       };
     }
@@ -1154,6 +1176,178 @@ export class ToolHost {
     );
   }
 
+  /** A Sketch board by name (`board:` optional); a missing one is made when `create`. An ERROR string otherwise. */
+  private async sketchBoard(board: string, create: boolean): Promise<{ name: string; rel: string } | string> {
+    const name = String(board ?? "").replace(/^board:/, "").trim();
+    const problem = boardNameProblem(name);
+    if (problem) return `ERROR: ${problem}`;
+    const boards = this.deps.boards;
+    if (!boards) return "ERROR: boards aren't available in this session.";
+    const b = await boards.read(name);
+    if (b?.type === "notes") return `ERROR: board:${b.name} is a Notes board: write on it with type_code or replace_code (the drawing tools are for Sketch boards).`;
+    if (!b && !create) return `ERROR: there's no board named "${name}" (list_boards lists them).`;
+    return { name: b?.name ?? name, rel: `board:${b?.name ?? name}` };
+  }
+
+  /** A Sketch board as a write target (a save merges per element with changes made meanwhile). */
+  private sceneTarget(name: string, rel: string): TextTarget {
+    const boards = this.deps.boards!;
+    return {
+      rel,
+      board: true,
+      read: async () => (await boards.read(name))?.content ?? null,
+      write: async (content, before) => {
+        const out = await boards.write(name, content, before ?? "");
+        return out.ok ? { ok: true, content: out.content } : { ok: false, reason: out.reason === "conflict" ? "conflict" : "refused", message: out.message };
+      },
+    };
+  }
+
+  /**
+   * Plays drawing steps on a Sketch board, at live: each step's elements pop in (a scene
+   * frame), a pause between them (shrunk by the player's speed), its label typed at the
+   * typing speed. Stops where an interruption lands; a label being typed is finished first.
+   */
+  private async animateScene(run: ToolRun, rel: string, live: LiveEdit, steps: readonly DrawStep[]): Promise<number> {
+    const { ui, clock, gate } = this.deps;
+    const s = () => this.deps.settings();
+    let done = 0;
+    for (const [i, step] of steps.entries()) {
+      if (run.signal.aborted) break;
+      const pop = s().speed <= 0 ? 0 : Math.round(POP_MS / playRate(s()));
+      if (i > 0 && pop > 0) {
+        await gatedSleep(clock, gate, pop, run.signal);
+        if (run.signal.aborted) break;
+      }
+      const shown = await this.atLive("step", run.signal, () => {
+        const scene = parseScene(live.current);
+        const next = serializeScene({ ...scene, elements: applyStep(scene.elements, step) });
+        live.setBase(next);
+        ui.broadcast({ type: "editor_scene", path: rel, content: next, focus: step.focus });
+      });
+      if (!shown) break;
+      done++;
+      const label = step.label;
+      if (!label) continue;
+      let text = "";
+      const typed = await typeOut(label.text, {
+        speed: () => this.typingSpeed(),
+        clock,
+        gate,
+        signal: run.signal,
+        rng: this.deps.rng,
+        onChunk: (chunk) => {
+          text += chunk;
+          live.setBase(setLabelInScene(live.current, label.id, text));
+          ui.broadcast({ type: "editor_label", path: rel, id: label.id, text });
+        },
+      });
+      if (typed < label.text.length) {
+        // Never a half-typed label: it's finished at once (at live), then the drawing stops.
+        await this.atLive("step", undefined, () => {
+          live.setBase(setLabelInScene(live.current, label.id, label.text));
+          ui.broadcast({ type: "editor_label", path: rel, id: label.id, text: label.text });
+        });
+        break;
+      }
+    }
+    return done;
+  }
+
+  /**
+   * Draws on a Sketch board like an edit types: its card (a chapter), the narration first,
+   * then each element popping in (labels typed), the view following; saved at the end. An
+   * interruption keeps what was drawn; a Stop rolls it back.
+   */
+  private async sceneEdit(
+    run: ToolRun,
+    e: { name: string; rel: string; before: string; created: boolean; card: EditCard; explanation: string; note: string; steps: readonly DrawStep[] },
+    describe: (drawn: string, interrupted: boolean) => { result: string; progress: string },
+    progress: (text: string) => void,
+  ): Promise<string> {
+    const { ui } = this.deps;
+    const live = new LiveEdit(e.rel, e.before);
+    const begun = await this.beginEdit(run, { rel: e.rel, base: e.before, original: e.created ? null : e.before, card: e.card, explanation: e.explanation, note: e.note });
+    if (!begun) return "not started";
+    return this.finishing(e.rel, live, async () => {
+      const done = await this.animateScene(run, e.rel, live, e.steps);
+      if (!run.signal.aborted) {
+        ui.setStatus("speaking");
+        await begun.speaking;
+      }
+      const interrupted = run.signal.aborted || done < e.steps.length;
+      if (interrupted && (run.cancelReason !== undefined || done === 0)) {
+        ui.broadcast({ type: "editor_rollback", path: e.rel, content: live.rollback() });
+        this.setWork(null);
+        return "rolled back";
+      }
+      const outcome = await this.commit(run, this.sceneTarget(e.name, e.rel), live, e.before, () => this.setWork(null));
+      if (outcome === "refused") {
+        if (interrupted) progress(`The change to ${e.rel} was NOT saved: ${run.refused}`);
+        return interrupted ? "not saved" : `ERROR: ${run.refused}`;
+      }
+      if (outcome !== "committed") return "not saved";
+      const out = describe(live.current, interrupted);
+      progress(out.progress);
+      run.committed = out.progress;
+      return out.result;
+    });
+  }
+
+  private async drawOnBoardImpl(args: DrawOnBoardArgs): Promise<string> {
+    const target = await this.sketchBoard(args.board, true);
+    if (typeof target === "string") return target;
+    const { name, rel } = target;
+    const boards = this.deps.boards!;
+    let progress: string | undefined;
+    return this.paced(
+      (u) => (progress ? interruptedPartialEdit(u, progress) : interruptedEdit(u, rel)),
+      async (run) => {
+        let board = await boards.read(name);
+        const created = !board;
+        if (!board) {
+          await boards.create(name, "sketch");
+          board = await boards.read(name);
+        }
+        const before = board!.content;
+        const scene = parseScene(before);
+        let plan: DrawPlan | string;
+        if (typeof args.mermaid === "string" && args.mermaid.trim()) {
+          const render = this.deps.render;
+          const out = render ? await render({ kind: "mermaid", source: args.mermaid }, MERMAID_TIMEOUT_MS) : { ok: false as const, error: "no page can render it" };
+          if (!out.ok) return `ERROR: couldn't convert the Mermaid diagram: ${out.error}`;
+          let elements: unknown;
+          try {
+            elements = (JSON.parse(out.data) as { elements?: unknown }).elements;
+          } catch {
+            return "ERROR: couldn't convert the Mermaid diagram: the page's answer wasn't readable.";
+          }
+          plan = planElements(scene, Array.isArray(elements) ? elements : []);
+        } else plan = planDraw(scene, { elements: args.elements, components: args.components });
+        if (typeof plan === "string") return plan;
+        if (run.signal.aborted) return "not started";
+        const items = plan.created;
+        const preview: PreviewLine[] = items.slice(0, 8).map((c) => ({ k: "+", text: `${c.type}${c.label ? ` "${c.label}"` : ""} (${c.id})` }));
+        const card = sketchCard(rel, args, "draw", items.length, 0, preview);
+        const list = (xs: typeof items) => xs.map((c) => `${c.id} (${c.type}${c.label ? ` "${c.label}"` : ""})`).join(", ");
+        return this.sceneEdit(
+          run,
+          { name, rel, before, created, card, explanation: String(args.explanation ?? ""), note: `✎ drawing on ${rel}`, steps: plan.steps },
+          (drawn, interrupted) => {
+            const there = new Set(parseScene(drawn).elements.map((x) => x.id));
+            const yes = items.filter((c) => there.has(c.id));
+            const no = items.filter((c) => !there.has(c.id));
+            const n = items.length;
+            return interrupted
+              ? { result: "partly drawn", progress: `The drawing on ${rel} was PARTLY done and saved: ${yes.length} of ${n} elements were drawn (${list(yes) || "none"}). NOT drawn yet: ${list(no)}. To finish, call draw_on_board again with just the rest.` }
+              : { result: `drew ${n} element${n === 1 ? "" : "s"} on ${rel}: ${list(items)}`, progress: `The drawing on ${rel} was fully done and saved.` };
+          },
+          (text) => (progress = text),
+        );
+      },
+    );
+  }
+
   /**
    * The conditional write: only if the file is still what the edit started from and
    * the run was not stopped. Disk changes only at live: the write starts in one step
@@ -1172,7 +1366,10 @@ export class ToolHost {
         if (run.cancelReason !== undefined) return "cancelled";
         // Confined (no symbolic links), conditional on `before`, atomic; a new file never replaces one.
         const out = await target.write(live.current, before);
-        if (out.ok) return "committed";
+        if (out.ok) {
+          if (out.content !== undefined && out.content !== live.current) live.setBase(out.content);
+          return "committed";
+        }
         if (out.reason === "conflict") return "conflict";
         run.refused = out.message;
         return "refused";
@@ -1451,6 +1648,14 @@ export function editCard(args: { path: string; title?: string; explanation?: str
     eraseChars: erased,
     fullChars,
   };
+}
+
+/** A Sketch board step's chapter card: what it draws, changes or erases (elements, not lines). Pure. */
+export function sketchCard(path: string, args: { title?: string; explanation?: string }, op: "draw" | "change" | "erase", added: number, removed: number, preview: PreviewLine[]): EditCard {
+  const why = cap(firstSentence(String(args.explanation ?? "")), 140);
+  const given = String(args.title ?? "").replace(/\s+/g, " ").trim();
+  const verb = op === "draw" ? "Draw on" : op === "change" ? "Change" : "Erase from";
+  return { path, title: cap(given || why.replace(/[.!?]+$/, "") || `${verb} ${path}`, 80), titled: given.length > 0, why, op, fromLine: 0, toLine: 0, target: null, added, removed, preview, typeChars: 0, eraseChars: 0, fullChars: 0 };
 }
 
 /** A reasoning summary, whole and plain (markdown emphasis and headings dropped, blank lines too). */

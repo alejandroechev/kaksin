@@ -204,3 +204,108 @@ test("AT-6/AT-7: Excalidraw loads only when a Sketch board opens; I draw a label
   const scene = JSON.parse((await boardsApi(page, "login")).content);
   expect(scene.type).toBe("excalidraw");
 });
+
+type Sample = { t: number; count: number; saying: boolean; ids: string[]; arrowsOk: boolean };
+/** Samples the canvas every 100 ms (in the page) until the driver is idle again. */
+async function sampleDrawing(page: Page, maxMs = 60_000): Promise<Sample[]> {
+  return page.evaluate(async (maxMs) => {
+    const hooks = (window as unknown as { __kaksin: { sketchElements(): Array<{ id: string; type: string; startBinding?: { elementId: string } | null; endBinding?: { elementId: string } | null }>; status(): string } }).__kaksin;
+    const out: Array<{ t: number; count: number; saying: boolean; ids: string[]; arrowsOk: boolean }> = [];
+    const start = performance.now();
+    let idleSince = 0;
+    while (performance.now() - start < maxMs) {
+      const els = hooks.sketchElements();
+      const ids = new Set(els.map((e) => e.id));
+      const arrowsOk = els.filter((e) => e.type === "arrow").every((a) => (!a.startBinding || ids.has(a.startBinding.elementId)) && (!a.endBinding || ids.has(a.endBinding.elementId)));
+      const card = document.getElementById("say-card")!;
+      out.push({ t: performance.now() - start, count: els.filter((e) => e.type !== "text").length, saying: !card.hidden && card.dataset.role === "agent", ids: [...ids], arrowsOk });
+      if (hooks.status() === "idle" && out.length > 5) {
+        idleSince ||= performance.now();
+        if (performance.now() - idleSince > 1200) break;
+      } else idleSince = 0;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return out;
+  }, maxMs);
+}
+
+// AT-8: Mermaid drawn element by element, narrated first; a chapter in Changes.
+test("AT-8: the agent draws a Mermaid flow element by element after narrating it; arrows after their ends; a chapter", async ({ page }) => {
+  await idleSession(page, "boards-at8");
+  await createBoard(page, "flow", "sketch");
+  await expect(page.locator("#sketch-host canvas.interactive")).toBeVisible({ timeout: 20_000 });
+  await send(page, "draw the login flow on board flow");
+  const samples = await sampleDrawing(page);
+  const counts = [...new Set(samples.map((s) => s.count))];
+  expect(counts.filter((c) => c > 0).length).toBeGreaterThanOrEqual(4);
+  expect(counts.every((c, i) => i === 0 || c > counts[i - 1]!)).toBe(true);
+  const firstSaying = samples.findIndex((s) => s.saying);
+  const firstElement = samples.findIndex((s) => s.count > 0);
+  expect(firstSaying).toBeGreaterThanOrEqual(0);
+  expect(firstElement).toBeGreaterThan(firstSaying);
+  expect(samples.every((s) => s.arrowsOk)).toBe(true);
+  await page.locator('.rail-btn[data-pane="changes"]').click();
+  await expect(page.locator("#changes-list")).toContainText("Draw the login flow");
+  expect((await sketchElements(page)).filter((e) => e.type === "arrow").length).toBeGreaterThanOrEqual(3);
+});
+
+// AT-9: the wireframe kit (the "reads as a form" judgement is a human's).
+test("AT-9: the agent sketches a login screen with the wireframe kit: labelled components, each a group of plain shapes, none overlapping", async ({ page }) => {
+  await idleSession(page, "boards-at9");
+  await createBoard(page, "login", "sketch");
+  await send(page, "sketch a login screen on board login");
+  await expect(status(page)).toHaveText("1× · Idle", { timeout: 60_000 });
+  await expect.poll(async () => (await sketchElements(page)).filter((e) => e.type === "text").map((e) => e.text), { timeout: 20_000 }).toEqual(expect.arrayContaining(["Email", "Password", "Remember me", "Sign in"]));
+  const els = (await sketchElements(page)) as Array<{ id: string; type: string; groupIds?: string[]; x: number; y: number; width: number; height: number }>;
+  expect(new Set(els.map((e) => e.type))).toEqual(new Set(["rectangle", "text"]));
+  const groups = new Map<string, typeof els>();
+  for (const e of els) {
+    expect(e.groupIds?.length).toBe(1);
+    groups.set(e.groupIds![0]!, [...(groups.get(e.groupIds![0]!) ?? []), e]);
+  }
+  expect(groups.size).toBe(5);
+  const boxes = [...groups.values()].map((g) => ({ x1: Math.min(...g.map((e) => e.x)), y1: Math.min(...g.map((e) => e.y)), x2: Math.max(...g.map((e) => e.x + e.width)), y2: Math.max(...g.map((e) => e.y + e.height)) }));
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+    const a = boxes[i]!;
+    const b = boxes[j]!;
+    expect(a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2).toBe(false);
+  }
+  await page.locator("#sketch-host").screenshot({ path: ".test-workspaces/at9-login-wireframe.png" });
+});
+
+// AT-10: pause and speed apply to drawing.
+test("AT-10: nothing is drawn while paused; drawing at 2× takes clearly less time than at 1×", async ({ page }) => {
+  await idleSession(page, "boards-at10");
+  await createBoard(page, "s", "sketch");
+  const ten = "1 2 3 4 5 6 7 8 9 10";
+  await send(page, `draw boxes ${ten} on board s`);
+  await expect.poll(async () => (await sketchElements(page)).filter((e) => e.type === "rectangle").length, { timeout: 20_000 }).toBeGreaterThanOrEqual(3);
+  await page.locator("#pp-play").click();
+  await expect(page.locator("#pp-play")).toHaveAttribute("aria-label", "Play");
+  await page.waitForTimeout(400);
+  const held: number[] = [];
+  for (let i = 0; i < 10; i++) {
+    held.push((await sketchElements(page)).length);
+    await page.waitForTimeout(200);
+  }
+  expect(new Set(held).size).toBe(1);
+  await page.locator("#pp-play").click();
+  await expect(status(page)).toHaveText("1× · Idle", { timeout: 60_000 });
+  const timed = async (board: string) => {
+    await send(page, `draw boxes ${ten} on board ${board}`);
+    const samples = await sampleDrawing(page);
+    // From the first box to the tenth (the view may still show the board before for a moment).
+    const first = samples.findIndex((s) => s.count === 1);
+    const last = samples.findIndex((s, i) => i > first && s.count === 10);
+    return samples[last]!.t - samples[first]!.t;
+  };
+  await createBoard(page, "one", "sketch");
+  const one = await timed("one");
+  await page.locator("#pp-faster").click();
+  await page.locator("#pp-faster").click();
+  await page.locator("#pp-faster").click();
+  await expect(page.locator("#pp-speed")).toHaveText("2×");
+  await createBoard(page, "two", "sketch");
+  const two = await timed("two");
+  expect(two).toBeLessThanOrEqual(one * 0.7);
+});

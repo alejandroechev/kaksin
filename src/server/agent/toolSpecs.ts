@@ -2,9 +2,10 @@ import { z } from "zod";
 import type { ToolHost } from "../tools/toolHost";
 import { TOOL_DESCRIPTIONS } from "./systemPrompt";
 import { CUSTOM_TOOLS } from "./gating";
+import { KIT, PRIMITIVES } from "../../shared/sketchDraw";
 
 /**
- * Kaksin's seven driver tools, described once for every backend: the name, what the
+ * Kaksin's driver tools, described once for every backend: the name, what the
  * model is told, the parameters (a zod shape), and the ToolHost call that implements
  * it. Each adapter only wraps these in its SDK's tool type; the handler blocks until
  * the ToolHost returns (pacing, interruptions and the rewind hold live there).
@@ -13,8 +14,42 @@ export interface CustomToolSpec {
   name: (typeof CUSTOM_TOOLS)[number];
   description: string;
   shape: z.ZodRawShape;
-  invoke(host: Pick<ToolHost, "say" | "typeCode" | "replaceCode" | "deleteFile" | "showFile" | "runCommand" | "askNavigator">, args: any): Promise<string>;
+  invoke(host: Pick<ToolHost, "say" | "typeCode" | "replaceCode" | "deleteFile" | "showFile" | "runCommand" | "askNavigator" | "drawOnBoard">, args: any): Promise<string>;
+  /** Its parameters nest objects with optional fields: backends with a strict schema mode get it non-strict. */
+  loose?: true;
 }
+
+const num = z.number().optional();
+const PRIMITIVE = z.object({
+  type: z.enum(PRIMITIVES).describe("rectangle, ellipse, diamond, text, line, arrow (between two elements) or frame."),
+  id: z.string().optional().describe("A stable id for the element (default: made from its label)."),
+  x: num.describe("Left, in board units (default: laid out below what's there)."),
+  y: num.describe("Top, in board units (y grows downwards)."),
+  width: num,
+  height: num,
+  label: z.string().optional().describe("Text inside a shape, an arrow's label, a frame's name."),
+  text: z.string().optional().describe("A text element's text."),
+  from: z.string().optional().describe("An arrow's start: an element id (or its exact label)."),
+  to: z.string().optional().describe("An arrow's end: an element id (or its exact label)."),
+  points: z.array(z.array(z.number())).optional().describe("A line's points, absolute [[x, y], …]."),
+  stroke_color: z.string().optional().describe("e.g. #1e1e1e"),
+  background_color: z.string().optional().describe("e.g. #a5d8ff"),
+  font_size: num,
+  frame: z.string().optional().describe("The id of a frame this element goes in."),
+});
+const COMPONENT = z.object({
+  component: z.enum(KIT).describe("A wireframe-kit component; it becomes ordinary shapes, grouped."),
+  id: z.string().optional().describe("A stable id for its main element."),
+  label: z.string().optional().describe("Its text: the button's caption, the input's label, the card's title…"),
+  x: num,
+  y: num,
+  width: num,
+  height: num,
+  items: z.array(z.string()).optional().describe("Items: a list's, sidebar's, navbar's, tabs', select's, card's or modal's lines; a text input's placeholder."),
+  rows: z.array(z.array(z.string())).optional().describe("A table's rows; the first is the header."),
+  checked: z.boolean().optional().describe("A checkbox or toggle that's on."),
+});
+const BOARD_ARG = z.string().describe("The board's name (board:<name> works too).");
 
 const TITLE_HINT = "A short chapter title for this edit, 2–6 words (e.g. 'Handle 15 first'). Shown on the edit's card and in the timeline.";
 const titleArg = (args: { title?: unknown }) => (typeof args.title === "string" && args.title.trim() ? { title: args.title.trim() } : {});
@@ -76,6 +111,28 @@ export const CUSTOM_TOOL_SPECS: readonly CustomToolSpec[] = [
         ...(typeof args.start_line === "number" ? { start_line: args.start_line } : {}),
         ...(typeof args.end_line === "number" ? { end_line: args.end_line } : {}),
         ...(typeof args.explanation === "string" ? { explanation: args.explanation } : {}),
+      }),
+  },
+  {
+    name: "draw_on_board",
+    description: TOOL_DESCRIPTIONS.draw_on_board,
+    loose: true,
+    shape: {
+      board: BOARD_ARG,
+      explanation: z.string().describe("One or two spoken sentences: what you're drawing and why (spoken before the drawing starts)."),
+      title: z.string().optional().describe(TITLE_HINT),
+      mermaid: z.string().optional().describe("A Mermaid diagram (flowchart, sequence, class or state) to draw."),
+      elements: z.array(PRIMITIVE).optional().describe("Primitive elements to draw, in order (arrows come after their ends)."),
+      components: z.array(COMPONENT).optional().describe("Wireframe-kit components, laid out top to bottom unless given x/y."),
+    },
+    invoke: (host, args) =>
+      host.drawOnBoard({
+        board: String(args.board ?? ""),
+        explanation: String(args.explanation ?? ""),
+        ...titleArg(args),
+        ...(typeof args.mermaid === "string" && args.mermaid.trim() ? { mermaid: args.mermaid } : {}),
+        ...(Array.isArray(args.elements) ? { elements: args.elements } : {}),
+        ...(Array.isArray(args.components) ? { components: args.components } : {}),
       }),
   },
   {

@@ -10,6 +10,7 @@ import type { RenderReply, RenderRequest, UiPort } from "./tools/toolHost";
 import type { SessionStore, StoredSession } from "./sessionStore";
 import type { WorkspaceBoards } from "./boards";
 import { boardNameOf, isBoardPath } from "../shared/boards";
+import { setLabelInScene } from "../shared/sketch";
 import type { AgentKind, ProviderId } from "../shared/agents";
 import { listStatus, type SessionSummary } from "../shared/sessions";
 import { API_OWNER, WheelController, DEFAULT_WHEEL_GRACE_MS } from "./wheelController";
@@ -645,6 +646,12 @@ export class Room implements UiPort {
       case "editor_removed":
         // A reload shows no document for a file that's gone.
         if (d?.path === msg.path) this.liveDoc = null;
+        break;
+      case "editor_scene":
+        this.liveDoc = { path: msg.path, content: msg.content };
+        break;
+      case "editor_label":
+        if (d?.path === msg.path) d.content = setLabelInScene(d.content, msg.id, msg.text);
         break;
     }
   }

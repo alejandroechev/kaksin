@@ -139,3 +139,100 @@ describe("text tools on board:<name> (Notes boards)", () => {
     expect(await boards.read("plan")).not.toBeNull();
   });
 });
+
+describe("draw_on_board", () => {
+  const els = (content: string) => JSON.parse(content).elements as Array<{ id: string; type: string; text?: string; isDeleted?: boolean }>;
+
+  it("narrates first, then draws element by element (labels typed), a chapter; the board is saved at the end", async () => {
+    await boards.create("flow", "sketch");
+    const t = setup();
+    t.settings.narrateFirst = true;
+    const result = await t.run(
+      t.host.drawOnBoard({ board: "flow", explanation: "The login flow.", title: "Draw the login flow", elements: [{ type: "rectangle", id: "login", label: "Login" }, { type: "rectangle", id: "home", label: "Home" }, { type: "arrow", from: "login", to: "home", label: "ok" }] }),
+    );
+    expect(result).toMatch(/^drew 3 elements on board:flow/);
+    expect(result).toContain("login (rectangle \"Login\")");
+    const order = t.ui.messages.map((m) => m.type);
+    expect(order.indexOf("sentence_start")).toBeLessThan(order.indexOf("editor_scene"));
+    expect(t.ui.of("edit_card")[0]!.card).toMatchObject({ path: "board:flow", op: "draw", title: "Draw the login flow", added: 3 });
+    const scenes = t.ui.of("editor_scene");
+    expect(scenes.length).toBeGreaterThanOrEqual(3);
+    const counts = scenes.map((s) => els(s.content).length);
+    expect(counts.every((n, i) => i === 0 || n >= counts[i - 1]!)).toBe(true);
+    expect(t.ui.of("editor_label").map((l) => l.text)).toContain("Login");
+    expect(scenes.at(-1)!.focus).toEqual([expect.stringContaining("login-to-home")]);
+    const saved = (await boards.read("flow"))!.content;
+    expect(els(saved).filter((e) => e.type === "text").map((e) => e.text).sort()).toEqual(["Home", "Login", "ok"]);
+    expect(t.ui.of("editor_saved").at(-1)!.content).toBe(saved);
+    expect(await wsListing()).toEqual([]);
+  });
+
+  it("nothing new appears while held; it carries on when released", async () => {
+    await boards.create("s", "sketch");
+    const t = setup();
+    const p = t.host.drawOnBoard({ board: "s", explanation: "", elements: Array.from({ length: 6 }, (_, i) => ({ type: "rectangle" as const, label: `Box ${i}` })) });
+    for (let i = 0; i < 30 && t.ui.of("editor_scene").length < 2; i++) {
+      await settle();
+      await t.clock.advance(50);
+    }
+    t.gate.pause();
+    await settle();
+    const frames = t.ui.of("editor_scene").length + t.ui.of("editor_label").length;
+    for (let i = 0; i < 40; i++) {
+      await settle();
+      await t.clock.advance(50);
+    }
+    expect(t.ui.of("editor_scene").length + t.ui.of("editor_label").length).toBe(frames);
+    t.gate.resume();
+    expect(await t.run(p)).toMatch(/^drew 6 elements/);
+  });
+
+  it("draws faster at 2× than at 1×", async () => {
+    const time = async (rate: number) => {
+      await boards.create(`r${rate}`, "sketch");
+      const t = setup({ rate });
+      const start = t.clock.now();
+      await t.run(t.host.drawOnBoard({ board: `r${rate}`, explanation: "", elements: Array.from({ length: 6 }, (_, i) => ({ type: "rectangle" as const, label: `Box ${i}` })) }), 10);
+      return t.clock.now() - start;
+    };
+    const one = await time(1);
+    const two = await time(2);
+    expect(two).toBeLessThanOrEqual(one * 0.7);
+  });
+
+  it("draws Mermaid converted by a page; no page is an ERROR", async () => {
+    await boards.create("m", "sketch");
+    const { shapeElement } = await import("../src/shared/sketch");
+    const a = shapeElement("rectangle", "ma", 0, 0, 100, 40);
+    const b = shapeElement("rectangle", "mb", 0, 100, 100, 40);
+    const t = setup({ speed: 0, render: async (req) => (req.kind === "mermaid" ? { ok: true, data: JSON.stringify({ elements: [a, b] }) } : { ok: false, error: "no" }) });
+    expect(await t.run(t.host.drawOnBoard({ board: "m", explanation: "", mermaid: "flowchart TD\n A-->B" }))).toMatch(/^drew 2 elements/);
+    expect(els((await boards.read("m"))!.content).map((e) => e.id)).toEqual(["ma", "mb"]);
+    const t2 = setup({ speed: 0, render: async () => ({ ok: false, error: "no page is open" }) });
+    expect(await t2.run(t2.host.drawOnBoard({ board: "m", explanation: "", mermaid: "flowchart TD\n A-->B" }))).toMatch(/^ERROR: couldn't convert the Mermaid diagram: no page is open/);
+  });
+
+  it("refuses a Notes board; creates a missing Sketch board", async () => {
+    await boards.create("plan", "notes");
+    const t = setup({ speed: 0 });
+    expect(await t.run(t.host.drawOnBoard({ board: "plan", explanation: "", elements: [{ type: "rectangle" }] }))).toMatch(/^ERROR: board:plan is a Notes board/);
+    expect(await t.run(t.host.drawOnBoard({ board: "new one", explanation: "", elements: [{ type: "rectangle" }] }))).toMatch(/^drew 1 element/);
+    expect((await boards.read("new one"))!.type).toBe("sketch");
+  });
+
+  it("an interruption keeps what was drawn (saved) and says what wasn't", async () => {
+    await boards.create("s", "sketch");
+    const t = setup();
+    const p = t.host.drawOnBoard({ board: "s", explanation: "", elements: Array.from({ length: 8 }, (_, i) => ({ type: "rectangle" as const, id: `b${i}`, label: `Box ${i}` })) });
+    for (let i = 0; i < 60 && t.ui.of("editor_scene").length < 3; i++) {
+      await settle();
+      await t.clock.advance(50);
+    }
+    t.router.onUtterance("wait");
+    const result = await t.run(p);
+    expect(result).toMatch(/^INTERRUPTED by the navigator\. Their words: "wait"\. The drawing on board:s was PARTLY done and saved: \d of 8 elements/);
+    expect(result).toContain("NOT drawn yet");
+    const saved = els((await boards.read("s"))!.content);
+    expect(saved.length).toBeGreaterThan(0);
+  });
+});

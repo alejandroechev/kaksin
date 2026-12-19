@@ -9,6 +9,7 @@
 import { PLAY_SPEEDS, type EditCard } from "./protocol";
 import { miniDiff } from "./editScript";
 import { changeHunks, type Author } from "./changes";
+import { setLabelInScene } from "./sketch";
 
 /** Just a time source. */
 export interface Clock {
@@ -24,6 +25,9 @@ export type TimelineInput =
   /** The agent deleted the file (delete_file). */
   | { kind: "removed"; path: string }
   | { kind: "insert"; path: string; at: number; text: string }
+  /** A Sketch board's scene (a snapshot as drawing goes) and a label being typed in it. */
+  | { kind: "scene"; path: string; content: string; focus?: string[] }
+  | { kind: "label"; path: string; id: string; text: string }
   | { kind: "delete"; path: string; from: number; to: number }
   | { kind: "highlight"; path: string; from: number; to: number }
   | { kind: "sentence"; text: string }
@@ -58,6 +62,8 @@ export interface TimelineDoc {
   highlight: { from: number; to: number } | null;
   /** The agent deleted it: it's gone at this moment. */
   deleted?: boolean;
+  /** A Sketch board: the elements being drawn (the view follows them). */
+  focus?: string[];
 }
 
 /** A file at a moment: a known version, known not to exist yet, or no history for it (never edited this lifetime). */
@@ -118,10 +124,10 @@ export type Overlay =
  * backend's tool steps starting, or a question. Speech, my messages, a command's output and
  * exit and a tool's end don't.
  */
-const SHOW_ENDS = new Set(["open", "saved", "rollback", "insert", "delete", "highlight", "nav", "removed", "card", "switch", "countdown", "go", "command", "tool", "question"]);
+const SHOW_ENDS = new Set(["open", "saved", "rollback", "insert", "delete", "highlight", "nav", "removed", "scene", "label", "card", "switch", "countdown", "go", "command", "tool", "question"]);
 
-const EDITOR_KINDS = new Set(["open", "saved", "rollback", "insert", "delete", "highlight", "nav", "removed"]);
-const SNAPSHOT_KINDS = new Set(["open", "saved", "rollback", "nav", "removed"]);
+const EDITOR_KINDS = new Set(["open", "saved", "rollback", "insert", "delete", "highlight", "nav", "removed", "scene", "label"]);
+const SNAPSHOT_KINDS = new Set(["open", "saved", "rollback", "nav", "removed", "scene"]);
 
 /** A navigator chapter's card: the file they changed this drive, as a diff of their saves. */
 export function navigatorCard(path: string, original: string | null, content: string): EditCard {
@@ -463,7 +469,7 @@ export class Timeline {
  * replays. A frame for another file leaves the document as it is.
  */
 export function applyEditorEvent(doc: TimelineDoc | null, e: EditorInput): TimelineDoc | null {
-  if (e.kind === "open" || e.kind === "saved" || e.kind === "rollback" || e.kind === "nav" || e.kind === "removed") return applyEditor({ path: e.path, content: "", caret: null, highlight: null }, e);
+  if (e.kind === "open" || e.kind === "saved" || e.kind === "rollback" || e.kind === "nav" || e.kind === "removed" || e.kind === "scene") return applyEditor({ path: e.path, content: "", caret: null, highlight: null }, e);
   return doc && doc.path === e.path ? applyEditor(doc, e) : doc;
 }
 
@@ -486,6 +492,10 @@ function applyEditor(doc: TimelineDoc, e: EditorInput): TimelineDoc {
       return { ...doc, highlight: { from: e.from, to: e.to } };
     case "removed":
       return { path: e.path, content: "", caret: null, highlight: null, deleted: true };
+    case "scene":
+      return { path: e.path, content: e.content, caret: null, highlight: null, ...(e.focus?.length ? { focus: e.focus } : {}) };
+    case "label":
+      return { ...doc, content: setLabelInScene(c, e.id, e.text) };
   }
 }
 

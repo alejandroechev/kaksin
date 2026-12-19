@@ -62,8 +62,9 @@ export function parseScene(json: string | null | undefined): Scene {
   }
 }
 
+/** A scene as a board's content (compact JSON; an export pretty-prints it). */
 export function serializeScene(scene: Scene): string {
-  return JSON.stringify({ type: "excalidraw", version: scene.version, source: scene.source, elements: scene.elements, appState: scene.appState, files: scene.files }, null, 2);
+  return JSON.stringify({ type: "excalidraw", version: scene.version, source: scene.source, elements: scene.elements, appState: scene.appState, files: scene.files });
 }
 
 /** Only the elements that are there (Excalidraw keeps deleted ones, flagged). */
@@ -305,4 +306,16 @@ export function freeId(want: string, taken: ReadonlySet<string>): string {
       .slice(0, 40) || "el";
   if (!taken.has(slug)) return slug;
   for (let i = 2; ; i++) if (!taken.has(`${slug}-${i}`)) return `${slug}-${i}`;
+}
+
+/** A scene's content with one text element's text set (a label being typed; a bound one stays centred). */
+export function setLabelInScene(content: string, id: string, text: string): string {
+  const scene = parseScene(content);
+  const at = scene.elements.findIndex((e) => e.id === id);
+  if (at < 0) return content;
+  const el = scene.elements[at]!;
+  const container = el.containerId ? scene.elements.find((e) => e.id === el.containerId && e.type !== "arrow") : undefined;
+  const next = [...scene.elements];
+  next[at] = setText(el, text, container);
+  return serializeScene({ ...scene, elements: next });
 }

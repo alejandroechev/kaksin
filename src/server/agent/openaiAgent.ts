@@ -4,6 +4,7 @@ import type { ProviderSettings } from "./agentSettings";
 import { z } from "zod";
 import { driverSystemPrompt } from "./systemPrompt";
 import { CUSTOM_TOOL_SPECS, READ_TOOL_SPECS } from "./toolSpecs";
+import { toolSchema } from "./llmApi";
 import { gatedRead } from "./gating";
 import { globFiles, grepFiles, viewFile } from "./readTools";
 import { TurnTracker } from "./turns";
@@ -223,12 +224,12 @@ export function createOpenAIAgentFactory(cfg: OpenAIConfig, deps: { sdk?: Agents
         } as never);
       const tools = [
         ...CUSTOM_TOOL_SPECS.map((spec) =>
-          sdk.tool({
-            name: spec.name,
-            description: spec.description,
-            parameters: z.object(strictShape(spec.shape)),
-            execute: (args: unknown) => spec.invoke(host, args),
-          } as never),
+          sdk.tool(
+            (spec.loose
+              ? // Nested objects with optional fields: a non-strict JSON schema (a strict one would make the model fill every field).
+                { name: spec.name, description: spec.description, parameters: toolSchema(spec.shape, "openai-chat"), strict: false, execute: (args: unknown) => spec.invoke(host, typeof args === "string" ? JSON.parse(args) : args) }
+              : { name: spec.name, description: spec.description, parameters: z.object(strictShape(spec.shape)), execute: (args: unknown) => spec.invoke(host, args) }) as never,
+          ),
         ),
         read("view", (a) => viewFile(ws, a)),
         read("glob", (a) => globFiles(ws, a)),

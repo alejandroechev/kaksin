@@ -58,7 +58,8 @@ export interface EditCard {
   titled: boolean;
   /** The first sentence of the explanation (the file-switch interstitial's "why"). */
   why: string;
-  op: "create" | "overwrite" | "append" | "replace" | "delete";
+  /** Sketch boards: "draw" (elements added), "change" (moved, resized, relabelled, restyled), "erase" (elements removed). */
+  op: "create" | "overwrite" | "append" | "replace" | "delete" | "draw" | "change" | "erase";
   /** The 1-based lines it changes in the file as it is now (0 for a new file). */
   fromLine: number;
   toLine: number;
@@ -241,6 +242,10 @@ export type ServerMessage =
   | { type: "editor_saved"; path: string; content: string }
   /** show_file: the navigator is shown lines `fromLine`–`toLine` (1-based) of `path`, outlined, until the next editor step, edit, command, tool step or question. */
   | { type: "editor_show"; path: string; fromLine: number; toLine: number }
+  /** A Sketch board's scene as drawing goes (an element popped in, moved, removed); `focus`: what the view follows. */
+  | { type: "editor_scene"; path: string; content: string; focus?: string[] }
+  /** A label being typed on a Sketch board: element `id`'s text now. */
+  | { type: "editor_label"; path: string; id: string; text: string }
   /** delete_file removed it: from here on the file is gone. */
   | { type: "editor_removed"; path: string }
   | { type: "files"; files: string[] }

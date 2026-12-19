@@ -129,7 +129,7 @@ describe("Claude Agent SDK backend: what the session may use", () => {
   it("Read/Glob/Grep and the backend's own tools Kaksin routes built in, Kaksin's tools from the in-process MCP server, the rest disallowed", async () => {
     const { options } = await start();
     expect(options.tools).toEqual(["Read", "Glob", "Grep", "Bash", "Edit", "Write", "MultiEdit", "WebFetch", "WebSearch", "Task", "Agent"]);
-    expect(options.allowedTools).toEqual(["say", "type_code", "replace_code", "delete_file", "show_file", "run_command", "ask_navigator"].map((t) => `mcp__pairpilot__${t}`));
+    expect(options.allowedTools).toEqual(["say", "type_code", "replace_code", "delete_file", "show_file", "draw_on_board", "run_command", "ask_navigator"].map((t) => `mcp__pairpilot__${t}`));
     for (const t of ["NotebookEdit", "BashOutput", "KillShell", "TodoWrite"]) expect(CLAUDE_DISALLOWED_TOOLS).toContain(t);
     expect(options.disallowedTools).toEqual(CLAUDE_DISALLOWED_TOOLS);
     expect(options.permissionMode).toBe("default");
@@ -139,7 +139,7 @@ describe("Claude Agent SDK backend: what the session may use", () => {
     expect(options.model).toBe("claude-sonnet-5-5");
     expect(options.systemPrompt).toContain("You are Kaksin, the DRIVER");
     expect(options.systemPrompt).toContain("Read, Glob and Grep");
-    expect(options.mcpServers.pairpilot.tools.map((t: any) => t.name)).toEqual(["say", "type_code", "replace_code", "delete_file", "show_file", "run_command", "ask_navigator"]);
+    expect(options.mcpServers.pairpilot.tools.map((t: any) => t.name)).toEqual(["say", "type_code", "replace_code", "delete_file", "show_file", "draw_on_board", "run_command", "ask_navigator"]);
   });
 
   it("a custom tool call isn't cut off by the MCP tool timeout while the navigator is held (24 h bound)", async () => {

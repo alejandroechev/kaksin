@@ -40,6 +40,8 @@ export interface LiveDoc {
   highlight: { from: number; to: number } | null;
   /** delete_file removed it. */
   deleted?: boolean;
+  /** A Sketch board: the elements being drawn. */
+  focus?: string[];
 }
 
 export interface PlayerView {
@@ -85,7 +87,7 @@ interface PendingNav {
   actions: Array<() => void>;
 }
 
-type EditorFrame = Extract<ServerMessage, { type: "editor_open" | "editor_insert" | "editor_delete" | "editor_highlight" | "editor_saved" | "editor_rollback" | "editor_removed" }>;
+type EditorFrame = Extract<ServerMessage, { type: "editor_open" | "editor_insert" | "editor_delete" | "editor_highlight" | "editor_saved" | "editor_rollback" | "editor_removed" | "editor_scene" | "editor_label" }>;
 
 /** A server editor frame as a timeline event. */
 function editorInput(msg: EditorFrame): EditorInput {
@@ -104,6 +106,10 @@ function editorInput(msg: EditorFrame): EditorInput {
       return { kind: "rollback", path: msg.path, content: msg.content };
     case "editor_removed":
       return { kind: "removed", path: msg.path };
+    case "editor_scene":
+      return msg.focus?.length ? { kind: "scene", path: msg.path, content: msg.content, focus: msg.focus } : { kind: "scene", path: msg.path, content: msg.content };
+    case "editor_label":
+      return { kind: "label", path: msg.path, id: msg.id, text: msg.text };
   }
 }
 
@@ -180,7 +186,9 @@ export class Player {
       case "editor_highlight":
       case "editor_saved":
       case "editor_rollback":
-      case "editor_removed": {
+      case "editor_removed":
+      case "editor_scene":
+      case "editor_label": {
         const input = editorInput(msg);
         tl.record(input);
         // The live document goes through the same reducer as a replay.

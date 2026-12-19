@@ -589,7 +589,9 @@ function render(): void {
   $("editor-area").classList.toggle("sketch-board", sketchShown && !s.absent);
   if (sketchShown && !s.absent && s.path) {
     const editable = (drive.on ? drive.path === s.path && !drive.handing && drive.drafts.has(s.path) : ownBoard) && !v.behind;
-    sketchView.show(s.path, { scene: s.raw || emptySceneJson(), editable, follow: null, outline: null });
+    // Follow scroll: the view follows what the agent draws.
+    const follow = state.followScroll && !drive.on && v.doc?.path === s.path && v.doc.focus?.length ? v.doc.focus : null;
+    sketchView.show(s.path, { scene: s.raw || emptySceneJson(), editable, follow, outline: null });
   } else sketchView.hide();
   $("editor-area").classList.toggle("notes-board", notesShown);
   $("board-preview").hidden = !notesShown;
@@ -618,7 +620,8 @@ function render(): void {
     const c = overlay.chapter.card;
     setText($("ec-heading"), cardHeading(c, overlay.chapter.n, v.chapters.length));
     setText($("ec-title"), c.title);
-    setText($("ec-meta"), `${c.op === "create" ? "new file" : c.op === "delete" ? "deleted" : c.op === "append" ? "append" : c.op === "overwrite" ? "rewrite" : "replace"} · +${c.added} −${c.removed}`);
+    const opText = { create: "new file", delete: "deleted", append: "append", overwrite: "rewrite", replace: "replace", draw: "drawing", change: "changing", erase: "erasing" }[c.op];
+    setText($("ec-meta"), `${opText} · +${c.added} −${c.removed}`);
     const progress = overlay.countdown ? Math.min(1, overlay.countdown.elapsed / Math.max(1, overlay.countdown.ms)) : 0;
     $("ec-ring").setAttribute("stroke-dashoffset", String(75.4 * (1 - progress)));
     cardEl.dataset.counting = String(!!overlay.countdown);

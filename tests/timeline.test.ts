@@ -504,3 +504,27 @@ describe("Timeline: show_file's outline", () => {
     expect(tl.chapters().filter((c) => c.author === "agent")).toHaveLength(1);
   });
 });
+
+describe("Timeline: Sketch boards", () => {
+  it("rebuilds a sketch at any moment from its scenes and the labels typed since, with what the view follows", async () => {
+    const { emptyScene, serializeScene, shapeElement, boundText, parseScene } = await import("../src/shared/sketch");
+    const clock = new ManualClock();
+    const tl = new Timeline(clock);
+    const box = shapeElement("rectangle", "a", 0, 0, 100, 50, { boundElements: [{ id: "a-label", type: "text" }] });
+    const empty = serializeScene(emptyScene());
+    tl.record({ kind: "open", path: "board:s", content: empty });
+    await clock.advance(100);
+    const s1 = serializeScene({ ...emptyScene(), elements: [box, { ...boundText(box, "a-label", ""), text: "" }] });
+    tl.record({ kind: "scene", path: "board:s", content: s1, focus: ["a"] });
+    await clock.advance(100);
+    tl.record({ kind: "label", path: "board:s", id: "a-label", text: "Lo" });
+    await clock.advance(100);
+    tl.record({ kind: "label", path: "board:s", id: "a-label", text: "Login" });
+    const at = (t: number) => tl.docAt(t, "board:s")!;
+    expect(parseScene(at(50).content).elements).toEqual([]);
+    expect(at(150).focus).toEqual(["a"]);
+    expect(parseScene(at(250).content).elements.find((e) => e.id === "a-label")!.text).toBe("Lo");
+    expect(parseScene(at(350).content).elements.find((e) => e.id === "a-label")!.text).toBe("Login");
+    expect(at(350).focus).toEqual(["a"]);
+  });
+});

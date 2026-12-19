@@ -55,6 +55,12 @@ export const FAKE_PLAN_V2 = `# Login plan v2
 - Sign in button
 `;
 
+/** The flowchart the fake driver draws on a Sketch board (four nodes). */
+export const FAKE_FLOW = `flowchart TD
+  A[Login] --> B{Valid?}
+  B -->|yes| C[Home]
+  B -->|no| D[Error]`;
+
 /** A long file (for scrolling): 140 numbered constants. */
 export const FAKE_LONG = Array.from({ length: 140 }, (_, i) => `const line${i + 1} = ${i + 1};`).join("\n") + "\n";
 
@@ -373,6 +379,40 @@ export class FakeAgent implements DriverAgent {
     const plan2 = /^rewrite the plan on board (.+)$/i.exec(words.trim());
     if (plan2) {
       await this.step("type_code", () => this.tools.typeCode({ path: `board:${plan2[1]!.trim()}`, code: FAKE_PLAN_V2, explanation: "A second version of the plan.", title: "Plan, version two" }));
+      return;
+    }
+    // "draw the login flow on board <name>": a four-node Mermaid flowchart (a page converts it).
+    const flow = /^draw the login flow on board (.+)$/i.exec(words.trim());
+    if (flow) {
+      await this.step("draw_on_board", () => this.tools.drawOnBoard({ board: flow[1]!.trim(), explanation: "Here's the login flow, step by step.", title: "Draw the login flow", mermaid: FAKE_FLOW }));
+      return;
+    }
+    // "draw boxes A B C on board <name>": a box per label, joined by arrows when "joined" is said.
+    const boxes = /^draw (joined )?boxes (.+) on board (.+)$/i.exec(words.trim());
+    if (boxes) {
+      const labels = boxes[2]!.split(/[\s,]+/).filter(Boolean);
+      const elements = labels.map((l) => ({ type: "rectangle" as const, id: `box-${l.toLowerCase()}`, label: l }));
+      const arrows = boxes[1] ? labels.slice(1).map((l, i) => ({ type: "arrow" as const, from: `box-${labels[i]!.toLowerCase()}`, to: `box-${l.toLowerCase()}` })) : [];
+      await this.step("draw_on_board", () => this.tools.drawOnBoard({ board: boxes[3]!.trim(), explanation: `Drawing ${labels.length} boxes.`, title: `Boxes ${labels.join(" ")}`, elements: [...elements, ...arrows] }));
+      return;
+    }
+    // "sketch a login screen on board <name>": the wireframe kit.
+    const screen = /^sketch a login screen on board (.+)$/i.exec(words.trim());
+    if (screen) {
+      await this.step("draw_on_board", () =>
+        this.tools.drawOnBoard({
+          board: screen[1]!.trim(),
+          explanation: "A simple login screen: a navbar, the two fields, remember me and the button.",
+          title: "Login screen wireframe",
+          components: [
+            { component: "navbar", label: "Acme", items: ["Docs", "Sign up"] },
+            { component: "text_input", id: "email", label: "Email", items: ["you@example.com"] },
+            { component: "text_input", id: "password", label: "Password" },
+            { component: "checkbox", id: "remember", label: "Remember me" },
+            { component: "button", id: "sign-in", label: "Sign in" },
+          ],
+        }),
+      );
       return;
     }
     // "run <command>" runs it, so tests can exercise run_command's guard and file check.
