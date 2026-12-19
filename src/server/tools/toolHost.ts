@@ -1092,18 +1092,23 @@ export class ToolHost {
       if (board?.type === "sketch") return `ERROR: board:${board.name} is a Sketch board: draw on it with draw_on_board and change it with update_board_elements (type_code and replace_code are for Notes boards).`;
       if (!board && !createNotes) return `ERROR: there's no board named "${name}" (list_boards lists them; type_code creates a Notes board).`;
       const rel = `board:${board?.name ?? name.trim()}`;
+      // The board this edit started on: a write never lands on one that replaced it.
+      let id = board?.id;
       return {
         rel,
         board: true,
         read: async () => {
           const now = await boards.read(name);
-          if (now) return now.type === "notes" ? now.content : null;
+          if (now) {
+            id ??= now.id;
+            return now.type === "notes" && now.id === id ? now.content : null;
+          }
           if (!createNotes) return null;
-          await boards.create(name, "notes");
+          id = (await boards.create(name, "notes")).id;
           return null;
         },
         write: async (content, before) => {
-          const out = await boards.write(name, content, before ?? "");
+          const out = await boards.write(name, content, before ?? "", { type: "notes", ...(id ? { id } : {}) });
           return out.ok ? { ok: true, content: out.content } : out.reason === "conflict" ? { ok: false, reason: "conflict", message: out.message } : { ok: false, reason: "refused", message: out.message };
         },
       };
@@ -1266,15 +1271,18 @@ export class ToolHost {
     return { name: b?.name ?? name, rel: `board:${b?.name ?? name}` };
   }
 
-  /** A Sketch board as a write target (a save merges per element with changes made meanwhile). */
-  private sceneTarget(name: string, rel: string): TextTarget {
+  /** A Sketch board (the one with `id`) as a write target (a save merges per element with changes made meanwhile). */
+  private sceneTarget(name: string, rel: string, id: string): TextTarget {
     const boards = this.deps.boards!;
     return {
       rel,
       board: true,
-      read: async () => (await boards.read(name))?.content ?? null,
+      read: async () => {
+        const b = await boards.read(name);
+        return b && b.id === id ? b.content : null;
+      },
       write: async (content, before) => {
-        const out = await boards.write(name, content, before ?? "");
+        const out = await boards.write(name, content, before ?? "", { id, type: "sketch" });
         return out.ok ? { ok: true, content: out.content } : { ok: false, reason: out.reason === "conflict" ? "conflict" : "refused", message: out.message };
       },
     };
@@ -1338,7 +1346,7 @@ export class ToolHost {
    */
   private async sceneEdit(
     run: ToolRun,
-    e: { name: string; rel: string; before: string; created: boolean; card: EditCard; explanation: string; note: string; steps: readonly DrawStep[] },
+    e: { name: string; id: string; rel: string; before: string; created: boolean; card: EditCard; explanation: string; note: string; steps: readonly DrawStep[] },
     describe: (drawn: string, interrupted: boolean) => { result: string; progress: string },
     progress: (text: string) => void,
   ): Promise<string> {
@@ -1358,7 +1366,7 @@ export class ToolHost {
         this.setWork(null);
         return "rolled back";
       }
-      const outcome = await this.commit(run, this.sceneTarget(e.name, e.rel), live, e.before, () => this.setWork(null));
+      const outcome = await this.commit(run, this.sceneTarget(e.name, e.rel, e.id), live, e.before, () => this.setWork(null));
       if (outcome === "refused") {
         if (interrupted) progress(`The change to ${e.rel} was NOT saved: ${run.refused}`);
         return interrupted ? "not saved" : `ERROR: ${run.refused}`;
@@ -1409,7 +1417,7 @@ export class ToolHost {
         const list = (xs: typeof items) => xs.map((c) => `${c.id} (${c.type}${c.label ? ` "${c.label}"` : ""})`).join(", ");
         return this.sceneEdit(
           run,
-          { name, rel, before, created, card, explanation: String(args.explanation ?? ""), note: `✎ drawing on ${rel}`, steps: plan.steps },
+          { name, id: board!.id, rel, before, created, card, explanation: String(args.explanation ?? ""), note: `✎ drawing on ${rel}`, steps: plan.steps },
           (drawn, interrupted) => {
             const there = new Set(parseScene(drawn).elements.map((x) => x.id));
             const yes = items.filter((c) => there.has(c.id));
@@ -1649,7 +1657,7 @@ export class ToolHost {
         const what = (c: (typeof items)[number]) => (op === "change" ? `${c.id} (${c.label})` : `${c.id} (${c.type}${c.label ? ` "${c.label}"` : ""})`);
         return this.sceneEdit(
           run,
-          { name, rel, before, created: false, card, explanation: String(args.explanation ?? ""), note: `✎ ${op === "change" ? "changing" : "erasing"} on ${rel}`, steps: plan.steps },
+          { name, id: board.id, rel, before, created: false, card, explanation: String(args.explanation ?? ""), note: `✎ ${op === "change" ? "changing" : "erasing"} on ${rel}`, steps: plan.steps },
           (_drawn, interrupted) =>
             interrupted
               ? { result: "partly done", progress: `The ${op === "change" ? "changes" : "erasing"} on ${rel} were PARTLY done and saved. Read the board again (read_board) to see what's there, then finish what's left.` }

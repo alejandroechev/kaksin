@@ -5,7 +5,7 @@
  * label; arrows come after both of their ends. Also: a scene described as text (read_board)
  * and the changes between two scenes (the hand back, a chapter's +/−).
  */
-import { arrowBetween, boundText, boundsOf, bump, centre, frameElement, freeId, labelOf, lineElement, live, measureText, setText, shapeElement, textElement, upsert, type Box, type Scene, type SketchElement } from "./sketch";
+import { arrowBetween, boundText, boundsOf, bump, centre, frameElement, freeId, labelOf, lineElement, live, measureText, setText, uniqueId, shapeElement, textElement, upsert, type Box, type Scene, type SketchElement } from "./sketch";
 
 export const KIT = ["button", "text_input", "checkbox", "toggle", "select", "card", "list", "table", "navbar", "sidebar", "tabs", "modal", "image", "text_block"] as const;
 export type KitName = (typeof KIT)[number];
@@ -111,6 +111,12 @@ export function planDraw(scene: Scene, input: DrawInput): DrawPlan | string {
       taken.add(id);
       return id;
     }
+    const id = uniqueId(want, taken);
+    taken.add(id);
+    return id;
+  };
+  /** An id made from one that's already unique (a label's, a part's). */
+  const derived = (want: string): string => {
     const id = freeId(want, taken);
     taken.add(id);
     return id;
@@ -177,7 +183,7 @@ export function planDraw(scene: Scene, input: DrawInput): DrawPlan | string {
     let shape = shapeElement(type, id, box.x, box.y, box.width, box.height, style);
     let text: SketchElement | null = null;
     if (label) {
-      const tid = take(`${id}-label`)!;
+      const tid = derived(`${id}-label`);
       text = boundText(shape, tid, label);
       shape = { ...shape, boundElements: [{ id: tid, type: "text" }] };
     }
@@ -222,7 +228,7 @@ export function planDraw(scene: Scene, input: DrawInput): DrawPlan | string {
     for (const e of ends) all.set(e.id, e);
     let text: SketchElement | null = null;
     if (label) {
-      const tid = take(`${id}-label`)!;
+      const tid = derived(`${id}-label`);
       const p = arrow.points![1]!;
       text = textElement(tid, arrow.x + p[0]! / 2, arrow.y + p[1]! / 2 - 10, label, { fontSize: 16, containerId: id });
       arrow = { ...arrow, boundElements: [{ id: tid, type: "text" }] };
@@ -287,7 +293,7 @@ export function expandComponent(c: ComponentSpec, taken: Set<string>, place: (w:
   if (c.id !== undefined && String(c.id).trim()) {
     id = String(c.id).trim();
     if (taken.has(id)) return `ERROR: the id "${id}" is already on the board.`;
-  } else id = freeId(label || c.component, taken);
+  } else id = uniqueId(label || c.component, taken);
   taken.add(id);
   const size = componentSize(c);
   const box = place(num(c.width) ?? size.w, num(c.height) ?? size.h, num(c.x), num(c.y));

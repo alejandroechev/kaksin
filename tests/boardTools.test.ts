@@ -376,3 +376,33 @@ describe("export_board", () => {
     expect(t.ui.of("edit_card").length).toBe(2);
   });
 });
+
+describe("review r1 f7: an in-flight edit never lands on a board that replaced it", () => {
+  it("type_code on a note deleted and re-made (same name) meanwhile writes nothing to the new board", async () => {
+    await boards.create("plan", "notes");
+    const t = setup();
+    const p = t.host.typeCode({ path: "board:plan", code: "abcdefghijklmnop", explanation: "" });
+    for (let i = 0; i < 20 && t.ui.of("editor_insert").length < 2; i++) {
+      await settle();
+      await t.clock.advance(50);
+    }
+    await boards.delete("plan");
+    await boards.create("plan", "notes");
+    expect(await t.run(p)).toMatch(/^ERROR: .*replaced/);
+    expect((await boards.read("plan"))!.content).toBe("");
+  });
+
+  it("draw_on_board on a sketch replaced by a note meanwhile writes nothing", async () => {
+    await boards.create("s", "sketch");
+    const t = setup();
+    const p = t.host.drawOnBoard({ board: "s", explanation: "", elements: [{ type: "rectangle", label: "A" }, { type: "rectangle", label: "B" }] });
+    for (let i = 0; i < 40 && t.ui.of("editor_scene").length < 1; i++) {
+      await settle();
+      await t.clock.advance(50);
+    }
+    await boards.delete("s");
+    await boards.create("s", "notes");
+    expect(await t.run(p)).toMatch(/^ERROR: .*replaced/);
+    expect((await boards.read("s"))!.content).toBe("");
+  });
+});

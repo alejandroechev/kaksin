@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { boardNameProblem, emptyBoardContent, MAX_BOARD_BYTES, sameBoardName, type BoardMeta, type BoardType } from "../shared/boards";
-import { mergeScenes } from "../shared/sketch";
+import { mergeScenes, sceneClashes } from "../shared/sketch";
 
 /**
  * Design boards, in Kaksin's own storage: `<config>/boards/<workspace-key>/<id>.json`
@@ -38,7 +38,7 @@ export function workspaceKey(workspace: string): string {
   return name ? `${name}-${hash}` : hash;
 }
 
-const meta = (r: BoardRecord): BoardMeta => ({ name: r.name, type: r.type, createdAt: r.createdAt, updatedAt: r.updatedAt });
+const meta = (r: BoardRecord): BoardMeta => ({ id: r.id, name: r.name, type: r.type, createdAt: r.createdAt, updatedAt: r.updatedAt });
 
 function looksLikeRecord(v: unknown): v is BoardRecord {
   const r = v as BoardRecord;
@@ -131,6 +131,22 @@ export class WorkspaceBoards {
     await fs.rename(tmp, file);
   }
 
+  /** A record as it is on disk now: it (when another process changed it), undefined (as cached), null (gone). */
+  private async reread(id: string): Promise<BoardRecord | null | undefined> {
+    let text: string;
+    try {
+      text = await fs.readFile(path.join(this.dir, `${id}.json`), "utf8");
+    } catch (e) {
+      return (e as NodeJS.ErrnoException).code === "ENOENT" ? null : undefined;
+    }
+    try {
+      const r = JSON.parse(text) as unknown;
+      return looksLikeRecord(r) ? r : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** Every board, by name. */
   list(): Promise<BoardMeta[]> {
     return this.serial(async () => [...(await this.load()).values()].map(meta).sort((a, b) => a.name.localeCompare(b.name)));
@@ -193,15 +209,32 @@ export class WorkspaceBoards {
    * Writes a board's content if it is still `expected` (what the writer last saw). A sketch
    * that changed meanwhile is merged per element (the last write wins); notes conflict.
    */
-  write(name: string, content: string, expected: string | null): Promise<BoardWrite> {
+  write(name: string, content: string, expected: string | null, opts: { id?: string; type?: BoardType } = {}): Promise<BoardWrite> {
     return this.serial(async () => {
       const map = await this.load();
-      const r = this.find(map, name);
+      let r = this.find(map, name);
       if (!r) return { ok: false, reason: "missing", message: `There's no board named "${name}".`, disk: null };
+      // Meant for another board (this one replaced it under the same name), or of another type: never written.
+      if ((opts.id !== undefined && r.id !== opts.id) || (opts.type !== undefined && r.type !== opts.type)) {
+        return { ok: false, reason: "missing", message: `board:${r.name} was replaced (deleted and made again) since it was read; nothing was written.`, disk: null };
+      }
+      // What's on disk now (another Kaksin on the same config folder may have written it).
+      const fresh = await this.reread(r.id);
+      if (fresh === null) {
+        map.delete(r.id);
+        this.changed();
+        return { ok: false, reason: "missing", message: `board:${r.name} was deleted.`, disk: null };
+      }
+      if (fresh) {
+        r = fresh;
+        map.set(r.id, r);
+      }
       if (Buffer.byteLength(content) > MAX_BOARD_BYTES) return { ok: false, reason: "io", message: `board:${r.name} is too big to save (over ${MAX_BOARD_BYTES / 1024 / 1024} MB).` };
       let next = content;
       if (expected !== null && r.content !== expected) {
         if (r.type !== "sketch") return { ok: false, reason: "conflict", message: `board:${r.name} changed since it was read.`, disk: r.content };
+        const clashes = sceneClashes(expected, r.content, content);
+        if (clashes.length) return { ok: false, reason: "conflict", message: `board:${r.name}: element ids ${clashes.join(", ")} were added by someone else meanwhile.`, disk: r.content };
         next = mergeScenes(expected, r.content, content);
       }
       const before = r.content;

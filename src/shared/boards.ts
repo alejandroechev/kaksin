@@ -9,6 +9,8 @@ import { emptyScene, serializeScene } from "./sketch";
 export type BoardType = "notes" | "sketch";
 
 export interface BoardMeta {
+  /** Its immutable id (a board renamed keeps it; one deleted and re-created under the same name has another). */
+  id: string;
   name: string;
   type: BoardType;
   createdAt: number;

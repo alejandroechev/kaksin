@@ -399,7 +399,7 @@ describe("the file explorer's rows", () => {
 });
 
 describe("boardRows", () => {
-  const b = (name: string, type: "notes" | "sketch") => ({ name, type, createdAt: 0, updatedAt: 0 });
+  const b = (name: string, type: "notes" | "sketch") => ({ id: name, name, type, createdAt: 0, updatedAt: 0 });
   it("lists boards with their path, type label and which one is shown", () => {
     expect(boardRows([b("plan", "notes"), b("login", "sketch")], "board:login")).toEqual([
       { name: "plan", type: "notes", path: "board:plan", label: "Notes", current: false },
@@ -413,7 +413,7 @@ describe("boardRows", () => {
 
 describe("boardHeader", () => {
   it("names a shown board and its type; a file is not a board", () => {
-    expect(boardHeader("board:plan", [{ name: "plan", type: "notes", createdAt: 0, updatedAt: 0 }])).toEqual({ name: "plan", type: "notes", label: "Notes board" });
+    expect(boardHeader("board:plan", [{ id: "p", name: "plan", type: "notes", createdAt: 0, updatedAt: 0 }])).toEqual({ name: "plan", type: "notes", label: "Notes board" });
     expect(boardHeader("board:gone", [])).toEqual({ name: "gone", type: null, label: "Board (deleted)" });
     expect(boardHeader("a.ts", [])).toBeNull();
   });

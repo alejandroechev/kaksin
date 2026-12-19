@@ -319,3 +319,33 @@ export function setLabelInScene(content: string, id: string, text: string): stri
   next[at] = setText(el, text, container);
   return serializeScene({ ...scene, elements: next });
 }
+
+/** A short random suffix (base 36). */
+function randomSuffix(n = 6): string {
+  const bytes = new Uint8Array(n);
+  globalThis.crypto.getRandomValues(bytes);
+  return [...bytes].map((b) => (b % 36).toString(36)).join("");
+}
+
+/** A new element's id: readable (from `want`) and globally unique, so two sessions drawing at once never collide. */
+export function uniqueId(want: string, taken: ReadonlySet<string>): string {
+  const slug =
+    want
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 32) || "el";
+  for (;;) {
+    const id = `${slug}-${randomSuffix()}`;
+    if (!taken.has(id)) return id;
+  }
+}
+
+/** Ids `mine` and `disk` both added since `base` (two saves creating the same id: a clash, never merged). */
+export function sceneClashes(base: string, disk: string, mine: string): string[] {
+  const b = new Set(parseScene(base).elements.map((e) => e.id));
+  const d = new Map(parseScene(disk).elements.map((e) => [e.id, e]));
+  return parseScene(mine)
+    .elements.filter((e) => !b.has(e.id) && d.has(e.id) && !same(d.get(e.id), e))
+    .map((e) => e.id);
+}

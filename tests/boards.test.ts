@@ -42,7 +42,7 @@ describe("board paths", () => {
   });
   it("lists boards for a prompt", () => {
     expect(boardListNote([], 0)).toBe("");
-    expect(boardListNote([{ name: "checkout", type: "sketch", createdAt: 0, updatedAt: 0 }], 120_000)).toBe("[Boards] checkout (sketch, changed 2 min ago). Address one as board:<name>.");
+    expect(boardListNote([{ id: "1", name: "checkout", type: "sketch", createdAt: 0, updatedAt: 0 }], 120_000)).toBe("[Boards] checkout (sketch, changed 2 min ago). Address one as board:<name>.");
   });
   it("builds safe export paths", () => {
     expect(exportPath("Login sketch", "svg")).toBe("design/login-sketch.svg");
@@ -146,5 +146,46 @@ describe("BoardStore", () => {
     store.onChange((key) => seen.push(key));
     await store.forWorkspace(ws).create("plan", "notes");
     expect(seen).toEqual([workspaceKey(ws)]);
+  });
+});
+
+describe("review r1: board identity, other processes, clashes", () => {
+  it("f2: a sketch save adding an id another save added meanwhile is a conflict, nothing dropped", async () => {
+    const boards = new BoardStore(root).forWorkspace(ws);
+    await boards.create("s", "sketch");
+    const base = (await boards.read("s"))!.content;
+    const scene = (id: string, x: number) => JSON.stringify({ ...JSON.parse(base), elements: [{ id, type: "rectangle", x, y: 0, width: 10, height: 10, version: 1 }] });
+    expect((await boards.write("s", scene("email", 0), base)).ok).toBe(true);
+    const out = await boards.write("s", scene("email", 99), base);
+    expect(out).toMatchObject({ ok: false, reason: "conflict" });
+    expect(JSON.parse((await boards.read("s"))!.content).elements[0].x).toBe(0);
+  });
+
+  it("f7: a write meant for a board that was deleted and re-created under the same name is refused", async () => {
+    const boards = new BoardStore(root).forWorkspace(ws);
+    const first = await boards.create("plan", "notes");
+    await boards.delete("plan");
+    await boards.create("plan", "sketch");
+    const out = await boards.write("plan", "# x", "", { id: first.id });
+    expect(out).toMatchObject({ ok: false, reason: "missing" });
+    expect((await boards.read("plan"))!.type).toBe("sketch");
+    const now = (await boards.read("plan"))!;
+    expect((await boards.write("plan", now.content, now.content, { id: now.id })).ok).toBe(true);
+  });
+
+  it("f7: a write naming the wrong type is refused", async () => {
+    const boards = new BoardStore(root).forWorkspace(ws);
+    await boards.create("plan", "notes");
+    expect(await boards.write("plan", "{}", "", { type: "sketch" })).toMatchObject({ ok: false, reason: "missing" });
+  });
+
+  it("f8: another server on the same config dir changed a note: the conflict check sees it", async () => {
+    const a = new BoardStore(root).forWorkspace(ws);
+    await a.create("plan", "notes");
+    expect((await a.read("plan"))!.content).toBe("");
+    const b = new BoardStore(root).forWorkspace(ws);
+    expect((await b.write("plan", "from b", "")).ok).toBe(true);
+    expect(await a.write("plan", "from a", "")).toMatchObject({ ok: false, reason: "conflict", disk: "from b" });
+    expect((await a.read("plan"))!.content).toBe("from b");
   });
 });

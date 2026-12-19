@@ -541,3 +541,24 @@ describe("Hub: the wheel on a board", () => {
     expect(prompt).toContain("Note: add search.");
   });
 });
+
+describe("review r1 f7: my board saves name the board they were made on", () => {
+  it("a save (mine, or at the wheel) for a board replaced meanwhile is refused; the new board is untouched", async () => {
+    const store = new BoardStore(path.join(WS_ROOT, `boards-id-${++n}`));
+    const hub = new Hub({ factory: factory(), workspaceRoot: WS_ROOT, boards: store });
+    const { room, ws: a } = await started(hub);
+    await waitFor(() => room.status === "idle");
+    const boards = store.forWorkspace(room.info.workspace);
+    const old = await boards.create("plan", "notes");
+    await boards.delete("plan");
+    await boards.create("plan", "notes");
+    a.msg({ type: "board_save", path: "board:plan", content: "x", expected: "", rev: 1, boardId: old.id });
+    await waitFor(() => a.of("wheel_error").length > 0);
+    expect(a.of("wheel_error")[0]!.message).toMatch(/replaced/);
+    expect((await boards.read("plan"))!.content).toBe("");
+    expect((await room.wheelApi({ action: "take" })).status).toBe(200);
+    await waitFor(() => room.wheel.shownState === "navigator");
+    expect((await room.wheelApi({ action: "save", path: "board:plan", content: "y", expected: "", boardId: old.id })).status).toBe(400);
+    expect((await boards.read("plan"))!.content).toBe("");
+  });
+});

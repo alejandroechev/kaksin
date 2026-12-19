@@ -20,15 +20,17 @@ const ok = (p: DrawPlan | string): DrawPlan => {
 describe("planDraw: primitives", () => {
   it("draws shapes one at a time, each label typed after its shape, with stable ids from the labels", () => {
     const plan = ok(planDraw(emptyScene(), { elements: [{ type: "rectangle", label: "Login" }, { type: "ellipse", id: "home", label: "Home" }] }));
+    const loginId = plan.created[0]!.id;
+    expect(loginId).toMatch(/^login-[a-z0-9]{6}$/);
     expect(plan.steps.map((s) => [s.put.map((e) => `${e.type}:${e.id}`).join("+"), s.label?.text ?? ""])).toEqual([
-      ["rectangle:login", ""],
-      ["text:login-label", "Login"],
+      [`rectangle:${loginId}`, ""],
+      [`text:${loginId}-label`, "Login"],
       ["ellipse:home", ""],
       ["text:home-label", "Home"],
     ]);
     const els = drawAll(emptyScene(), plan);
-    const login = els.find((e) => e.id === "login")!;
-    expect(login.boundElements).toEqual([{ id: "login-label", type: "text" }]);
+    const login = els.find((e) => e.id === loginId)!;
+    expect(login.boundElements).toEqual([{ id: `${loginId}-label`, type: "text" }]);
     expect(labelOf(login, els)).toBe("Login");
     // The second shape goes below the first (no overlap).
     expect(els.find((e) => e.id === "home")!.y).toBeGreaterThan(login.y + login.height);
@@ -65,7 +67,7 @@ describe("planDraw: primitives", () => {
   it("places new content below what's already there", () => {
     const scene = { ...emptyScene(), elements: [shapeElement("rectangle", "old", 0, 0, 100, 100)] };
     const els = drawAll(scene, ok(planDraw(scene, { elements: [{ type: "rectangle", label: "New" }] })));
-    expect(els.find((e) => e.id === "new")!.y).toBeGreaterThanOrEqual(160);
+    expect(els.find((e) => e.id.startsWith("new-"))!.y).toBeGreaterThanOrEqual(160);
   });
 });
 
@@ -192,5 +194,28 @@ describe("planUpdate / planErase (by id)", () => {
     const els = drawAll(scene, plan);
     expect(live(els).map((e) => e.id).sort()).toEqual(["a1", "sidebar", "sidebar-label", "third"]);
     expect(els.find((e) => e.id === "a1")!.endBinding).toBeNull();
+  });
+});
+
+describe("review r1 f2: ids never collide across sessions", () => {
+  it("generated ids are globally unique: two sessions drawing the same thing on the same scene both keep their elements", async () => {
+    const { mergeScenes } = await import("../src/shared/sketch");
+    const a = drawAll(emptyScene(), ok(planDraw(emptyScene(), { elements: [{ type: "rectangle", label: "Login" }], components: [{ component: "button", label: "Go" }] })));
+    const b = drawAll(emptyScene(), ok(planDraw(emptyScene(), { elements: [{ type: "rectangle", label: "Login" }], components: [{ component: "button", label: "Go" }] })));
+    const ids = (els: SketchElement[]) => els.map((e) => e.id);
+    expect(ids(a).filter((id) => ids(b).includes(id))).toEqual([]);
+    expect(ids(a)[0]).toMatch(/^login-[a-z0-9]{6}$/);
+    const base = serializeScene(emptyScene());
+    const merged = parseScene(mergeScenes(base, serializeScene({ ...emptyScene(), elements: a }), serializeScene({ ...emptyScene(), elements: b })));
+    expect(merged.elements.length).toBe(a.length + b.length);
+  });
+
+  it("an explicit id added by two sessions at once is a clash (no silent drop)", async () => {
+    const { sceneClashes } = await import("../src/shared/sketch");
+    const base = serializeScene(emptyScene());
+    const disk = serializeScene({ ...emptyScene(), elements: [shapeElement("rectangle", "email", 0, 0, 10, 10)] });
+    const mine = serializeScene({ ...emptyScene(), elements: [shapeElement("rectangle", "email", 50, 50, 20, 20)] });
+    expect(sceneClashes(base, disk, mine)).toEqual(["email"]);
+    expect(sceneClashes(base, disk, disk)).toEqual([]);
   });
 });

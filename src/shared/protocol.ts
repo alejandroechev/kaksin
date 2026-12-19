@@ -141,7 +141,7 @@ export type ClientMessage =
    * The navigator's edit, saved while they drive: written only if the file is still `expected`
    * (null: it must not exist). `rev` is echoed in the answer (`wheel_saved` / `wheel_error`).
    */
-  | { type: "wheel_save"; path: string; content: string; expected: string | null; rev?: number }
+  | { type: "wheel_save"; path: string; content: string; expected: string | null; rev?: number; boardId?: string }
   /** Design boards (this workspace's): create, rename, delete. */
   | { type: "board_create"; name: string; boardType: BoardType }
   | { type: "board_rename"; name: string; to: string }
@@ -150,7 +150,7 @@ export type ClientMessage =
    * My own edit to a board while the agent is idle (no wheel needed): written if the board is
    * still `expected`; answered like a wheel save (`wheel_saved` / `wheel_error` with `rev`).
    */
-  | { type: "board_save"; path: string; content: string; expected: string | null; rev?: number }
+  | { type: "board_save"; path: string; content: string; expected: string | null; rev?: number; boardId?: string }
   /** Export a board into the workspace (`data`: an SVG / PNG (base64) this page rendered). */
   | { type: "board_export"; board: string; format: "md" | "excalidraw" | "svg" | "png"; folder?: string; data?: string }
   /** The answer to `board_render`: the rendering (elements JSON, PNG base64 or SVG) or why it failed. */

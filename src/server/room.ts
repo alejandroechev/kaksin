@@ -139,11 +139,11 @@ export class Room implements UiPort {
       ownerConnected: (owner) => owner === API_OWNER || (this.driver !== null && this.wheel.owner === owner),
       graceMs: deps.wheelGraceMs ?? (Number(process.env.KAKSIN_WHEEL_GRACE_MS) || DEFAULT_WHEEL_GRACE_MS),
       // A board saved at the wheel goes to the board store (never the workspace).
-      write: async (root, rel, content, expected) => {
+      write: async (root, rel, content, expected, opts) => {
         if (!isBoardPath(rel)) return conditionalWrite(root, rel, content, expected);
         const boards = this.deps.boards;
         if (!boards) return { ok: false, reason: "path", message: "Boards aren't available in this session." };
-        const out = await boards.write(boardNameOf(rel)!, content, expected);
+        const out = await boards.write(boardNameOf(rel)!, content, expected, opts?.boardId ? { id: opts.boardId } : {});
         return out.ok ? { ok: true, before: out.before } : { ok: false, reason: out.reason === "conflict" ? "conflict" : "io", message: out.message, ...(out.disk !== undefined ? { disk: out.disk } : {}) };
       },
     });
@@ -222,7 +222,7 @@ export class Room implements UiPort {
     const name = boardNameOf(msg.path);
     if (!this.deps.boards || name === null || typeof msg.content !== "string") return fail("That isn't a board.");
     if (this.busy || this.wheel.state !== "agent") return fail("The agent is working: take the wheel to edit the board.");
-    const out = await this.deps.boards.write(name, msg.content, typeof msg.expected === "string" ? msg.expected : null);
+    const out = await this.deps.boards.write(name, msg.content, typeof msg.expected === "string" ? msg.expected : null, typeof msg.boardId === "string" ? { id: msg.boardId } : {});
     if (!out.ok) return fail(out.message, out.reason === "conflict" ? { conflict: true, disk: out.disk ?? null } : {});
     const path = msg.path;
     if (!this.idleOriginals.has(path)) this.idleOriginals.set(path, out.before);
@@ -418,7 +418,7 @@ export class Room implements UiPort {
         const rev = typeof msg.rev === "number" && Number.isFinite(msg.rev) ? msg.rev : undefined;
         const owner = this.principal(from);
         if (owner === null) this.send(from, { type: "wheel_error", path: msg.path, message: "Only the navigator at the wheel can save.", ...(rev !== undefined ? { rev } : {}) });
-        else await this.wheel.save(owner, msg.path, msg.content, typeof msg.expected === "string" ? msg.expected : null, rev);
+        else await this.wheel.save(owner, msg.path, msg.content, typeof msg.expected === "string" ? msg.expected : null, rev, typeof msg.boardId === "string" ? msg.boardId : undefined);
         break;
       }
       case "audible":
@@ -507,7 +507,7 @@ export class Room implements UiPort {
    * The wheel over HTTP (POST /api/sessions/<id>/wheel), for scripts: the same actions as a
    * tab, with "api" as the driver. `save` writes like the driving tab's autosave.
    */
-  async wheelApi(body: { action?: unknown; note?: unknown; path?: unknown; content?: unknown; expected?: unknown }): Promise<{ status: number; body: unknown }> {
+  async wheelApi(body: { action?: unknown; note?: unknown; path?: unknown; content?: unknown; expected?: unknown; boardId?: unknown }): Promise<{ status: number; body: unknown }> {
     const note = typeof body.note === "string" ? body.note : "";
     switch (body.action) {
       case "take": {
@@ -524,7 +524,7 @@ export class Room implements UiPort {
         return (await this.handBackWheel(API_OWNER, note)) ? { status: 200, body: { state: this.wheel.shownState } } : { status: 409, body: { error: "You don't have the wheel (or a save failed)." } };
       case "save": {
         if (typeof body.path !== "string" || typeof body.content !== "string") return { status: 400, body: { error: "Give a path and the content." } };
-        const error = await this.wheel.save(API_OWNER, body.path, body.content, typeof body.expected === "string" ? body.expected : null);
+        const error = await this.wheel.save(API_OWNER, body.path, body.content, typeof body.expected === "string" ? body.expected : null, undefined, typeof body.boardId === "string" ? body.boardId : undefined);
         return error ? { status: 400, body: { error } } : { status: 200, body: { ok: true } };
       }
       default:

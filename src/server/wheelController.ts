@@ -40,7 +40,7 @@ export interface WheelDeps {
   ownerConnected(owner: string): boolean;
   graceMs: number;
   /** The confined, conditional, atomic write (tests may slow it down). */
-  write?: (root: string, rel: string, content: string, expected: string | null) => Promise<WriteOutcome>;
+  write?: (root: string, rel: string, content: string, expected: string | null, opts?: { boardId?: string }) => Promise<WriteOutcome>;
 }
 
 const normalizeRel = (p: string) => path.posix.normalize(String(p).replace(/\\/g, "/")).replace(/^\.\//, "");
@@ -146,7 +146,7 @@ export class WheelController {
   }
 
   /** The driving principal's save: only while driving (and accepting saves), inside the workspace, and only if the file is still what they last saw. */
-  save(owner: string, relPath: string, content: string, expected: string | null, rev?: number): Promise<string | null> {
+  save(owner: string, relPath: string, content: string, expected: string | null, rev?: number, boardId?: string): Promise<string | null> {
     const fail = (message: string, extra: { disk?: string | null; conflict?: boolean } = {}) => {
       this.deps.reply(owner, { type: "wheel_error", path: relPath, message, ...(rev !== undefined ? { rev } : {}), ...extra });
       return message;
@@ -158,7 +158,7 @@ export class WheelController {
     const drive = this.drive;
     const run = async (): Promise<string | null> => {
       if (this.drive !== drive || this.wheel.owner !== owner) return fail("Only the navigator at the wheel can save.");
-      const out = await (this.deps.write ?? conditionalWrite)(this.deps.workspace, relPath, String(content), expected);
+      const out = await (this.deps.write ?? conditionalWrite)(this.deps.workspace, relPath, String(content), expected, ...(boardId ? [{ boardId }] : []));
       if (!out.ok) {
         this.failures++;
         return out.reason === "conflict" ? fail(out.message, { disk: out.disk ?? null, conflict: true }) : fail(out.message);
