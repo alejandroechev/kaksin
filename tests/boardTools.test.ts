@@ -304,3 +304,21 @@ describe("read_board", () => {
     expect(await t2.run(t2.host.readBoard({ board: "missing" }))).toMatch(/^ERROR: there's no board named "missing"/);
   });
 });
+
+describe("create_board / list_boards", () => {
+  it("creates a board (it opens: Follow file), refuses a duplicate or a bad type; lists every board with its last change", async () => {
+    const t = setup({ speed: 0 });
+    expect(await t.run(t.host.createBoard({ name: "checkout", type: "sketch", explanation: "Let me sketch that." }))).toBe("created the Sketch board board:checkout (draw on it with draw_on_board).");
+    expect(t.ui.of("editor_open").at(-1)).toMatchObject({ path: "board:checkout" });
+    expect(t.ui.of("sentence_start")[0]!.text).toBe("Let me sketch that.");
+    expect(await t.run(t.host.createBoard({ name: "Checkout", type: "notes" }))).toMatch(/^ERROR: A board named "Checkout" already exists/);
+    expect(await t.run(t.host.createBoard({ name: "x", type: "canvas" as never }))).toMatch(/^ERROR: type is notes or sketch/);
+    await t.run(t.host.createBoard({ name: "plan", type: "notes" }));
+    const list = await t.run(t.host.listBoards());
+    expect(list).toMatch(/^2 boards:\n- checkout \(sketch, changed just now, \d{4}-\d{2}-\d{2}T[\d:.]+Z\)\n- plan \(notes, changed just now, /);
+    const empty = setup({ speed: 0 });
+    await boards.delete("checkout");
+    await boards.delete("plan");
+    expect(await empty.run(empty.host.listBoards())).toBe("No boards yet (create_board makes one).");
+  });
+});

@@ -1,6 +1,6 @@
 import { SKIP_DIRS } from "../workspaceFiles";
 import type { WorkspaceBoards } from "../boards";
-import { boardNameOf, boardNameProblem, isBoardPath } from "../../shared/boards";
+import { ago, boardNameOf, boardNameProblem, isBoardPath, type BoardType } from "../../shared/boards";
 import { parseScene, serializeScene, setLabelInScene } from "../../shared/sketch";
 import { applyStep, describeScene, planDraw, planElements, planErase, planUpdate, type ComponentSpec, type DrawPlan, type DrawStep, type ElementChange, type PrimitiveSpec } from "../../shared/sketchDraw";
 import type { PreviewLine } from "../../shared/editScript";
@@ -645,6 +645,12 @@ export class ToolHost {
   }
   drawOnBoard(args: DrawOnBoardArgs): Promise<string> {
     return this.serialized("draw_on_board", () => this.drawOnBoardImpl(args), `board:${String(args.board ?? "").replace(/^board:/, "")}`);
+  }
+  createBoard(args: { name: string; type: BoardType; explanation?: string }): Promise<string> {
+    return this.serialized("create_board", () => this.createBoardImpl(args), `board:${String(args.name ?? "")}`);
+  }
+  listBoards(): Promise<string> {
+    return this.serialized("list_boards", () => this.listBoardsImpl());
   }
   /** read_board, text only (backends without images). */
   readBoard(args: { board: string }): Promise<string> {
@@ -1378,6 +1384,56 @@ export class ToolHost {
         );
       },
     );
+  }
+
+  /** create_board: a new Notes or Sketch board, opened (Follow file shows it); the explanation is spoken first. */
+  private async createBoardImpl(args: { name: string; type: BoardType; explanation?: string }): Promise<string> {
+    this.afterEdit = false;
+    const name = String(args.name ?? "").replace(/^board:/, "").trim();
+    const problem = boardNameProblem(name);
+    if (problem) return `ERROR: ${problem}`;
+    if (args.type !== "notes" && args.type !== "sketch") return "ERROR: type is notes or sketch.";
+    const boards = this.deps.boards;
+    if (!boards) return "ERROR: boards aren't available in this session.";
+    if (await boards.read(name)) return `ERROR: A board named "${name}" already exists (use it: board:${name}).`;
+    return this.paced(interruptedSay, async (run) => {
+      const { ui } = this.deps;
+      const explanation = String(args.explanation ?? "").trim();
+      if (explanation) {
+        ui.transcript("agent", explanation);
+        ui.setStatus("speaking");
+        await this.speak(explanation, run.signal);
+        if (run.signal.aborted) return "not created";
+      }
+      const made = await this.atLive("write", run.signal, async () => {
+        try {
+          return await boards.create(name, args.type);
+        } catch (e) {
+          return (e as Error).message;
+        }
+      });
+      if (!made) return "not created";
+      const meta = await made.value;
+      if (typeof meta === "string") return `ERROR: ${meta}`;
+      const rel = `board:${meta.name}`;
+      const content = (await boards.read(meta.name))?.content ?? "";
+      await this.atLive("step", undefined, () => {
+        ui.broadcast({ type: "editor_open", path: rel, content, original: null });
+        ui.transcript("tool", `Created the ${meta.type === "notes" ? "Notes" : "Sketch"} board ${rel}`);
+        this.known.set(rel, content);
+      });
+      return `created the ${meta.type === "notes" ? "Notes" : "Sketch"} board ${rel} (${meta.type === "notes" ? "write on it with type_code" : "draw on it with draw_on_board"}).`;
+    });
+  }
+
+  /** list_boards: every board of the workspace, with its type and last change. */
+  private async listBoardsImpl(): Promise<string> {
+    const boards = this.deps.boards;
+    if (!boards) return "ERROR: boards aren't available in this session.";
+    const list = await boards.list();
+    if (!list.length) return "No boards yet (create_board makes one).";
+    const now = Date.now();
+    return `${list.length} board${list.length === 1 ? "" : "s"}:\n${list.map((b) => `- ${b.name} (${b.type}, changed ${ago(b.updatedAt, now)}, ${new Date(b.updatedAt).toISOString()})`).join("\n")}`;
   }
 
   /** Snapshots rendered (by a page) for read_board, by the scene they show. */

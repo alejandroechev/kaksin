@@ -498,3 +498,19 @@ describe("Hub: a page renders what only a browser can", () => {
     expect(await room.render({ kind: "png", scene: "{}" }, 30)).toEqual({ ok: false, error: expect.stringMatching(/no page/i) });
   });
 });
+
+describe("Hub: each prompt lists the boards", () => {
+  it("the agent's next prompt carries the workspace's boards (name, type, last change)", async () => {
+    const store = new BoardStore(path.join(WS_ROOT, `boards-prompt-${++n}`));
+    const f = factory();
+    const hub = new Hub({ factory: f, workspaceRoot: WS_ROOT, boards: store });
+    const { room, ws: a } = await started(hub);
+    await waitFor(() => room.status === "idle");
+    expect(f.agents[0]!.prompts[0]).not.toContain("[Boards]");
+    await store.forWorkspace(room.info.workspace).create("checkout", "sketch");
+    await waitFor(() => a.of("boards").some((m) => m.boards.length === 1));
+    a.msg({ type: "utterance", text: "sketch the checkout page" });
+    await waitFor(() => f.agents[0]!.prompts.length > 1);
+    expect(f.agents[0]!.prompts[1]).toContain("[Boards] checkout (sketch, changed just now). Address one as board:<name>.");
+  });
+});

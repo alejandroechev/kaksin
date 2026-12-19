@@ -8,7 +8,7 @@
  */
 
 export const READ_ONLY_BUILTINS = ["view", "glob", "grep"] as const;
-export const CUSTOM_TOOLS = ["say", "type_code", "replace_code", "delete_file", "show_file", "draw_on_board", "read_board", "update_board_elements", "delete_board_elements", "run_command", "ask_navigator"] as const;
+export const CUSTOM_TOOLS = ["say", "type_code", "replace_code", "delete_file", "show_file", "draw_on_board", "create_board", "list_boards", "read_board", "update_board_elements", "delete_board_elements", "run_command", "ask_navigator"] as const;
 
 /** The names a backend uses for the read-only tools and for Kaksin's tools. */
 export interface ToolNames {

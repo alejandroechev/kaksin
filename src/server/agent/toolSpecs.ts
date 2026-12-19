@@ -14,7 +14,7 @@ export interface CustomToolSpec {
   name: (typeof CUSTOM_TOOLS)[number];
   description: string;
   shape: z.ZodRawShape;
-  invoke(host: Pick<ToolHost, "say" | "typeCode" | "replaceCode" | "deleteFile" | "showFile" | "runCommand" | "askNavigator" | "drawOnBoard" | "updateBoardElements" | "deleteBoardElements" | "readBoard">, args: any): Promise<string>;
+  invoke(host: Pick<ToolHost, "say" | "typeCode" | "replaceCode" | "deleteFile" | "showFile" | "runCommand" | "askNavigator" | "drawOnBoard" | "updateBoardElements" | "deleteBoardElements" | "readBoard" | "createBoard" | "listBoards">, args: any): Promise<string>;
   /** For backends that take images (the Copilot SDK): the text and a picture. */
   invokeRich?(host: Pick<ToolHost, "readBoardRich">, args: any): Promise<{ text: string; image?: { data: string; mimeType: string } }>;
   /** Its parameters nest objects with optional fields: backends with a strict schema mode get it non-strict. */
@@ -146,6 +146,22 @@ export const CUSTOM_TOOL_SPECS: readonly CustomToolSpec[] = [
         ...(Array.isArray(args.elements) ? { elements: args.elements } : {}),
         ...(Array.isArray(args.components) ? { components: args.components } : {}),
       }),
+  },
+  {
+    name: "create_board",
+    description: TOOL_DESCRIPTIONS.create_board,
+    shape: {
+      name: z.string().describe("The board's name (short, e.g. 'login flow')."),
+      type: z.enum(["notes", "sketch"]).describe("notes: Markdown (plans, lists, pseudocode, Mermaid); sketch: an Excalidraw canvas (UI sketches, diagrams)."),
+      explanation: z.string().optional().describe("One spoken sentence on why (spoken first)."),
+    },
+    invoke: (host, args) => host.createBoard({ name: String(args.name ?? ""), type: args.type, ...(typeof args.explanation === "string" ? { explanation: args.explanation } : {}) }),
+  },
+  {
+    name: "list_boards",
+    description: TOOL_DESCRIPTIONS.list_boards,
+    shape: {},
+    invoke: (host) => host.listBoards(),
   },
   {
     name: "read_board",

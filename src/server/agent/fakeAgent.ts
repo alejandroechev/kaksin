@@ -450,6 +450,20 @@ export class FakeAgent implements DriverAgent {
       await this.step("say", () => this.tools.say({ text: result.startsWith("ERROR") ? "That element isn't on the board, so nothing changed." : "Changed it." }));
       return;
     }
+    // "create the sketch board X" (create_board), "list the boards" (list_boards).
+    const create = /^create the (notes|sketch) board (.+)$/i.exec(words.trim());
+    if (create) {
+      const r = await this.step("create_board", () => this.tools.createBoard({ name: create[2]!.trim(), type: create[1]!.toLowerCase() as "notes" | "sketch", explanation: "Let me sketch that." }));
+      if (r === false) return;
+      await this.step("say", () => this.tools.say({ text: r.startsWith("created") ? "The board is ready." : "I couldn't create it." }));
+      return;
+    }
+    if (/^list the boards$/i.test(words.trim())) {
+      const r = await this.step("list_boards", () => this.tools.listBoards());
+      if (r === false) return;
+      await this.step("say", () => this.tools.say({ text: "I've listed the boards." }));
+      return;
+    }
     // "read board X" reads it as the Copilot backend would (text and a snapshot); the E2E checks what was received.
     const read = /^read board (.+)$/i.exec(words.trim());
     if (read) {

@@ -9,7 +9,7 @@ import type { AgentFactory } from "./agent/types";
 import type { RenderReply, RenderRequest, UiPort } from "./tools/toolHost";
 import type { SessionStore, StoredSession } from "./sessionStore";
 import type { WorkspaceBoards } from "./boards";
-import { boardNameOf, isBoardPath } from "../shared/boards";
+import { boardNameOf, isBoardPath, type BoardMeta } from "../shared/boards";
 import { setLabelInScene } from "../shared/sketch";
 import type { AgentKind, ProviderId } from "../shared/agents";
 import { listStatus, type SessionSummary } from "../shared/sessions";
@@ -116,6 +116,7 @@ export class Room implements UiPort {
       onQuestionWaiting: () => this.wheel.questionWaiting(),
       ...(deps.boards ? { boards: deps.boards } : {}),
       render: (req, ms) => this.render(req, ms),
+      boardList: () => this.boardCache,
     });
     this.wheel = new WheelController({
       workspace: deps.info.workspace,
@@ -139,15 +140,19 @@ export class Room implements UiPort {
     });
     this.wheel.pendingNotice = pendingNotice;
     this.unwatchBoards = deps.boards?.watch(() => void this.sendBoards());
+    void deps.boards?.list().then((list) => (this.boardCache = list), () => undefined);
   }
 
   private readonly unwatchBoards: (() => void) | undefined;
+  /** The workspace's boards as last listed (each prompt carries them). */
+  private boardCache: BoardMeta[] = [];
 
   /** This workspace's boards: to one tab, or (a change) to every tab. */
   private async sendBoards(ws?: WebSocket): Promise<void> {
     const boards = this.deps.boards;
     if (!boards || this.disposed) return;
     const list = await boards.list().catch(() => []);
+    this.boardCache = list;
     const msg: ServerMessage = { type: "boards", boards: list };
     if (ws) this.send(ws, msg);
     else this.broadcast(msg);

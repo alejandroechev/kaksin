@@ -407,3 +407,19 @@ test("AT-13: rewinding to a board chapter's start shows the board as it was; goi
   await boardRow(page, "s").locator(".bd-open").click();
   await expect.poll(shapes, { timeout: 15_000 }).toBe(6);
 });
+
+// AT-5: the agent creates a board; every prompt lists the boards; list_boards has a last-change time.
+test("AT-5: the agent creates a Sketch board (listed and shown); my next prompt lists it; list_boards returns it with a time", async ({ page }) => {
+  await idleSession(page, "boards-at5");
+  await openBoards(page);
+  await expect(page.locator("#bd-list .bd-row")).toHaveCount(0);
+  await turn(page, "create the sketch board checkout");
+  await expect(boardRow(page, "checkout")).toHaveAttribute("data-type", "sketch");
+  await expect(page.locator("#fh-path")).toHaveText("board:checkout");
+  await expect(page.getByTestId("pp-sketch")).toBeVisible();
+  await turn(page, "list the boards");
+  const got = (await fakeLog(page)).received;
+  const prompt = got.findLast((r) => r.startsWith('The navigator says: "list the boards"'))!;
+  expect(prompt).toContain("[Boards] checkout (sketch, changed");
+  expect(got.find((r) => r.startsWith("1 board:"))).toMatch(/^1 board:\n- checkout \(sketch, changed [^,]+, \d{4}-\d{2}-\d{2}T[\d:.]+Z\)$/);
+});

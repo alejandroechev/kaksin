@@ -7,6 +7,7 @@ import { ToolHost, playRate, type ToolHostDeps, type UiPort } from "./tools/tool
 import { ResumeUnavailable, type AgentFactory, type AgentHooks, type DriverAgent } from "./agent/types";
 import { voiceAt, type ServerMessage, type SessionInfo, type Settings, type TranscriptEntry } from "../shared/protocol";
 import { AGENT_LABELS } from "../shared/agents";
+import { boardListNote, type BoardMeta } from "../shared/boards";
 
 export interface PairSessionDeps {
   info: SessionInfo;
@@ -25,6 +26,8 @@ export interface PairSessionDeps {
   boards?: ToolHostDeps["boards"];
   /** A connected page renders what only a browser can (Mermaid, PNG / SVG snapshots). */
   render?: ToolHostDeps["render"];
+  /** The workspace's boards as last known (each prompt lists them). */
+  boardList?: () => readonly BoardMeta[];
 }
 
 export function navigatorPrompt(text: string): string {
@@ -251,7 +254,9 @@ export class PairSession {
     const limit = commandTimeoutSec(this.deps.settings());
     const note = limit !== this.toldLimit ? `\n\n(The command time limit (run_command) is ${limit} s.)` : "";
     this.toldLimit = limit;
-    const prompt = `${this.preamble ? `${this.preamble}\n\n${text}` : text}${note}`;
+    // The workspace's boards, every prompt (name, type, last change).
+    const boards = boardListNote(this.deps.boardList?.() ?? [], Date.now());
+    const prompt = `${this.preamble ? `${this.preamble}\n\n${text}` : text}${note}${boards ? `\n\n${boards}` : ""}`;
     this.preamble = undefined;
     this.turnActive = true;
     this.deps.ui.setStatus("thinking");
