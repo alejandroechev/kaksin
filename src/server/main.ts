@@ -15,8 +15,18 @@ import { copilotAgentFactory } from "./agent/copilotAgent";
 import { AgentSettings, ConfigStore, defaultConfigDir } from "./agent/agentSettings";
 import { AgentService } from "./agent/service";
 import { detectEnvironment, httpProbe } from "./agent/detect";
+import { acquireInstanceLock } from "./singleInstance";
 
 const port = Number(process.env.KAKSIN_PORT ?? 4317);
+
+// One server per settings folder (sessions, settings and boards are written by it alone).
+try {
+  const instance = await acquireInstanceLock(defaultConfigDir());
+  process.on("exit", () => instance.release());
+} catch (e) {
+  console.error((e as Error).message);
+  process.exit(1);
+}
 
 // The driver: KAKSIN_AGENT / _PROVIDER / _MODEL / _BASE_URL, else the choice saved in
 // ~/.kaksin/config.json (made on the start screen), else GitHub Copilot.

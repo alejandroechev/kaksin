@@ -21,10 +21,6 @@ interface BoardRecord {
   content: string;
 }
 
-/** How long a change waits for another process's lock, and when a lock counts as left behind. */
-const LOCK_WAIT_MS = 10_000;
-const LOCK_STALE_MS = 15_000;
-
 export type BoardWrite =
   | { ok: true; before: string; content: string }
   | { ok: false; reason: "conflict" | "missing" | "io"; message: string; disk?: string | null };
@@ -136,43 +132,14 @@ export class WorkspaceBoards {
   }
 
   /**
-   * A change, one at a time here and across processes (another Kaksin on the same config
-   * folder): under the folder's lock file, from the records as they are on disk now.
+   * A change, one at a time (one Kaksin server per config folder: see singleInstance.ts), from
+   * the records as they are on disk now (a record edited by hand is seen).
    */
   private mutate<T>(fn: () => Promise<T>): Promise<T> {
     return this.serial(async () => {
-      const release = await this.lock();
-      try {
-        this.records = undefined;
-        return await fn();
-      } finally {
-        await release();
-      }
+      this.records = undefined;
+      return fn();
     });
-  }
-
-  /** The folder's lock: an exclusively created file; one left by a process that died goes after a while. */
-  private async lock(): Promise<() => Promise<void>> {
-    await fs.mkdir(this.dir, { recursive: true, mode: 0o700 });
-    const file = path.join(this.dir, ".lock");
-    const until = Date.now() + LOCK_WAIT_MS;
-    for (;;) {
-      try {
-        const h = await fs.open(file, "wx", 0o600);
-        await h.writeFile(String(process.pid));
-        await h.close();
-        return () => fs.rm(file, { force: true });
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      }
-      const st = await fs.stat(file).catch(() => null);
-      if (st && Date.now() - st.mtimeMs > LOCK_STALE_MS) {
-        await fs.rm(file, { force: true });
-        continue;
-      }
-      if (Date.now() > until) throw new Error("The boards are busy (another Kaksin is saving); try again.");
-      await new Promise((r) => setTimeout(r, 15 + Math.random() * 20));
-    }
   }
 
   /** Every board, by name. */

@@ -53,7 +53,11 @@ async function stopServer(): Promise<void> {
   const exited = new Promise((r) => child.once("exit", r));
   child.kill("SIGTERM");
   await Promise.race([exited, new Promise((r) => setTimeout(r, 8000))]);
-  if (child.exitCode === null) child.kill("SIGKILL");
+  if (child.exitCode === null && child.signalCode === null) {
+    child.kill("SIGKILL");
+    // Gone before the next server takes the folder (one server per settings folder).
+    await exited;
+  }
 }
 
 test.describe.configure({ mode: "serial" });

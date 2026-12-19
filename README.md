@@ -193,9 +193,11 @@ Kaksin runs the [OpenAI Agents SDK](https://openai.github.io/openai-agents-js/) 
 | `GEMINI_API_KEY` / `GOOGLE_API_KEY` | Google Gemini (LLM API). |
 | `OPENROUTER_API_KEY`, `GROQ_API_KEY` | OpenRouter, Groq (LLM API). |
 | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `OPENAI_API_VERSION` | Azure OpenAI. |
-| `KAKSIN_CONFIG_DIR` | Where the config and the stored sessions live (default `~/.kaksin`). |
+| `KAKSIN_CONFIG_DIR` | Where the config, settings, stored sessions and boards live (default `~/.kaksin`). One Kaksin server per settings folder: see below. |
 | `KAKSIN_MAX_RUNNING` | How many sessions may have a live driver at once (default 4). |
 | `KAKSIN_DETECT_LOCAL=0`, `KAKSIN_SKIP_COPILOT_DETECT=1` | Don't probe for Ollama / LM Studio, or for a Copilot login. |
+
+**One Kaksin server per settings folder.** At startup Kaksin takes `<settings folder>/kaksin.pid` (its pid; removed when it stops, also on Ctrl+C or SIGTERM). A second Kaksin on the same folder refuses to start: *"Another Kaksin is already running with this settings folder (pid N). Stop it or set KAKSIN_CONFIG_DIR."* To run two at once, give each its own `KAKSIN_CONFIG_DIR` (and port). A `kaksin.pid` left by a Kaksin that crashed (its pid no longer running) is taken over.
 
 Precedence: `KAKSIN_*` at startup, then what you chose in the UI (saved), then the provider's own environment variables. A key typed in this run wins over a remembered one, which wins over the environment.
 

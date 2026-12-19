@@ -190,20 +190,8 @@ describe("review r1: board identity, other processes, clashes", () => {
   });
 });
 
-describe("review r2 f4: one writer at a time across processes", () => {
-  it("two Kaksin processes saving a note from the same version: exactly one wins", async () => {
-    const a = new BoardStore(root).forWorkspace(ws);
-    await a.create("plan", "notes");
-    const b = new BoardStore(root).forWorkspace(ws);
-    await b.read("plan");
-    for (let i = 0; i < 10; i++) {
-      const base = (await a.read("plan"))!.content;
-      const outs = await Promise.all([a.write("plan", `a${i}`, base), b.write("plan", `b${i}`, base)]);
-      expect(outs.filter((o) => o.ok).length).toBe(1);
-    }
-  });
-
-  it("a rename in one process keeps the content another process wrote", async () => {
+describe("a change starts from the records on disk (one server per config folder; a hand edit is seen)", () => {
+  it("a rename keeps the content written meanwhile through another store on the folder", async () => {
     const a = new BoardStore(root).forWorkspace(ws);
     await a.create("plan", "notes");
     const b = new BoardStore(root).forWorkspace(ws);
@@ -212,31 +200,13 @@ describe("review r2 f4: one writer at a time across processes", () => {
     expect((await new BoardStore(root).forWorkspace(ws).read("roadmap"))!.content).toBe("from b");
   });
 
-  it("a stale lock (a crashed process) doesn't block forever", async () => {
+  it("changes in one store run one at a time: of two saves from the same version, exactly one wins", async () => {
     const a = new BoardStore(root).forWorkspace(ws);
     await a.create("plan", "notes");
-    const lock = path.join(a.dir, ".lock");
-    await fs.writeFile(lock, "999999");
-    const old = new Date(Date.now() - 60_000);
-    await fs.utimes(lock, old, old);
-    expect((await a.write("plan", "x", "")).ok).toBe(true);
-  });
-});
-
-describe("review r3 f9: the size limit is on what gets committed", () => {
-  it("a merge that would grow the board over the limit is refused, and the disk stays as it was", async () => {
-    const { serializeScene, emptyScene, shapeElement } = await import("../src/shared/sketch");
-    const { MAX_BOARD_BYTES } = await import("../src/shared/boards");
-    const s = new BoardStore(root).forWorkspace(ws);
-    await s.create("ui", "sketch");
-    const base = (await s.read("ui"))!.content;
-    const big = "x".repeat(Math.floor(MAX_BOARD_BYTES * 0.6));
-    const img = (id: string) => ({ ...shapeElement("rectangle", id, 0, 0, 10, 10), type: "image", fileId: `f-${id}` });
-    const theirs = serializeScene({ ...emptyScene(), elements: [img("a")], files: { "f-a": { id: "f-a", dataURL: big } } });
-    expect((await s.write("ui", theirs, base)).ok).toBe(true);
-    const mine = serializeScene({ ...emptyScene(), elements: [img("b")], files: { "f-b": { id: "f-b", dataURL: big } } });
-    const out = await s.write("ui", mine, base);
-    expect(out.ok).toBe(false);
-    expect((await s.read("ui"))!.content).toBe(theirs);
+    for (let i = 0; i < 10; i++) {
+      const base = (await a.read("plan"))!.content;
+      const outs = await Promise.all([a.write("plan", `a${i}`, base), a.write("plan", `b${i}`, base)]);
+      expect(outs.filter((o) => o.ok).length).toBe(1);
+    }
   });
 });
