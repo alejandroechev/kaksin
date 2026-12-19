@@ -59,6 +59,8 @@ import { NotesPreview } from "./notesPreview";
 import { labelOf, mergeScenes } from "../shared/sketch";
 import { applyKeyEdit, keyEditFor, sketchEditRoute, takeoverScene, type KeyEdit } from "./boardEdits";
 import { SketchView, renderInPage } from "./sketchView";
+import { SaveBarrier, type BarrierResult } from "./saveBarrier";
+import { BoardLive } from "./boardLive";
 import { boardNameOf, boardPath, emptySceneJson, isBoardPath, sameBoardName, type BoardMeta, type BoardType } from "../shared/boards";
 import { DEFAULT_CHANGE_PAUSE_MS, DEFAULT_COMMAND_TIMEOUT_SEC, DEFAULT_EDIT_PAUSE_MS, MAX_COMMAND_TIMEOUT_SEC, MIN_COMMAND_TIMEOUT_SEC, type AgentStatus, type ClientMessage, type ModelInfo, type ServerMessage, type Settings, type TranscriptEntry } from "../shared/protocol";
 
@@ -350,6 +352,8 @@ interface Shown {
   historical: boolean;
   absent: boolean;
   note: string | null;
+  /** A board at live whose content (that board's, not one it replaced) isn't here yet: shown empty, not editable. */
+  stale?: boolean;
 }
 
 function shown(): Shown {
@@ -368,6 +372,18 @@ function shownBase(): Shown {
   }
   const v = player.view();
   const agentPath = v.doc?.path ?? null;
+  const shownPath = state.viewPath ?? agentPath;
+  // A board at live: only the content of the board listed under its name now (one deleted and made again is another board).
+  if (!v.behind && isBoardPath(shownPath)) {
+    const listed = BoardLive.listedId(shownPath!, state.boards);
+    // The agent's board document, its board not known (no id came): the listed one's — unless that board was replaced since.
+    if (shownPath === agentPath && listed !== undefined && docBoards.idOf(shownPath!) === undefined && !docReplaced.has(shownPath!)) docBoards.bind(shownPath!, listed);
+    if (listed !== undefined && !(shownPath === agentPath && docBoards.idOf(shownPath!) === listed && !v.doc?.deleted)) {
+      if (diskBoards.idOf(shownPath!) === listed && state.disk.has(shownPath!)) return { path: shownPath, raw: state.disk.get(shownPath!)!, caret: null, highlight: null, historical: false, absent: false, note: null };
+      fetchBoard(shownPath!);
+      return { path: shownPath, raw: "", caret: null, highlight: null, historical: false, absent: false, note: `Opening ${shownPath}…`, stale: true };
+    }
+  }
   if (state.viewPath === null || state.viewPath === agentPath) {
     // The agent deleted it: gone from here on (rewind before the deletion to see it).
     if (v.doc?.deleted) return { path: agentPath, raw: "", caret: null, highlight: null, historical: true, absent: true, note: `${agentPath} was deleted.` };
@@ -606,7 +622,7 @@ function render(): void {
   if (sketchShown) editor.render(s.path, "", null, null, false);
   else editor.render(s.path, toLf(s.raw), drive.on ? null : caret, drive.on ? null : highlight, auto);
   // Editable once its content is here (a board just opened is read first).
-  const ownBoard = ownBoardEditable(s.path, v) && (s.historical || state.disk.has(s.path!) || ownEdits.drafts.has(s.path!));
+  const ownBoard = ownBoardEditable(s.path, v) && !s.stale && (s.historical || state.disk.has(s.path!) || ownEdits.drafts.has(s.path!));
   syncOwnEdits(ownBoard ? s.path : null, s.raw);
   editor.setEditable(!sketchShown && (drive.on ? !drive.handing && !!drive.path && drive.drafts.has(drive.path) : ownBoard));
   const target = carding && overlay.kind === "card" ? overlay.chapter.card.target : null;
@@ -651,12 +667,13 @@ function render(): void {
   $("editor-area").classList.toggle("sketch-board", sketchShown && !s.absent);
   if (sketchShown && !s.absent && s.path) {
     // At live I can draw: my own edit (the agent idle), at the wheel, or — the agent working — drawing takes the wheel.
-    const editable = !v.behind && (drive.on ? drive.path === s.path && !drive.handing : drive.state !== "navigator");
+    const editable = !v.behind && !s.stale && (drive.on ? drive.path === s.path && !drive.handing : drive.state !== "navigator");
     // Follow scroll: the view follows what the agent draws.
     const follow = state.followScroll && !drive.on && v.doc?.path === s.path && v.doc.focus?.length ? v.doc.focus : null;
     // show_board: the view glides to what the agent points at, outlined.
     const point = !drive.on && v.point && v.point.path === s.path ? (v.point.ids ?? v.point.region ?? null) : null;
-    sketchView.show(s.path, { scene: s.raw || emptySceneJson(), editable, follow: point ?? follow, outline: point, fit: point !== null });
+    const boardId = v.behind || s.stale ? undefined : BoardLive.listedId(s.path, state.boards);
+    sketchView.show(s.path, { ...(boardId ? { boardId } : {}), scene: s.raw || emptySceneJson(), editable, follow: point ?? follow, outline: point, fit: point !== null });
   } else sketchView.hide();
   $("editor-area").classList.toggle("notes-board", notesShown);
   $("board-preview").hidden = !notesShown;
@@ -1059,6 +1076,10 @@ function openFile(path: string): void {
 function boardsChanged(boards: BoardMeta[]): void {
   state.boards = boards;
   dropGoneBoards();
+  // A board deleted (or made again under its name): what was cached, drafted or pending for it is forgotten.
+  const docGone = docBoards.invalidate(boards);
+  for (const path of docGone) docReplaced.add(path);
+  for (const path of new Set([...diskBoards.invalidate(boards), ...docGone])) forgetBoardContent(path);
   const created = pendingBoard !== null ? boards.find((b) => sameBoardName(b.name, pendingBoard!)) : undefined;
   if (created) {
     pendingBoard = null;
@@ -1152,31 +1173,45 @@ function showBoardForm(on: boolean): void {
   }
 }
 
-/** Exports the board shown into the workspace: Markdown or .excalidraw from the server; SVG / PNG rendered here. */
+/**
+ * Exports the board shown into the workspace: Markdown or .excalidraw from the server; SVG /
+ * PNG rendered here. Bound to that board (its id) as it is once my edits are saved: switching
+ * boards meanwhile, or the board replaced, never exports another one under its name.
+ */
 async function exportBoard(): Promise<void> {
   const s = shown();
   const board = boardHeader(s.path, state.boards);
-  if (!board?.type || !s.path) return;
+  if (!board?.type || !s.path || s.stale) return;
+  const path = s.path;
+  const boardId = BoardLive.listedId(path, state.boards);
   const format = $<HTMLSelectElement>("export-format").value as "md" | "excalidraw" | "svg" | "png";
   const folder = $<HTMLInputElement>("export-folder").value.trim() || "design";
   $("export-pop").hidden = true;
   // What I just drew or typed is saved first: the export is of the board as it is now.
-  await flushOwnSaves(8000);
-  if (ownEdits.drafts.has(s.path) && (ownEdits.drafts.dirty(s.path) || ownEdits.drafts.saving || ownEdits.drafts.failure(s.path))) {
-    setBanner(`Not exported: your latest change to ${s.path} isn't saved yet${ownEdits.drafts.failure(s.path) ? ` (${ownEdits.drafts.failure(s.path)!.message})` : ""}.`, true);
+  const saved = await flushOwnSaves(8000);
+  const failure = ownEdits.drafts.failure(path);
+  if (!saved.ok || (ownEdits.drafts.has(path) && (ownEdits.drafts.dirty(path) || ownEdits.drafts.saving || failure))) {
+    setBanner(`Not exported: your latest change to ${path} isn't saved${failure ? ` (${failure.message})` : !saved.ok ? ` (${saved.message})` : " yet"}.`, true);
     return;
   }
-  const raw = shown().raw;
+  // The same board, and its content as saved (my draft's, else what's shown of it — never another board's).
+  const now = shown();
+  const content = ownEdits.drafts.has(path) ? ownEdits.drafts.doc(path)! : now.path === path && !now.stale ? now.raw : diskBoards.idOf(path) === boardId ? state.disk.get(path) : undefined;
+  if (BoardLive.listedId(path, state.boards) !== boardId || content === undefined) {
+    setBanner(`Not exported: ${path} isn't the board shown any more.`, true);
+    return;
+  }
   let data: string | undefined;
   if (format === "svg" || format === "png") {
     try {
-      data = await renderInPage({ kind: format, scene: raw || emptySceneJson() });
+      data = await renderInPage({ kind: format, scene: content || emptySceneJson() });
     } catch (e) {
       setBanner(`Couldn't render the ${format.toUpperCase()}: ${(e as Error).message}`, true);
       return;
     }
   }
-  send({ type: "board_export", board: board.name, format, folder, ...(data !== undefined ? { data } : {}) });
+  // The server refuses a board that replaced it, and a picture of content that isn't the board's.
+  send({ type: "board_export", board: board.name, format, folder, ...(boardId ? { boardId } : {}), ...(data !== undefined ? { data, content } : {}) });
 }
 
 function wireBoards(): void {
@@ -1245,13 +1280,36 @@ let pendingBoard: string | null = null;
 
 // ---------- my own board edits (the agent idle) ----------
 
+/** Whose content (board id) state.disk and the agent's document hold for each board path. */
+const diskBoards = new BoardLive();
+const docBoards = new BoardLive();
+/** The agent's board documents whose board was replaced: not that board's until the agent opens it again. */
+const docReplaced = new Set<string>();
+/** Board paths asked for (open_file) and not answered yet. */
+const boardFetching = new Set<string>();
+
+/** The board under `path` is gone or was replaced: its old content is kept only for replay (the timeline). */
+function forgetBoardContent(path: string): void {
+  state.disk.delete(path);
+  ownEdits.drafts.forget(path);
+  draftBoardIds.delete(path);
+  if (pendingBoardEdit?.path === path) pendingBoardEdit = null;
+  boardFetching.delete(path);
+  // Its saves won't be answered as mine any more: whatever waited for them checks again.
+  ownBarrier.answered();
+}
+
+/** A board path at live whose content isn't here yet (the board shown is a new one): asked for once. */
+function fetchBoard(path: string): void {
+  if (boardFetching.has(path)) return;
+  boardFetching.add(path);
+  send({ type: "open_file", path });
+}
+
 /** The id of the board a draft was opened on: its saves name it, so they never land on a board that replaced it. */
 const draftBoardIds = new Map<string, string>();
-function rememberBoardId(path: string): void {
-  const name = boardNameOf(path);
-  if (name === null) return;
-  const b = state.boards.find((x) => sameBoardName(x.name, name));
-  if (b) draftBoardIds.set(path, b.id);
+function rememberBoardId(path: string, id = BoardLive.listedId(path, state.boards)): void {
+  if (id) draftBoardIds.set(path, id);
 }
 function boardIdOf(path: string): { boardId?: string } {
   const id = draftBoardIds.get(path);
@@ -1259,7 +1317,7 @@ function boardIdOf(path: string): { boardId?: string } {
 }
 
 /** I changed the Sketch board shown (Excalidraw, debounced): at the wheel, my own edit (the agent idle), or — the agent working — it takes the wheel. */
-function sketchChanged(edit: { path: string; scene: string; base: string }): void {
+function sketchChanged(edit: { path: string; boardId?: string; scene: string; base: string }): void {
   // The board the change was made on (never whatever is shown now), and only if it's a sketch.
   const route = sketchEditRoute(edit, state.boards, { driving: drive.on, drivingPath: drive.on && drive.path && drive.drafts.has(drive.path) ? drive.path : null, own: !drive.on && ownEdits.drafts.has(edit.path) });
   if (route === "drive") onDriverEdit(edit.scene);
@@ -1268,7 +1326,7 @@ function sketchChanged(edit: { path: string; scene: string; base: string }): voi
   else if (route === "take" && state.status === "idle" && drive.state === "agent" && !player.view().behind) {
     // The agent idle after all (its draft was let go meanwhile): my own edit, from what I started on.
     ownEdits.drafts.load(edit.path, edit.base);
-    rememberBoardId(edit.path);
+    rememberBoardId(edit.path, edit.boardId);
     ownEdit(edit.path, edit.scene);
   } else if (route === "take") {
     // The agent is working: drawing takes the wheel (its step ends now); the drawing is my first change.
@@ -1356,42 +1414,30 @@ function ownSaveError(msg: { path: string; message: string; disk?: string | null
   const path = ownEdits.drafts.error(msg.rev, msg);
   if (path === null) return false;
   if (msg.conflict) {
+    // What's on disk now is the board: shown (and edited on) from here, never the stale copy.
     ownEdits.drafts.takeDisk(path);
-    if (ownEdits.drafts.settled()) ownEdits.drafts.clear();
+    if (typeof msg.disk === "string") state.disk.set(path, msg.disk);
+    else state.disk.delete(path);
   }
   setBanner(msg.conflict ? `${path} changed meanwhile: it shows what's there now.` : msg.busy ? `${msg.message} Your edit is kept and saved when the agent is idle.` : `${path} wasn't saved: ${msg.message} Your edit is kept; edit again to retry.`, true);
-  settleOwnWaiters();
+  // Whatever waited for my saves (an export, my message) knows this one wasn't written.
+  ownBarrier.refused(`${path} wasn't saved (${msg.conflict ? "it changed meanwhile" : msg.message})`);
+  ownBarrier.answered();
   scheduleRender();
   return true;
 }
 
-/** Saves of mine still unanswered, waited on before my message goes (so none is refused once the agent works). */
-let ownWaiters: Array<() => void> = [];
-function settleOwnWaiters(): void {
-  if (ownEdits.drafts.saving) return;
-  const w = ownWaiters;
-  ownWaiters = [];
-  for (const f of w) f();
-}
+/** Saves of mine still unanswered, waited on before my message goes (so none is refused once the agent works) or an export. */
+const ownBarrier = new SaveBarrier({
+  flush: ownSaveNow,
+  saving: () => ownEdits.drafts.saving,
+  setTimer: (fn, ms) => window.setTimeout(fn, ms),
+  clearTimer: (id) => window.clearTimeout(id),
+});
 /** Hands over my pending board edits and waits (briefly) for their answers. */
-function flushOwnSaves(timeoutMs = 3000): Promise<void> {
+function flushOwnSaves(timeoutMs = 3000): Promise<BarrierResult> {
   sketchView.flushNow();
-  ownSaveNow();
-  if (!ownEdits.drafts.saving) return Promise.resolve();
-  return new Promise((resolve) => {
-    const timer = window.setTimeout(() => {
-      ownWaiters = ownWaiters.filter((f) => f !== done);
-      resolve();
-    }, timeoutMs);
-    const done = () => {
-      window.clearTimeout(timer);
-      // Typed on while the first save was in flight: that goes too, before my message.
-      ownSaveNow();
-      if (ownEdits.drafts.saving) ownWaiters.push(done);
-      else resolve();
-    };
-    ownWaiters.push(done);
-  });
+  return ownBarrier.wait(timeoutMs);
 }
 
 // ---------- the wheel ----------
@@ -2105,6 +2151,11 @@ function renderMute(): void {
 
 // ---------- server messages ----------
 function handle(msg: ServerMessage): void {
+  // The agent's board document is that board's (its id), never a board made later under its name.
+  if (msg.type === "editor_open" && isBoardPath(msg.path)) {
+    docReplaced.delete(msg.path);
+    docBoards.bind(msg.path, msg.boardId ?? BoardLive.listedId(msg.path, state.boards));
+  }
   player.receive(msg);
   switch (msg.type) {
     case "hello":
@@ -2261,6 +2312,10 @@ function handle(msg: ServerMessage): void {
       break;
     }
     case "file_content":
+      if (isBoardPath(msg.path)) {
+        boardFetching.delete(msg.path);
+        if (msg.content !== null) diskBoards.bind(msg.path, msg.boardId ?? BoardLive.listedId(msg.path, state.boards));
+      }
       if (drive.loading.has(msg.path)) {
         drive.loading.delete(msg.path);
         if (msg.content === null) {
@@ -2268,7 +2323,7 @@ function handle(msg: ServerMessage): void {
           if (drive.path === msg.path) drive.path = null;
         } else if (!drive.drafts.has(msg.path)) {
           drive.drafts.load(msg.path, msg.content);
-          rememberBoardId(msg.path);
+          rememberBoardId(msg.path, msg.boardId);
           if (drive.path === msg.path) focusEditor();
         }
         // What I drew or typed on the board that took the wheel: it's my first change at the wheel.
@@ -2283,9 +2338,10 @@ function handle(msg: ServerMessage): void {
       break;
     case "wheel_saved":
       state.disk.set(msg.path, msg.content);
+      if (isBoardPath(msg.path)) diskBoards.bind(msg.path, msg.boardId ?? BoardLive.listedId(msg.path, state.boards));
       if (!drive.on && msg.rev !== undefined && ownEdits.drafts.ack(msg.rev, msg.content)) {
         ownSaveNow();
-        settleOwnWaiters();
+        ownBarrier.answered();
       }
       else if (!drive.on && msg.rev === undefined && ownEdits.drafts.has(msg.path) && ownEdits.drafts.settled()) ownEdits.drafts.clear();
       else wheelSaved(msg.rev, msg.content);

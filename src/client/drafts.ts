@@ -188,6 +188,14 @@ export class Drafts {
     } else this.docs.set(path, disk);
   }
 
+  /** The board under this path was replaced: its draft, what was confirmed and any answer still to come are forgotten. */
+  forget(path: string): void {
+    this.docs.delete(path);
+    this.disk.delete(path);
+    this.failed.delete(path);
+    for (const [rev, s] of this.inflight) if (s.path === path) this.inflight.delete(rev);
+  }
+
   /** A save is in flight. */
   get saving(): boolean {
     return this.inflight.size > 0;

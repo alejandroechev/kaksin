@@ -446,7 +446,7 @@ describe("Hub: design boards", () => {
     await boards.write("plan", "# Plan\n", "");
     a.msg({ type: "open_file", path: "board:plan" });
     await waitFor(() => a.of("file_content").length > 0);
-    expect(a.of("file_content")[0]).toEqual({ type: "file_content", path: "board:plan", content: "# Plan\n" });
+    expect(a.of("file_content")[0]).toEqual({ type: "file_content", path: "board:plan", content: "# Plan\n", boardId: expect.any(String) });
     expect(await room.boardsApi()).toEqual({ status: 200, body: [expect.objectContaining({ name: "plan", type: "notes" })] });
     expect(await room.boardsApi("plan")).toEqual({ status: 200, body: expect.objectContaining({ name: "plan", content: "# Plan\n" }) });
     expect((await room.boardsApi("nope")).status).toBe(404);

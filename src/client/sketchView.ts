@@ -36,10 +36,10 @@ export class SketchView {
   /** Shows `path`'s scene; a call with the same options does nothing. */
   show(path: string, opts: Omit<IslandOptions, "path">): void {
     this.host.hidden = false;
-    const same = this.last && this.path === path && this.last.scene === opts.scene && this.last.editable === opts.editable && JSON.stringify(this.last.follow) === JSON.stringify(opts.follow) && JSON.stringify(this.last.outline) === JSON.stringify(opts.outline) && this.last.fit === opts.fit;
+    const same = this.last && this.path === path && this.last.boardId === opts.boardId && this.last.scene === opts.scene && this.last.editable === opts.editable && JSON.stringify(this.last.follow) === JSON.stringify(opts.follow) && JSON.stringify(this.last.outline) === JSON.stringify(opts.outline) && this.last.fit === opts.fit;
     if (same) return;
     // Another board: my changes to the one shown are handed over first, as that board's.
-    if (this.path !== null && this.path !== path) this.island?.flushNow();
+    if (this.path !== null && (this.path !== path || this.last?.boardId !== opts.boardId)) this.island?.flushNow();
     this.path = path;
     this.last = opts;
     void this.mount().then((island) => {

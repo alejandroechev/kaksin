@@ -130,3 +130,20 @@ describe("review r2 f5: which refused saves are tried again by themselves", () =
     expect(d.flush().map((r) => r.path)).toEqual(["b"]);
   });
 });
+
+describe("review r3 f3: a board replaced under the same name", () => {
+  it("forget drops its draft, its confirmed content, its failure and any answer still to come", async () => {
+    const { Drafts } = await import("../src/client/drafts");
+    const d = new Drafts();
+    d.load("board:plan", "old");
+    d.edit("board:plan", "old edited");
+    const [save] = d.flush();
+    d.forget("board:plan");
+    expect(d.has("board:plan")).toBe(false);
+    expect(d.ack(save!.rev)).toBe(false);
+    expect(d.settled()).toBe(true);
+    d.load("board:plan", "");
+    expect(d.doc("board:plan")).toBe("");
+    expect(d.dirty("board:plan")).toBe(false);
+  });
+});

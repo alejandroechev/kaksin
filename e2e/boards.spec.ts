@@ -727,3 +727,92 @@ test("review r2 f8: exporting right after drawing exports the drawing", async ({
   const file = JSON.parse(await fs.readFile(path.join(ws, "design/s.excalidraw"), "utf8"));
   expect(file.elements.filter((e: { type: string }) => e.type === "rectangle").length).toBe(1);
 });
+
+test("review r3 f3: a note deleted and made again (in another tab) never shows or carries the old note's text", async ({ page, context }) => {
+  await idleSession(page, "boards-r3f3");
+  await createBoard(page, "plan", "notes");
+  await page.locator("#editor .cm-content").click();
+  await page.keyboard.insertText("old text\n");
+  await expect.poll(async () => (await boardsApi(page, "plan")).content, { timeout: 10_000 }).toBe("old text\n");
+  // Another tab deletes it and makes a new "plan".
+  const other = await context.newPage();
+  await other.addInitScript(installSpeechMocks, { msPerChar: 8 });
+  await other.goto(page.url());
+  await openBoards(other);
+  other.once("dialog", (d) => void d.accept());
+  await boardRow(other, "plan").locator(".bd-delete").click();
+  await expect(boardRow(other, "plan")).toHaveCount(0);
+  await createBoard(other, "plan", "notes");
+  await other.close();
+  // Here: the new (empty) plan, and what I type is all it gets.
+  await expect(boardRow(page, "plan")).toBeVisible();
+  await boardRow(page, "plan").locator(".bd-open").click();
+  await expect(page.locator("#fh-path")).toHaveText("board:plan");
+  await expect.poll(() => editorText(page), { timeout: 10_000 }).toBe("");
+  await page.locator("#editor .cm-content").click();
+  await page.keyboard.insertText("new");
+  await expect.poll(async () => (await boardsApi(page, "plan")).content, { timeout: 10_000 }).toBe("new");
+  await page.waitForTimeout(1500);
+  expect((await boardsApi(page, "plan")).content).toBe("new");
+});
+
+test("review r3 f4: my note edit refused (the note changed meanwhile) shows what's there now, and I go on from it", async ({ page }) => {
+  await idleSession(page, "boards-r3f4");
+  await createBoard(page, "plan", "notes");
+  await page.locator("#editor .cm-content").click();
+  await page.keyboard.insertText("a\n");
+  await expect.poll(async () => (await boardsApi(page, "plan")).content, { timeout: 10_000 }).toBe("a\n");
+  // Changed behind this tab's back (its record edited on disk): this tab never hears of it.
+  const { id } = await boardsApi(page, "plan");
+  const config = path.resolve(".test-workspaces/e2e-config/boards");
+  let file = "";
+  for (const d of await fs.readdir(config)) if (await fs.stat(path.join(config, d, `${id}.json`)).catch(() => null)) file = path.join(config, d, `${id}.json`);
+  const rec = JSON.parse(await fs.readFile(file, "utf8"));
+  await fs.writeFile(file, JSON.stringify({ ...rec, content: "a\nb\n" }));
+  // What I type on my stale copy is refused; the note as it is now is shown, and I go on from it.
+  await page.locator("#editor .cm-content").click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.insertText("x");
+  await expect(page.locator("#banner")).toContainText("changed meanwhile", { timeout: 10_000 });
+  await expect.poll(() => editorText(page), { timeout: 10_000 }).toBe("a\nb\n");
+  await page.locator("#editor .cm-content").click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.insertText("c");
+  await expect.poll(async () => (await boardsApi(page, "plan")).content, { timeout: 10_000 }).toBe("a\nb\nc");
+});
+
+test("review r3 f5: switching boards while an export waits for my drawing's save exports that board, not the one shown", async ({ page }) => {
+  // My board saves can be held back on their way to the server (the export waits for them meanwhile).
+  let holdSaves = false;
+  await page.routeWebSocket(/\/ws\?/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      if (holdSaves && typeof m === "string" && m.includes('"type":"board_save"')) setTimeout(() => server.send(m), 1500);
+      else server.send(m);
+    });
+    server.onMessage((m) => ws.send(m));
+  });
+  const ws = await idleSession(page, "boards-r3f5");
+  await createBoard(page, "plan", "notes");
+  await createBoard(page, "s", "sketch");
+  const canvas = page.locator("#sketch-host canvas.interactive");
+  await expect(canvas).toBeVisible({ timeout: 20_000 });
+  const box = (await canvas.boundingBox())!;
+  await canvas.click({ position: { x: box.width - 120, y: box.height - 160 } });
+  await page.keyboard.press("r");
+  await page.mouse.move(box.x + 300, box.y + 250);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 460, box.y + 320, { steps: 6 });
+  await page.mouse.up();
+  // At once: Export… → .svg (it waits for my drawing's save), and meanwhile the empty note is opened.
+  holdSaves = true;
+  await page.getByTestId("pp-board-export").click();
+  await page.locator("#export-format").selectOption("svg");
+  await page.locator("#export-go").click();
+  await boardRow(page, "plan").locator(".bd-open").click();
+  await expect(page.locator("#fh-path")).toHaveText("board:plan");
+  await expect(page.locator("#banner")).toContainText("Exported board:s", { timeout: 20_000 });
+  // The sketch's drawing (its rectangle), never the empty note shown meanwhile.
+  const svg = await fs.readFile(path.join(ws, "design/s.svg"), "utf8");
+  expect(svg).toMatch(/<path/);
+});

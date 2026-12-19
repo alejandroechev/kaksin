@@ -53,3 +53,10 @@ describe("review r1 f11: the keystroke that takes the wheel on a note isn't lost
     expect(applyKeyEdit("hi", { from: 9, to: 9 }, { kind: "insert", text: "\n" })).toEqual({ text: "hi\n", caret: 3 });
   });
 });
+
+describe("review r3 f3: a canvas edit made on a board that was replaced since is dropped", () => {
+  it("routes only an edit made on the board listed under that name now", () => {
+    expect(sketchEditRoute({ path: "board:login", boardId: "old" }, boards, { driving: false, drivingPath: null, own: true })).toBeNull();
+    expect(sketchEditRoute({ path: "board:login", boardId: "s1" }, boards, { driving: false, drivingPath: null, own: true })).toBe("own");
+  });
+});

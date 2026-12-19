@@ -204,12 +204,12 @@ export class Room implements UiPort {
     });
   }
 
-  /** A board save's frame carries the board's type (a rewind shows a renamed or deleted board as what it was). */
+  /** A board save's frame carries the board's type (a rewind shows a renamed or deleted board as what it was) and id (whose content it is). */
   private withBoardType<M extends ServerMessage>(msg: M): M {
     if (msg.type !== "wheel_saved" || !isBoardPath(msg.path) || msg.boardType) return msg;
     const name = boardNameOf(msg.path)!;
     const b = this.boardCache.find((x) => sameBoardName(x.name, name));
-    return b ? { ...msg, boardType: b.type } : msg;
+    return b ? { ...msg, boardType: b.type, boardId: b.id } : msg;
   }
 
   /** My own board edits while the agent is idle: one navigator chapter per board per idle spell (negative "drives"). */
@@ -459,7 +459,7 @@ export class Room implements UiPort {
       case "board_export": {
         const formats = ["md", "excalidraw", "svg", "png"];
         if (!formats.includes(String(msg.format))) break;
-        const out = await this.session.tools.exportForNavigator({ board: String(msg.board ?? ""), format: msg.format, ...(typeof msg.folder === "string" ? { folder: msg.folder } : {}), ...(typeof msg.data === "string" ? { data: msg.data } : {}) });
+        const out = await this.session.tools.exportForNavigator({ board: String(msg.board ?? ""), format: msg.format, ...(typeof msg.folder === "string" ? { folder: msg.folder } : {}), ...(typeof msg.data === "string" ? { data: msg.data } : {}), ...(typeof msg.boardId === "string" ? { boardId: msg.boardId } : {}), ...(typeof msg.content === "string" ? { content: msg.content } : {}) });
         this.send(from, out.ok ? { type: "board_exported", board: String(msg.board), path: out.path } : { type: "board_exported", board: String(msg.board), error: out.error });
         break;
       }
@@ -477,14 +477,18 @@ export class Room implements UiPort {
         break;
       case "open_file": {
         let content: string | null = null;
+        let boardId: string | undefined;
         try {
-          content = isBoardPath(msg.path)
-            ? ((await this.deps.boards?.read(boardNameOf(msg.path)!))?.content ?? null)
-            : await fs.readFile(resolveInWorkspace(this.deps.info.workspace, msg.path), "utf8");
+          if (isBoardPath(msg.path)) {
+            const board = await this.deps.boards?.read(boardNameOf(msg.path)!);
+            content = board?.content ?? null;
+            boardId = board?.id;
+          } else content = await fs.readFile(resolveInWorkspace(this.deps.info.workspace, msg.path), "utf8");
         } catch {
           content = null;
         }
-        this.send(from, { type: "file_content", path: msg.path, content });
+        // A board's content says whose it is (a tab never takes a replaced board's for the new one's).
+        this.send(from, { type: "file_content", path: msg.path, content, ...(boardId ? { boardId } : {}) });
         break;
       }
       default:

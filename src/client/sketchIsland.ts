@@ -17,6 +17,8 @@ type Api = any;
 export interface IslandOptions {
   /** The board shown (my changes are that board's, whatever is shown when they're handed over). */
   path: string;
+  /** Its board (immutable id): a board made again under the same name is another one, my changes never go to it. */
+  boardId?: string;
   /** The scene to show (a board's content). */
   scene: string;
   /** I may change it (at live, and allowed to). */
@@ -38,7 +40,7 @@ export interface Region {
 
 export interface IslandCallbacks {
   /** I changed a board's scene (debounced): the board, its content now, and what it was when I started (`base`). */
-  onLocalChange(edit: { path: string; scene: string; base: string }): void;
+  onLocalChange(edit: { path: string; boardId?: string; scene: string; base: string }): void;
   /** The elements I selected (ids). */
   onSelection(ids: string[]): void;
 }
@@ -55,6 +57,7 @@ export class Island {
   /** My changes not yet handed over: on which board, and what it was when they started. */
   private dirty = false;
   private dirtyPath = "";
+  private dirtyBoardId: string | undefined;
   private dirtyBase = "";
   private timer = 0;
   private selTimer = 0;
@@ -106,8 +109,9 @@ export class Island {
   /** Shows the scene (a new one, or the same one moved on). */
   async update(opts: IslandOptions): Promise<void> {
     // Another board: my changes to this one are handed over first (as this one's).
-    if (this.opts && this.opts.path !== opts.path && this.dirty) this.flushNow();
-    const switched = this.opts !== null && this.opts.path !== opts.path;
+    const other = this.opts !== null && (this.opts.path !== opts.path || this.opts.boardId !== opts.boardId);
+    if (other && this.dirty) this.flushNow();
+    const switched = other;
     const first = this.opts === null;
     const editableChanged = this.opts?.editable !== opts.editable;
     this.opts = opts;
@@ -166,6 +170,7 @@ export class Island {
     // Not mine while a pointer is still down (a shape being dragged out): the change ends with it.
     if (!this.dirty) {
       this.dirtyPath = this.opts.path;
+      this.dirtyBoardId = this.opts.boardId;
       this.dirtyBase = this.applied;
     }
     this.dirty = true;
@@ -186,7 +191,7 @@ export class Island {
     this.lastFlush = performance.now();
     this.applied = scene;
     this.appliedKey = key(this.api.getSceneElements());
-    this.cb.onLocalChange({ path: this.dirtyPath, scene, base: this.dirtyBase });
+    this.cb.onLocalChange({ path: this.dirtyPath, ...(this.dirtyBoardId !== undefined ? { boardId: this.dirtyBoardId } : {}), scene, base: this.dirtyBase });
   }
 
   get pending(): boolean {

@@ -152,7 +152,7 @@ export type ClientMessage =
    */
   | { type: "board_save"; path: string; content: string; expected: string | null; rev?: number; boardId?: string }
   /** Export a board into the workspace (`data`: an SVG / PNG (base64) this page rendered). */
-  | { type: "board_export"; board: string; format: "md" | "excalidraw" | "svg" | "png"; folder?: string; data?: string }
+  | { type: "board_export"; board: string; format: "md" | "excalidraw" | "svg" | "png"; folder?: string; data?: string; /** The board meant (not one that replaced it). */ boardId?: string; /** What it was when exported (the picture's source): refused if the board isn't that any more. */ content?: string }
   /** The answer to `board_render`: the rendering (elements JSON, PNG base64 or SVG) or why it failed. */
   | { type: "board_rendered"; id: string; ok: boolean; data?: string; error?: string };
 
@@ -206,7 +206,7 @@ export type ServerMessage =
   | { type: "speak"; id: string; text: string }
   | { type: "speech_stop" }
   /** An edit starts: `content` is what it types over; `original` the file before it (null: it did not exist). */
-  | { type: "editor_open"; path: string; content: string; original?: string | null; boardType?: BoardType }
+  | { type: "editor_open"; path: string; content: string; original?: string | null; boardType?: BoardType; /** A board's immutable id (whose content it is). */ boardId?: string }
   | { type: "editor_insert"; path: string; at: number; text: string }
   | { type: "editor_delete"; path: string; from: number; to: number }
   | { type: "editor_highlight"; path: string; from: number; to: number }
@@ -226,7 +226,7 @@ export type ServerMessage =
    */
   | { type: "wheel"; state: WheelState; mine: boolean; lease?: string }
   /** The navigator saved a file while driving; `original` is the file before they first saved it this time (null: created); `rev` the save's. */
-  | { type: "wheel_saved"; path: string; content: string; original: string | null; created: boolean; drive: number; rev?: number; boardType?: BoardType }
+  | { type: "wheel_saved"; path: string; content: string; original: string | null; created: boolean; drive: number; rev?: number; boardType?: BoardType; boardId?: string }
   /**
    * A navigator's save (or hand back) was refused: outside the workspace, not the driver, a failed
    * write, or the file changed on disk (`conflict`, `disk`: what's there now). `handback`: the hand
@@ -257,7 +257,7 @@ export type ServerMessage =
   | { type: "files"; files: string[] }
   /** Files mid-work: the one being typed right now (may not exist on disk yet), and files an interruption left partly edited. */
   | ({ type: "work_files" } & WorkFiles)
-  | { type: "file_content"; path: string; content: string | null }
+  | { type: "file_content"; path: string; content: string | null; /** A board's: whose content it is (its immutable id). */ boardId?: string }
   | { type: "term_start"; id: string; command: string }
   | { type: "term_data"; id: string; data: string }
   /** `changed`: workspace files the command changed (`shown`: each is a step on the timeline). */

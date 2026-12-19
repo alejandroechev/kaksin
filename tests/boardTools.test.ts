@@ -377,6 +377,18 @@ describe("export_board", () => {
   });
 });
 
+describe("review r3 f5: the navigator's export is of the board it was asked for, as it was rendered", () => {
+  it("refuses a board that replaced it (another id) and a picture of content that isn't the board's now", async () => {
+    const meta = await boards.create("login", "sketch");
+    const t = setup({ speed: 0 });
+    const content = (await boards.read("login"))!.content;
+    expect(await t.host.exportForNavigator({ board: "login", format: "svg", data: "<svg>1</svg>", boardId: "someone-else", content })).toEqual({ ok: false, error: expect.stringMatching(/replaced/) });
+    expect(await t.host.exportForNavigator({ board: "login", format: "svg", data: "<svg>1</svg>", boardId: meta.id, content: `${content} ` })).toEqual({ ok: false, error: expect.stringMatching(/changed/) });
+    expect(await t.host.exportForNavigator({ board: "login", format: "svg", data: "<svg>1</svg>", boardId: meta.id, content })).toEqual({ ok: true, path: "design/login.svg" });
+    await expect(fs.stat(path.join(ws, "design/login.svg"))).resolves.toBeTruthy();
+  });
+});
+
 describe("review r1 f7: an in-flight edit never lands on a board that replaced it", () => {
   it("type_code on a note deleted and re-made (same name) meanwhile writes nothing to the new board", async () => {
     await boards.create("plan", "notes");

@@ -12,13 +12,15 @@ export type SketchRoute = "drive" | "pending" | "own" | "take";
  * Where a canvas change (made on `edit.path`) goes: saved at the wheel (`drive`), kept until
  * that board's draft is open at the wheel (`pending`), my own edit with the agent idle
  * (`own`), or — the agent working — it takes the wheel (`take`). Null: not a Sketch board
- * (a note, a file, a board that's gone): dropped, never written.
+ * (a note, a file, a board that's gone or was replaced since): dropped, never written.
  */
-export function sketchEditRoute(edit: { path: string }, boards: readonly BoardMeta[], ctx: { driving: boolean; drivingPath: string | null; own: boolean }): SketchRoute | null {
+export function sketchEditRoute(edit: { path: string; boardId?: string }, boards: readonly BoardMeta[], ctx: { driving: boolean; drivingPath: string | null; own: boolean }): SketchRoute | null {
   const name = boardNameOf(edit.path);
   if (name === null) return null;
   const board = boards.find((b) => sameBoardName(b.name, name));
   if (!board || board.type !== "sketch") return null;
+  // Made on a board that's been replaced (deleted and made again under its name): not this one's.
+  if (edit.boardId !== undefined && edit.boardId !== board.id) return null;
   if (ctx.driving) return ctx.drivingPath === edit.path ? "drive" : "pending";
   return ctx.own ? "own" : "take";
 }

@@ -296,13 +296,20 @@ export class ToolHost {
   private readonly deps: ToolHostDeps;
   /** Each board path's type, as last seen: an editor_open for a board carries it (the timeline replays a board as what it was). */
   private readonly boardTypes = new Map<string, BoardType>();
+  /** Each board path's board (immutable id), as last read: an editor_open carries it (a tab never takes a replaced board's content for the new one's). */
+  private readonly boardIds = new Map<string, string>();
 
   constructor(deps: ToolHostDeps) {
     const ui = deps.ui;
     this.deps = {
       ...deps,
       ui: {
-        broadcast: (m) => ui.broadcast(m.type === "editor_open" && isBoardPath(m.path) && this.boardTypes.has(m.path) ? { ...m, boardType: this.boardTypes.get(m.path)! } : m),
+        broadcast: (m) =>
+          ui.broadcast(
+            m.type === "editor_open" && isBoardPath(m.path)
+              ? { ...m, ...(this.boardTypes.has(m.path) ? { boardType: this.boardTypes.get(m.path)! } : {}), ...(this.boardIds.has(m.path) ? { boardId: this.boardIds.get(m.path)! } : {}) }
+              : m,
+          ),
         setStatus: (st) => ui.setStatus(st),
         transcript: (role, text) => ui.transcript(role, text),
         filesChanged: () => ui.filesChanged(),
@@ -689,7 +696,11 @@ export class ToolHost {
    * The navigator's Export (the board's menu): written now (at live), a step like the agent's.
    * A picture comes rendered by their page (`data`: SVG markup, PNG base64).
    */
-  async exportForNavigator(args: { board: string; format: ExportFormat; folder?: string; data?: string }): Promise<{ ok: true; path: string } | { ok: false; error: string }> {
+  async exportForNavigator(args: { board: string; format: ExportFormat; folder?: string; data?: string; boardId?: string; content?: string }): Promise<{ ok: true; path: string } | { ok: false; error: string }> {
+    // The board they asked for (not one that replaced it), as the picture shows it (their page rendered `content`).
+    const now = await this.deps.boards?.read(String(args.board ?? "").replace(/^board:/, "").trim());
+    if (now && args.boardId !== undefined && now.id !== args.boardId) return { ok: false, error: `board:${now.name} was replaced (deleted and made again) meanwhile; nothing was exported.` };
+    if (now && args.content !== undefined && now.content !== args.content) return { ok: false, error: `board:${now.name} changed since the picture was made; nothing was exported.` };
     const prepared = await this.exportData({ ...args, render: false });
     if (typeof prepared === "string") return { ok: false, error: prepared.replace(/^ERROR: /, "") };
     const done = await this.atLive("write", undefined, () => this.writeExport(prepared));
@@ -1117,10 +1128,13 @@ export class ToolHost {
           const now = await boards.read(name);
           if (now) {
             id ??= now.id;
-            return now.type === "notes" && now.id === id ? now.content : null;
+            if (now.type !== "notes" || now.id !== id) return null;
+            this.boardIds.set(rel, id);
+            return now.content;
           }
           if (!createNotes) return null;
           id = (await boards.create(name, "notes")).id;
+          this.boardIds.set(rel, id);
           return null;
         },
         write: async (content, before) => {
@@ -1285,6 +1299,7 @@ export class ToolHost {
     if (b?.type === "notes") return `ERROR: board:${b.name} is a Notes board: write on it with type_code or replace_code (the drawing tools are for Sketch boards).`;
     if (!b && !create) return `ERROR: there's no board named "${name}" (list_boards lists them).`;
     this.boardTypes.set(`board:${b?.name ?? name}`, "sketch");
+    if (b) this.boardIds.set(`board:${b.name}`, b.id);
     return { name: b?.name ?? name, rel: `board:${b?.name ?? name}` };
   }
 
@@ -1411,6 +1426,7 @@ export class ToolHost {
           await boards.create(name, "sketch");
           board = await boards.read(name);
         }
+        if (board) this.boardIds.set(rel, board.id);
         const before = board!.content;
         const scene = parseScene(before);
         let plan: DrawPlan | string;
@@ -1595,6 +1611,7 @@ export class ToolHost {
       if (typeof meta === "string") return `ERROR: ${meta}`;
       const rel = `board:${meta.name}`;
       this.boardTypes.set(rel, meta.type);
+      this.boardIds.set(rel, meta.id);
       const content = (await boards.read(meta.name))?.content ?? "";
       await this.atLive("step", undefined, () => {
         ui.broadcast({ type: "editor_open", path: rel, content, original: null });
@@ -1632,6 +1649,7 @@ export class ToolHost {
     if (!board) return `ERROR: there's no board named "${name}" (list_boards lists them).`;
     const rel = `board:${board.name}`;
     this.boardTypes.set(rel, board.type);
+    this.boardIds.set(rel, board.id);
     const { ui } = this.deps;
     const shown = await this.atLive("step", undefined, () => {
       const id = `read-board-${++this.termSeq}-${Date.now().toString(36)}`;
