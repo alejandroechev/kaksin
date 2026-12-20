@@ -2,11 +2,8 @@
 // SDK version doesn't speak; always use the SDK's bundled runtime instead.
 delete process.env.COPILOT_CLI_PATH;
 
-import "./legacyEnv";
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
-import { LEGACY_CONFIG_DIRS, migrateLegacyConfigs } from "./legacy";
 import { SessionStore } from "./sessionStore";
 import { BoardStore } from "./boards";
 import { GlobalSettings } from "./globalSettings";
@@ -30,10 +27,6 @@ try {
 
 // The driver: KAKSIN_AGENT / _PROVIDER / _MODEL / _BASE_URL, else the choice saved in
 // ~/.kaksin/config.json (made on the start screen), else GitHub Copilot.
-// Renamed from PairPilot: the first start copies ~/.pairpilot's settings, config and sessions.
-if (!process.env.KAKSIN_CONFIG_DIR) {
-  await migrateLegacyConfigs(defaultConfigDir(), LEGACY_CONFIG_DIRS.map((d) => path.join(os.homedir(), d))).catch((e) => console.warn(`Couldn't copy the old settings (~/.pairspective, ~/.pairpilot): ${(e as Error).message}`));
-}
 const settings = await AgentSettings.open(new ConfigStore(defaultConfigDir()), process.env);
 const agents = new AgentService(settings, {
   detect: () =>

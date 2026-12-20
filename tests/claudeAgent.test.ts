@@ -132,7 +132,7 @@ describe("Claude Agent SDK backend: what the session may use", () => {
   it("Read/Glob/Grep and the backend's own tools Kaksin routes built in, Kaksin's tools from the in-process MCP server, the rest disallowed", async () => {
     const { options } = await start();
     expect(options.tools).toEqual(["Read", "Glob", "Grep", "Bash", "Edit", "Write", "MultiEdit", "WebFetch", "WebSearch", "Task", "Agent"]);
-    expect(options.allowedTools).toEqual([...CUSTOM_TOOLS].map((t) => `mcp__pairpilot__${t}`));
+    expect(options.allowedTools).toEqual([...CUSTOM_TOOLS].map((t) => `mcp__kaksin__${t}`));
     for (const t of ["NotebookEdit", "BashOutput", "KillShell", "TodoWrite"]) expect(CLAUDE_DISALLOWED_TOOLS).toContain(t);
     expect(options.disallowedTools).toEqual(CLAUDE_DISALLOWED_TOOLS);
     expect(options.permissionMode).toBe("default");
@@ -142,20 +142,20 @@ describe("Claude Agent SDK backend: what the session may use", () => {
     expect(options.model).toBe("claude-sonnet-5-5");
     expect(options.systemPrompt).toContain("You are Kaksin, the DRIVER");
     expect(options.systemPrompt).toContain("Read, Glob and Grep");
-    expect(options.mcpServers.pairpilot.tools.map((t: any) => t.name)).toEqual([...CUSTOM_TOOLS]);
+    expect(options.mcpServers.kaksin.tools.map((t: any) => t.name)).toEqual([...CUSTOM_TOOLS]);
   });
 
   it("a custom tool call isn't cut off by the MCP tool timeout while the navigator is held (24 h bound)", async () => {
     const { options } = await start();
     expect(CLAUDE_TOOL_TIMEOUT_MS).toBeGreaterThanOrEqual(24 * 3600 * 1000);
-    expect(options.mcpServers.pairpilot.timeout).toBe(CLAUDE_TOOL_TIMEOUT_MS);
+    expect(options.mcpServers.kaksin.timeout).toBe(CLAUDE_TOOL_TIMEOUT_MS);
     expect(options.env.MCP_TOOL_TIMEOUT).toBe(String(CLAUDE_TOOL_TIMEOUT_MS));
     for (const ev of ["PreToolUse", "PostToolUse", "PostToolUseFailure"]) expect(options.hooks[ev][0].timeout).toBe(CLAUDE_TOOL_TIMEOUT_MS / 1000);
   });
 
   it("custom tools delegate to the ToolHost and return its text", async () => {
     const { options, log } = await start();
-    const type = options.mcpServers.pairpilot.tools.find((t: any) => t.name === "type_code");
+    const type = options.mcpServers.kaksin.tools.find((t: any) => t.name === "type_code");
     expect(await type.handler({ path: "a.js", code: "x", explanation: "e" })).toEqual({ content: [{ type: "text", text: "typed into a.js" }] });
     expect(log).toContain("type:a.js");
   });
@@ -165,7 +165,7 @@ describe("Claude Agent SDK backend: what the session may use", () => {
     const sig = { signal: new AbortController().signal };
     expect(await options.canUseTool("Read", { file_path: path.join(WS, "a.js") }, sig)).toMatchObject({ behavior: "allow" });
     expect(log).toContain("readPermission");
-    expect(await options.canUseTool("mcp__pairpilot__say", {}, sig)).toMatchObject({ behavior: "allow" });
+    expect(await options.canUseTool("mcp__kaksin__say", {}, sig)).toMatchObject({ behavior: "allow" });
     // The shell was approved at live by the pre-tool-use hook; an editor never runs itself (it's typed in the shared editor instead).
     expect(await options.canUseTool("Bash", { command: "ls" }, sig)).toMatchObject({ behavior: "allow" });
     expect(await options.canUseTool("Write", {}, sig)).toMatchObject({ behavior: "deny" });
@@ -188,7 +188,7 @@ describe("Claude Agent SDK backend: what the session may use", () => {
     expect(grepUp.hookSpecificOutput.permissionDecision).toBe("deny");
     const notebook = await pre({ hook_event_name: "PreToolUse", tool_name: "NotebookEdit", tool_input: {}, tool_use_id: "t4" }, "t4", sig);
     expect(notebook.hookSpecificOutput.permissionDecision).toBe("deny");
-    expect(await pre({ hook_event_name: "PreToolUse", tool_name: "mcp__pairpilot__say", tool_input: {}, tool_use_id: "t5" }, "t5", sig)).toEqual({});
+    expect(await pre({ hook_event_name: "PreToolUse", tool_name: "mcp__kaksin__say", tool_input: {}, tool_use_id: "t5" }, "t5", sig)).toEqual({});
     expect(log).toEqual(["readStart:t1", "note:🔍 Read a.js", "readEnd:t1"]);
   });
 });
@@ -245,9 +245,9 @@ describe("Claude Agent SDK backend: turns", () => {
   it("reports a Kaksin MCP server that failed to connect", async () => {
     const { f, agent, log } = await start();
     await agent.send("go");
-    f.emit({ type: "system", subtype: "init", mcp_servers: [{ name: "pairpilot", status: "failed" }] });
+    f.emit({ type: "system", subtype: "init", mcp_servers: [{ name: "kaksin", status: "failed" }] });
     await tick();
-    expect(log.some((l) => l.startsWith("error:") && l.includes("pairpilot"))).toBe(true);
+    expect(log.some((l) => l.startsWith("error:") && l.includes("kaksin"))).toBe(true);
   });
 });
 
@@ -296,7 +296,7 @@ describe("Claude Agent SDK backend: providers", () => {
 describe("Claude Agent SDK backend: read_board", () => {
   it("returns the text only (no image)", async () => {
     const { options } = await start();
-    const read = options.mcpServers.pairpilot.tools.find((t: any) => t.name === "read_board");
+    const read = options.mcpServers.kaksin.tools.find((t: any) => t.name === "read_board");
     const out = await read.handler({ board: "login" });
     expect(out).toEqual({ content: [{ type: "text", text: 'Sketch board "login": 2 elements' }] });
   });

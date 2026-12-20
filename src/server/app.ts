@@ -45,8 +45,6 @@ export interface RunningApp {
 }
 
 export const TOKEN_HEADER = "x-kaksin-token";
-/** The headers from before the renames (Pairspective, PairPilot), still accepted for now. */
-export const LEGACY_TOKEN_HEADERS = ["x-pairspective-token", "x-pairpilot-token"];
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 
 /** The request is for this machine by a name we expect (a DNS-rebinding page uses its own host name). */
@@ -106,7 +104,7 @@ export async function startApp(opts: AppOptions): Promise<RunningApp> {
     }
     const api = url.pathname === "/api/sessions" || url.pathname.startsWith("/api/sessions/") || url.pathname.startsWith("/api/agent") || url.pathname === "/api/settings" || url.pathname.startsWith("/api/fs/");
     // The sessions and the driver's settings: this page's origin (or none: a script) and the local token, always.
-    if (api && (!sameOrigin(req) || !tokenOk(req.headers[TOKEN_HEADER] ?? LEGACY_TOKEN_HEADERS.map((h) => req.headers[h]).find((v) => v !== undefined), token))) {
+    if (api && (!sameOrigin(req) || !tokenOk(req.headers[TOKEN_HEADER], token))) {
       res.writeHead(403, { "content-type": "application/json", "cache-control": "no-store" });
       res.end(JSON.stringify({ error: "Forbidden." }));
       return;

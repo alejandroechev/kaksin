@@ -107,12 +107,4 @@ describe("only this page (or a script with the local token) drives Kaksin (revie
     expect((await request(`${a.url}/api/fs/mkdir`, { ...mkdir, headers: { ...tok, "content-type": "text/plain" } })).status).toBe(403);
     await expect(fs.stat(path.join(ROOT, "x"))).rejects.toThrow();
   });
-
-  it("the old headers (x-pairspective-token, x-pairpilot-token) are still accepted, for scripts written before the renames", async () => {
-    const a = await serve();
-    expect((await request(`${a.url}/api/sessions`, { headers: { "x-pairpilot-token": a.token } })).status).toBe(200);
-    expect((await request(`${a.url}/api/sessions`, { headers: { "x-pairpilot-token": "nope" } })).status).toBe(403);
-    expect((await request(`${a.url}/api/sessions`, { headers: { "x-pairspective-token": a.token } })).status).toBe(200);
-    expect((await request(`${a.url}/api/sessions`, { headers: { "x-pairspective-token": "nope" } })).status).toBe(403);
-  });
 });

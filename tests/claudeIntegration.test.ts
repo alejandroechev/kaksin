@@ -13,10 +13,10 @@ import { exists, makeWorkspace, sessionHarness, sleep, waitFor } from "./fakes/s
 
 const ADDER = "module.exports = (a, b) => a + b;\n";
 const script = (ws: string): FakeStep[] => [
-  { text: "Let me start.", tool: { name: "mcp__pairpilot__say", input: { text: "Hi! Let's build a tiny adder." } } },
-  { tool: { name: "mcp__pairpilot__type_code", input: { path: "add.js", code: ADDER, explanation: "A one-line adder.", title: "Adder" } } },
+  { text: "Let me start.", tool: { name: "mcp__kaksin__say", input: { text: "Hi! Let's build a tiny adder." } } },
+  { tool: { name: "mcp__kaksin__type_code", input: { path: "add.js", code: ADDER, explanation: "A one-line adder.", title: "Adder" } } },
   { tool: { name: "Read", input: { file_path: path.join(ws, "add.js") } } },
-  { tool: { name: "mcp__pairpilot__run_command", input: { command: `node -e "console.log(require('./add.js')(2, 3))"`, explanation: "Let's check it." } } },
+  { tool: { name: "mcp__kaksin__run_command", input: { command: `node -e "console.log(require('./add.js')(2, 3))"`, explanation: "Let's check it." } } },
   { text: "Done: add.js adds two numbers." },
 ];
 
@@ -63,7 +63,7 @@ describe("Claude Agent SDK against a fake Anthropic API", () => {
     // "Agent", and it has no MultiEdit) and Kaksin's tools, with the shared prompt and the key — nothing else.
     const req = fake.mainRequests()[0]!;
     const names: string[] = req.body.tools.map((t: { name: string }) => t.name).filter((n: string) => n !== "DeferredToolPlaceholder");
-    expect(names.sort()).toEqual(["Agent", "Bash", "Edit", "Glob", "Grep", "Read", "WebFetch", "WebSearch", "Write", "mcp__pairpilot__ask_navigator", "mcp__pairpilot__create_board", "mcp__pairpilot__delete_board_elements", "mcp__pairpilot__delete_file", "mcp__pairpilot__draw_on_board", "mcp__pairpilot__export_board", "mcp__pairpilot__list_boards", "mcp__pairpilot__read_board", "mcp__pairpilot__replace_code", "mcp__pairpilot__run_command", "mcp__pairpilot__say", "mcp__pairpilot__show_board", "mcp__pairpilot__show_file", "mcp__pairpilot__type_code", "mcp__pairpilot__update_board_elements"]);
+    expect(names.sort()).toEqual(["Agent", "Bash", "Edit", "Glob", "Grep", "Read", "WebFetch", "WebSearch", "Write", "mcp__kaksin__ask_navigator", "mcp__kaksin__create_board", "mcp__kaksin__delete_board_elements", "mcp__kaksin__delete_file", "mcp__kaksin__draw_on_board", "mcp__kaksin__export_board", "mcp__kaksin__list_boards", "mcp__kaksin__read_board", "mcp__kaksin__replace_code", "mcp__kaksin__run_command", "mcp__kaksin__say", "mcp__kaksin__show_board", "mcp__kaksin__show_file", "mcp__kaksin__type_code", "mcp__kaksin__update_board_elements"]);
     expect(JSON.stringify(req.body.system)).toContain("You are Kaksin, the DRIVER");
     expect(req.headers["x-api-key"]).toBe("sk-ant-test-dummy");
     expect(h.transcript.some((t) => t.role === "note" && t.text === "Done: add.js adds two numbers.")).toBe(true);
@@ -103,7 +103,7 @@ describe("Claude Agent SDK against a fake Anthropic API", () => {
   it("Stop while the driver waits on ask_navigator: the next prompt continues the same Claude session", async () => {
     ws = await makeWorkspace("claude-stop");
     fake = await startFakeAnthropic({
-      script: [{ tool: { name: "mcp__pairpilot__ask_navigator", input: { question: "Tabs or spaces?" } } }, { tool: { name: "mcp__pairpilot__say", input: { text: "Spaces it is." } } }],
+      script: [{ tool: { name: "mcp__kaksin__ask_navigator", input: { question: "Tabs or spaces?" } } }, { tool: { name: "mcp__kaksin__say", input: { text: "Spaces it is." } } }],
     });
     const h = sessionHarness(ws, await factoryFor(fake), "claude-fake-1");
     await h.session.start();
@@ -120,7 +120,7 @@ describe("Claude Agent SDK against a fake Anthropic API", () => {
 
   it("resume: a new PairSession continues the stored Claude Code session (after the first one ended)", async () => {
     ws = await makeWorkspace("claude-resume");
-    fake = await startFakeAnthropic({ script: [{ tool: { name: "mcp__pairpilot__say", input: { text: "Hi! The task is an adder." } } }, { text: "Done." }] });
+    fake = await startFakeAnthropic({ script: [{ tool: { name: "mcp__kaksin__say", input: { text: "Hi! The task is an adder." } } }, { text: "Done." }] });
     const first = sessionHarness(ws, await factoryFor(fake), "claude-fake-1");
     await first.session.start();
     await waitFor(() => first.statuses.at(-1) === "idle" && fake!.toolResults.length >= 1, 60_000, "first turn");

@@ -105,7 +105,7 @@ describe("hook decisions with the Claude Agent SDK's tool names", () => {
 
   it("Read, Glob and Grep wait for the gate; Kaksin's MCP tools pass; anything else is denied", async () => {
     expect(await preToolUseDecision("Read", gate, CLAUDE_TOOL_NAMES)).toEqual({ permissionDecision: "allow" });
-    expect(await preToolUseDecision("mcp__pairpilot__type_code", gate, CLAUDE_TOOL_NAMES)).toEqual({});
+    expect(await preToolUseDecision("mcp__kaksin__type_code", gate, CLAUDE_TOOL_NAMES)).toEqual({});
     for (const t of ["Bash", "Write", "Edit", "WebFetch", "Task", "mcp__other__x"]) {
       expect((await preToolUseDecision(t, gate, CLAUDE_TOOL_NAMES)).permissionDecision).toBe("deny");
     }
@@ -114,7 +114,7 @@ describe("hook decisions with the Claude Agent SDK's tool names", () => {
   it("post-tool-use waits for live only after reads", async () => {
     let ended = 0;
     await postToolUseGate("Grep", async () => void ended++, CLAUDE_TOOL_NAMES);
-    await postToolUseGate("mcp__pairpilot__say", async () => void ended++, CLAUDE_TOOL_NAMES);
+    await postToolUseGate("mcp__kaksin__say", async () => void ended++, CLAUDE_TOOL_NAMES);
     expect(ended).toBe(1);
   });
 });

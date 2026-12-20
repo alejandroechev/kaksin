@@ -20,10 +20,9 @@ export interface ToolNames {
 export const COPILOT_TOOL_NAMES: ToolNames = { reads: READ_ONLY_BUILTINS, custom: CUSTOM_TOOLS };
 
 /**
- * The Claude Agent SDK: built-in Read / Glob / Grep; custom tools served by the in-process MCP server "pairpilot"
- * (its name from the original PairPilot, kept through the renames so resumed Claude sessions keep their tool names).
+ * The Claude Agent SDK: built-in Read / Glob / Grep; custom tools served by the in-process MCP server "kaksin".
  */
-export const CLAUDE_MCP_SERVER = "pairpilot";
+export const CLAUDE_MCP_SERVER = "kaksin";
 export const CLAUDE_READ_TOOLS = ["Read", "Glob", "Grep"] as const;
 export const CLAUDE_TOOL_NAMES: ToolNames = { reads: CLAUDE_READ_TOOLS, custom: CUSTOM_TOOLS.map((t) => `mcp__${CLAUDE_MCP_SERVER}__${t}`) };
 
