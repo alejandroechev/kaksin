@@ -6,7 +6,9 @@
 
 *Kaksin is Finnish for "the two of us together".*
 
-![An edit's chapter card and its narration, before it types](docs/screenshots/02-typing-with-subtitles.png)
+▶️ **[Watch the demo on YouTube](https://www.youtube.com/watch?v=JFeoITHNcCQ)** — *Kaksin Demo: AI Pair Programming at Human Speed*
+
+[![An edit's chapter card and its narration, before it types — click to watch the demo](docs/screenshots/02-typing-with-subtitles.png)](https://www.youtube.com/watch?v=JFeoITHNcCQ)
 
 ## What is Kaksin?
 
