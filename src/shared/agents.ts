@@ -115,8 +115,8 @@ export const RECOMMENDED_MODELS: Partial<Record<ProviderId, string[]>> = {
   groq: ["openai/gpt-oss-120b", "moonshotai/kimi-k2-instruct", "llama-3.3-70b-versatile"],
 };
 
-/** README sections with the setup for each provider. */
-export const DOCS_BASE = "https://github.com/alejandroechev/kaksin#";
+/** Docs sections with the setup for each provider. */
+export const DOCS_BASE = "https://github.com/alejandroechev/kaksin/blob/main/docs/agents.md#";
 export const API_DOCS = `${DOCS_BASE}llm-api`;
 export const PROVIDER_DOCS: Record<ProviderId, string> = {
   github: `${DOCS_BASE}github-copilot`,

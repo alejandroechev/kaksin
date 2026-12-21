@@ -1,6 +1,6 @@
 /**
  * run_command is for running, testing and inspecting; every file change goes
- * through type_code / replace_code so the navigator sees it typed (see README, "Safety").
+ * through type_code / replace_code so the navigator sees it typed (see docs/safety.md).
  * This matcher refuses commands that plainly write files. It is a guard for
  * an honest agent, not a sandbox: the snapshot after each command reports
  * anything that still changed.
